@@ -15,7 +15,7 @@ from what is assumed, and lists what is blocked on hardware.
 
 | Item | State | Evidence |
 |---|---|---|
-| Host tooling | works | `pytest` (21 tests), `ruff`, `shellcheck`, `clang-format`, `mkdocs --strict` |
+| Host tooling | works | `pytest` (29 tests), `ruff`, `shellcheck`, `clang-format`, `mkdocs --strict` |
 | ADT writer | works on the host | `tools/adt/adt.py`, tests; not yet consumed by XNU |
 | IPSW listing/extraction | works on local ZIPs | `tools/ipsw/extract.py`, tests |
 | M1 loader | builds | `make loader BOARD=pi5`, `qemu-raspi4b`, `qemu-virt`, `qemu-virt-dtb`; 20 KB raw image (banner, firmware device tree, payload validator, XNU handoff) |
@@ -24,8 +24,9 @@ from what is assumed, and lists what is blocked on hardware.
 | M2 loader handoff | **verified under QEMU only** | segments copied, ADT patched, `boot_args` built, jump at EL1 with `x0` = `boot_args`; a test stub prints what it was handed and checks XNU's image-mapping rule from `start.s` (`xnu layout: ok`) (`make testpayload`) |
 | Payload packer/validator | works | `tools/payload`; a real Mach-O round-trips, a flat binary can be wrapped as one |
 | HIL bench harness | works on the real bench | `hil_tools/`: `hil-power`, `hil-uart` and `hil-screen` were exercised on the bench on 2026-12-05; `hil-deploy status` reads the PiKVM's TFTP root (still empty: no set pushed yet) |
-| XNU patches | build-enabling series in progress | `docs/patches.md` is the plan for the board port |
-| XNU build | in progress | Xcode 27.2 on the bench Mac, no KDK; `docs/building-xnu.md` |
+| XNU patches, build series | 0001–0013 applied | what makes the published tree compile and link; none of it is Pi 5 work (`docs/patches.md`) |
+| XNU build | **builds**, not booted | `scripts/build-xnu.sh -j8`: `xnu-8796.141.3` + `patches/` → `RELEASE_ARM64_BCM2837` (Apple's in-tree Pi 3 configuration) in 92 s on the bench Mac, with Xcode 27.2 and no KDK; 9.6 MB, no undefined symbol (`docs/building-xnu.md`) |
+| XNU patches, board series | none yet | planned from `patches/0014` (BCM2712 board config, console, GICv2, timer, platform expert); `docs/patches.md` |
 | tvOS IPSW extraction | researched, not automated | `docs/ipsw.md`; `OS`/DeviceTree roles verified from the ZIP |
 | tvOS root image | not built | `tools/rootfs/README.md` is the plan; `scripts/make-rootfs.sh` exits 2 |
 | Pi 5 network boot | host and PiKVM ready, not hardware-tested | `docs/network-boot.md`; DHCP + TFTP provisioned on the PiKVM (`hil setup`), set pushed with `hil-deploy`; EEPROM `BOOT_ORDER=0xf12` not applied yet |
@@ -36,9 +37,9 @@ from what is assumed, and lists what is blocked on hardware.
 
 ## What is not done
 
-- No XNU kernel has been built: the closed pieces of the XNU build are being replaced on the
-  bench Mac (`scripts/build-xnu.sh`).
-- No board patch exists (`patches/0001-*.patch` for BCM2712).
+- The XNU kernel that builds is Apple's `BCM2837` configuration, which is not the Pi 5's SoC. No
+  `BCM2712` configuration and no board patch exist yet (`patches/0014-*.patch` onward).
+- No XNU kernel has ever been booted here, not even under QEMU.
 - The loader's handoff has never run on the Pi 5: it needs the first network boot.
 - No SDHCI, HFS+, framebuffer, HID or RP1 driver.
 - No tvOS root image or `PineBoard` run.
@@ -60,13 +61,12 @@ off until it is back: changing `BOOT_ORDER` needs the board running.
 
 ## Immediate task queue
 
-1. **XNU build:** make `xnu-8796.141.3` build on the bench Mac without the KDK
-   (`scripts/build-xnu.sh`, build-enabling patches).
-2. **First network boot** as soon as the card is back (sequence in `HIL_JOURNAL.md`).
-3. **Fact pass:** replace every `C` confidence row in `docs/facts.md` that the board can answer.
-4. **BCM2712 board config:** base it on Apple's BCM2837 port, add the platform expert and the
+1. **First network boot** as soon as the card is back (sequence in `HIL_JOURNAL.md`).
+2. **BCM2712 board config:** base it on Apple's BCM2837 port, add the platform expert and the
    GICv2 path (ADR 0009; the reference branch is one kernel generation ahead, see the note
-   under that ADR).
+   under that ADR). Then the first boot under QEMU.
+3. **Fact pass:** replace every `C` confidence row in `docs/facts.md` that the board can answer.
+4. **macOS build job in CI:** `.github/workflows/xnu.yml` only applies the series on Linux.
 
 ## Confidence legend
 

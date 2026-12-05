@@ -5,9 +5,10 @@ Every entry is: commit → symptom (UART) → diagnosis → result. Facts promot
 `docs/facts.md` are marked **A** and cite their serial log.
 
 **Latest milestone reached:** none yet on hardware. Off the board, the loader's
-XNU handoff is done and checked under QEMU (commit `71ec6ec`), and the Pi 5
-network-boot set with a test stub is built. The bench is waiting for the
-NasPi card to be put back before the `BOOT_ORDER` change.
+XNU handoff is done and checked under QEMU (commit `71ec6ec`, corrected in
+`b92eaaa`), the Pi 5 network-boot set with a test stub is built, and
+`xnu-8796.141.3` builds on the host without the KDK (`e00e46f`). The bench is
+waiting for the NasPi card to be put back before the `BOOT_ORDER` change.
 
 **Bench:** see `docs/hardware/test-rig.md`; tools in `hil_tools/` (`README.md`).
 
@@ -74,7 +75,7 @@ remote `pyserial` process holding the port (now: 0.5 s abort polling + a 2 s
 heartbeat on the remote side, so a closed session is noticed even with a silent
 UART); `hil setup --reboot` gave up on the first slow SSH after boot.
 
-### 2026-12-05, 16:35–17:40 — host work while the DUT is off
+### 2026-12-05, 16:35–19:05 — host work while the DUT is off
 
 The Pi 5 was powered off at 16:32:01 and stays off until Anthony says the
 NasPi card is back in place. Nothing below touched the plug.
@@ -120,6 +121,21 @@ loader now refuses a base that does not sit in its block like the link
 address, and the packer takes `virt_base` from the kernel's own header.
 Result: **PASS** (logic), still to be confirmed with a real kernel.
 
+**E5 — host, "xnu-8796.141.3 + `patches/` → kernel", with Xcode and no
+KDK.** Command:
+
+    scripts/build-xnu.sh -j10
+
+Result: `third_party/xnu/BUILD/obj/RELEASE_ARM64_BCM2837/mach.release.bcm2837`,
+9,605,976 bytes, **0 undefined symbol**, 5813 defined, `LC_BUILD_VERSION`
+platform iOS, sdk 27.2, ld 27106.1. Header at `0xfffffff007004000` (the link
+address `start.s` expects), entry `0xfffffff00715d488`. 91.8 s for the full
+build on an M4, with Xcode 27.2 (clang 21.0.0). Packed for a later QEMU run:
+`build/xnu-probe/payload.bin`, 9,608,808 bytes, 10 segments, `phys_base
+0x03000000`, command line `debug=0xc serial=1 cpus=1 keepsyms=1 -noprogress`.
+Result: **BUILT**. It is Apple's `BCM2837` configuration, the Pi 3's SoC: a
+toolchain proof, not a Pi 5 kernel, and nothing has booted it.
+
 **Findings of the afternoon:**
 
 - `make qemu BOARD=qemu-virt-dtb` ran the `raspi4b` machine: the runner
@@ -140,6 +156,30 @@ Result: **PASS** (logic), still to be confirmed with a real kernel.
   a broken YAML file is still rejected (`7955598`).
 - `xcrun`, without `SDKROOT`, names a CommandLineTools SDK that is not
   installed on this Mac. Every XNU build command passes `SDKROOT=macosx`.
+- **The KDK is not needed to build the kernel.** `availability.pl` is
+  published (apple-oss-distributions/AvailabilityVersions),
+  `libfirehose_kernel.a` compiles from the published libdispatch against the
+  tree's exported headers, `libcc_kext.a` is Xcode's own
+  `libclang_rt.cc_kext.a`, and the private headers of `Kernel.framework` can
+  be an empty directory (`scripts/xnu/deps.sh`).
+- Xcode 27 does not ship `ctfconvert` or `ctfmerge`: the kernel is built
+  with `DO_CTFMERGE=0` and carries no CTF.
+- XNU's default target `all` needs `env python` and `kextsymboltool`. Only
+  `build` works here: the kernel links, the kext symbol sets are not made.
+- `PLATFORM=MacOSX` breaks the `BCM2837` configuration. The board
+  configurations compile for the embedded platform only, and the kernel is
+  then named `mach.<config>.<machine>`; the script adds `kernel.*` as a link.
+- clang 21 targets `apple-m1` for `-arch arm64 -mkernel` when no `-mcpu` is
+  given, and `MACHINE_FLAGS_ARM64_BCM2837` gives none. A BCM2712
+  configuration has to say `-mcpu=cortex-a76` itself.
+- 13 patches (`0001`–`0013`) are needed to compile and link the published
+  tree. Two of them are behaviour, not build: `IORPC.kernelContent` is added
+  for the `iig` of DriverKit 440 but `IOUserServer.cpp` does not set it
+  (0006), and 35 exports of `config/Private.arm64.exports` are defined by
+  nothing in the tree and are removed (0013). `docs/patches.md` has the list.
+- The pre-commit whitespace hooks rewrote the 13 `.patch` files in place: a
+  blank context line of a unified diff is one space long. Restored from git;
+  `trailing-whitespace` and `end-of-file-fixer` now skip `patches/`.
 
 **Commits on `hil/pi5-bringup` so far:** `cabec0e` harness, `e71bbcd`
 loader reads the firmware device tree, `71ec6ec` loader hands off to XNU,
@@ -147,7 +187,9 @@ loader reads the firmware device tree, `71ec6ec` loader hands off to XNU,
 pin, `45f0eb2` Pi 5 handoff stub and `make qemu`, `25cdd06` facts of the
 bench, `2feadc1` status, `ca0118f` EEPROM gate (`hil eeprom`), `0e7583d`
 which EEPROM configuration applies where, `b92eaaa` handoff fix (E4),
-`b822dae` UART markers.
+`b822dae` UART markers, `15edf87` journal and status, `08c8aad` base of the
+`xnu-on-pi5` branch, `8f14db7` whitespace hooks out of `patches/`, `e00e46f`
+XNU build without the KDK (E5).
 
 **Ready for the board:** `build/netboot/darwintv/` = `kernel8.img` (loader,
 20,252 bytes), `config.txt` (`arm_64bit=1`, `kernel_address=0x200000`,
@@ -196,6 +238,10 @@ from `configs/pi5/eeprom-netboot.conf` applies (no `TFTP_IP`, no
 | Commit `mkdocs.yml` with the stock `check-yaml` hook | The hook cannot build mkdocs-material's `!!python/name:` tag (line 39, upstream). Hook set to syntax-only in `7955598`. |
 | `make qemu BOARD=<board>` before `45f0eb2` | The `BOARD` value was dropped: every board ran the `raspi4b` machine. |
 | Read `SD_OC: 0` as "card present" | Printed with the slot empty (E1, E2). The HDMI diagnostic's `SD: card not detected` is the reliable line. |
+| `scripts/build-xnu.sh XNU_TARGET=all` | XNU's default target needs `env python` and `kextsymboltool`, which Xcode 27 does not ship. `build` links the kernel and nothing else. |
+| `PLATFORM=MacOSX` for a board configuration | `config/MASTER.arm64.bcm2837` compiles only for the embedded platform. The script passes `PLATFORM=iPhoneOS`. |
+| Commit a `.patch` through the stock whitespace hooks | `trailing-whitespace` and `end-of-file-fixer` rewrite the blank context lines (one space) of every diff in the series. Skipped for `patches/` since `8f14db7`. |
+| Look for `ctfconvert` with `xcrun -f` | Not in Xcode 27. Build with `DO_CTFMERGE=0`; the kernel has no CTF. |
 
 ## Open questions raised on the bench
 

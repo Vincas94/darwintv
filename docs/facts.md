@@ -79,6 +79,8 @@ Anthony's Pi 5 on the HIL bench, as its own bootloader reports it. The captures 
 | `boot_args.deviceTreeP` | a physical address: read as is by `PE_init_platform`, slid later by `PE_slide_devicetree` | `pexpert/arm/pe_init.c:404, 387-390` | A |
 | Non-PAC build | board header omits `CPU_HAS_APPLE_PAC`; kernel is built arm64, not arm64e. `HAS_APPLE_PAC` is only set by `CPU_HAS_APPLE_PAC && __arm64e__` | `pexpert/pexpert/arm64/apple_arm64_common.h`; `BCM2837.h`/`BCM2712.h` omit it | A (mechanism), B (Pi 5 target) |
 | Kernel build host | XNU requires macOS/Xcode/Apple clang; not buildable on Linux | Apple XNU build docs | A |
+| Kernel file name | On the embedded platform (`PLATFORM=iPhoneOS`) the kernel is `mach.<kernel>.<machine>`; `kernel.<kernel>.<machine>` is the macOS name | `makedefs/MakeInc.def`, `KERNEL_FILE_NAME`; the build of 2026-12-05 | A |
+| Platform of the `BCM2837` configuration | `config/MASTER.arm64.bcm2837` compiles only for the embedded platform: `PLATFORM=MacOSX` fails | the build of 2026-12-05 (`scripts/build-xnu.sh`) | A |
 
 ## Prior art and the pinned tree
 
@@ -91,6 +93,7 @@ Anthony's Pi 5 on the HIL bench, as its own bootloader reports it. The captures 
 | `xnu-on-pi` page size | 4 KiB granule; its `BCM2712.h` says not to define `__ARM_16K_PG__` | branch `pexpert/pexpert/arm64/BCM2712.h` | A |
 | `xnu-on-pi` interrupt controller | IOKit `BCM2712InterruptController.cpp`, not `pexpert/arm/pe_gicv2.c` | branch tree | A |
 | `xnu-on-pi5` branch | older RPi4 branch (`RPI4.h`, `pe_gicv2.c`, `MASTER.arm64.rpi4.MacOSX`); not the BCM2712 port. Same snapshot chain as `xnu-on-pi`: 6 RPI4 commits (2026-07-23/24, "RPI4: add GICv2 and architectural timer support" among them) on `xnu-12377.121.6`; GitHub shows "16 ahead" of `xnu-8796.101.5` because of the 10 snapshots | branch tree and compare API | A |
+| What the published tree lacks | 13 patches make `xnu-8796.141.3` compile and link with Xcode 27.2: sources Apple never published (SART, UAT, AMCC, the per-SoC tunables, the performance counters), one clang flag that no longer exists, the warnings clang 21 raises, `IORPC.kernelContent` for DriverKit 440, and 35 exports that nothing defines | `patches/0001`–`0013`; `docs/patches.md` | A |
 
 
 ## Host tooling and pins
@@ -105,6 +108,10 @@ Anthony's Pi 5 on the HIL bench, as its own bootloader reports it. The captures 
 | Cross compiler on a Mac | Android NDK clang and lld 19.0.1 through the shims in `hil_tools/cross/bin/` (`--target=aarch64-none-elf`) | `make loader BOARD=pi5` with `CROSS_COMPILE`; `hil_tools/README.md` | A |
 | QEMU on the bench host | 11.1.0. `-M raspi4b` passes ATAGs at `0x100`, not a device tree. On `-M virt` a raw `-kernel` image loads at RAM base + `0x80000`; its device tree is written with `virt,dumpdtb=` and handed back with `-dtb` | `scripts/run-qemu.sh`, board `qemu-virt-dtb`; the loader's own `dtb:` line | A |
 | Firmware DTB pin | `raspberrypi/firmware` commit `d38af811` (2026-12-03), blob `8a2e69fd91eb54b5f742a4e0fef22975812cf37f`, the 6.18.66 firmware | `scripts/fetch-dtb.sh` | A |
+| Bench host toolchain | Apple M4, 10 logical CPUs, darwin 27.0.0; Xcode 27.2 (27B52), clang 21.0.0 (clang-2100.4.1.1), ld 27106.1, GNU make 3.81. No KDK; `ctfconvert` and `ctfmerge` are not in Xcode | `sysctl -n machdep.cpu.brand_string`; `xcodebuild -version`; `scripts/build-xnu.sh` | A |
+| KDK stand-ins | `availability.pl`: apple-oss-distributions/AvailabilityVersions `5d9baee345b3bc72b26c71adc65f94f2d5e9ced2`. `libfirehose_kernel.a`: compiled from libdispatch `ca80d30399cf4854d3b970076f83dde4a6e74e78` against the tree's exported headers. `libcc_kext.a`: a link to Xcode's `libclang_rt.cc_kext.a`. Private headers of `Kernel.framework`: an empty directory | `scripts/xnu/deps.sh` | A |
+| XNU build without the KDK | `scripts/build-xnu.sh`: `xnu-8796.141.3` + `patches/0001`–`0013` → `RELEASE_ARM64_BCM2837`, 9,605,976 bytes, 0 undefined symbol, 5813 defined; 91.8 s at `-j10` on the bench host. No CTF in the kernel (`DO_CTFMERGE=0`); target `build` only, because `all` needs `env python` and `kextsymboltool` | build of 2026-12-05, commit `e00e46f` | A |
+| clang target without `-mcpu` | `-arch arm64 -mkernel` with no `-mcpu` targets `apple-m1` (`__ARM_ARCH_8_5__`); `MACHINE_FLAGS_ARM64_BCM2837` carries no `-mcpu` | `makedefs/MakeInc.def`; `xcrun clang -###` through XNU's make | A |
 
 ## The rules for adding a fact
 

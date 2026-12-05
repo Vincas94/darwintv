@@ -29,6 +29,11 @@ Branch `hil/pi5-bringup`, 2026-12-05:
   `docs/research/2026-12-05-xnu-on-pi-reference.md`.
 - Facts measured on the bench unit (4 GB, `c04171`, bootloader `086b83e3`, boot timings, what
   `SD_OC: 0` really means) in `docs/facts.md`.
+- XNU build without the KDK: `scripts/build-xnu.sh` compiles `xnu-8796.141.3` plus
+  `patches/0001`–`0013` with Xcode 27.2 alone into `RELEASE_ARM64_BCM2837` (9.6 MB, no undefined
+  symbol, 92 s on an M4). `scripts/xnu/deps.sh` replaces what the KDK ships: an SDK overlay,
+  `availability.pl`, `libfirehose_kernel.a` compiled from libdispatch, `libcc_kext.a` from Xcode.
+  The kernel is not booted, and `BCM2837` is not the Pi 5's SoC.
 
 ### Changed
 
@@ -39,6 +44,11 @@ Branch `hil/pi5-bringup`, 2026-12-05:
 - The network-boot configs set `arm_64bit=1` and say the file is served at the TFTP root.
 - `make testpayload BOARD=pi5` builds the handoff stub for the Pi 5.
 - `check-yaml` checks syntax only: it could not build mkdocs-material's `!!python/name:` tag.
+- `trailing-whitespace` and `end-of-file-fixer` skip `patches/`: they rewrote the 13 patch files
+  in place (blank context lines of a unified diff are one space long).
+- The board patch series is planned from `patches/0014`. `docs/patches.md` lists the build series
+  that exists (0001–0013) and puts the console before the interrupt controller, because the
+  kernel banner needs no interrupt.
 
 ### Fixed
 
