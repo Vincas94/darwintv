@@ -90,7 +90,7 @@ Anthony's Pi 5 on the HIL bench, as its own bootloader reports it. The captures 
 | `xnu-on-pi` divergence | GitHub reports "33 ahead / 2 behind `xnu-8796.141.3`, merge base `aca3bea`". The 33 are the 10 snapshots plus the 23 port commits, so the port is one kernel generation (8796 → 12377) away from our pin, not 33 commits. Its file list is capped at 300 entries | same; `xnu-8796.141.3...xnu-on-pi` | A |
 | `xnu-on-pi` page size | 4 KiB granule; its `BCM2712.h` says not to define `__ARM_16K_PG__` | branch `pexpert/pexpert/arm64/BCM2712.h` | A |
 | `xnu-on-pi` interrupt controller | IOKit `BCM2712InterruptController.cpp`, not `pexpert/arm/pe_gicv2.c` | branch tree | A |
-| `xnu-on-pi5` branch | older RPi4 branch (`RPI4.h`, `pe_gicv2.c`, `MASTER.arm64.rpi4.MacOSX`); not the BCM2712 port | branch tree | A |
+| `xnu-on-pi5` branch | older RPi4 branch (`RPI4.h`, `pe_gicv2.c`, `MASTER.arm64.rpi4.MacOSX`); not the BCM2712 port. Same snapshot chain as `xnu-on-pi`: 6 RPI4 commits (2026-07-23/24, "RPI4: add GICv2 and architectural timer support" among them) on `xnu-12377.121.6`; GitHub shows "16 ahead" of `xnu-8796.101.5` because of the 10 snapshots | branch tree and compare API | A |
 
 
 ## Host tooling and pins
