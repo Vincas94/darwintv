@@ -1,0 +1,99 @@
+/*
+ * Reports the state the bootloader handed control in, then parks. Under QEMU:
+ *
+ *   make testpayload
+ *   make qemu BOARD=qemu-virt-dtb QEMU_EXTRA="-initrd build/test-payload.bin"
+ */
+
+#include "adt.h"
+#include "board.h"
+#include "boot_args.h"
+#include "pl011.h"
+
+#include <stdint.h>
+
+/* Saved by stub.S: x0-x3 and the stack and link register at entry. */
+struct entry_state {
+	uint64_t x0;
+	uint64_t x1;
+	uint64_t x2;
+	uint64_t x3;
+	uint64_t sp;
+	uint64_t lr;
+};
+
+void stub_main(const struct entry_state *state);
+
+static void line(const char *label, uint64_t value)
+{
+	pl011_puts(PL011_BASE, label);
+	pl011_put_hex(PL011_BASE, (uintptr_t)value);
+	pl011_puts(PL011_BASE, "\n");
+}
+
+static uint64_t le64(const uint8_t *p)
+{
+	return (uint64_t)p[0] | ((uint64_t)p[1] << 8) | ((uint64_t)p[2] << 16) |
+	       ((uint64_t)p[3] << 24) | ((uint64_t)p[4] << 32) | ((uint64_t)p[5] << 40) |
+	       ((uint64_t)p[6] << 48) | ((uint64_t)p[7] << 56);
+}
+
+void stub_main(const struct entry_state *state)
+{
+	uint64_t current_el;
+	uint64_t sctlr;
+	uint64_t cntfrq;
+
+	__asm__ volatile("mrs %0, CurrentEL" : "=r"(current_el));
+	__asm__ volatile("mrs %0, sctlr_el1" : "=r"(sctlr));
+	__asm__ volatile("mrs %0, cntfrq_el0" : "=r"(cntfrq));
+
+	pl011_puts(PL011_BASE, "\nDarwinTV test payload\n");
+	line("el:      ", current_el >> 2);
+	line("x0:      ", state->x0);
+	line("x1:      ", state->x1);
+	line("x2:      ", state->x2);
+	line("x3:      ", state->x3);
+	line("sp:      ", state->sp);
+	line("lr:      ", state->lr);
+	line("entry:   ", (uintptr_t)(void *)stub_main);
+	line("sctlr:   ", sctlr);
+	line("cntfrq:  ", cntfrq);
+
+	const struct boot_args *args = (const struct boot_args *)(uintptr_t)state->x0;
+	if (args->Revision != 2 || args->Version != 2) {
+		pl011_puts(PL011_BASE, "x0 is not a boot_args (Revision 2 / Version 2)\n");
+	} else {
+		uint8_t *adt = (uint8_t *)(uintptr_t)args->deviceTreeP;
+		uint64_t value = 0;
+		int len = 0;
+
+		line("virtBase: ", args->virtBase);
+		line("physBase: ", args->physBase);
+		line("memSize:  ", args->memSize);
+		line("topOfData:", args->topOfKernelData);
+		line("adt:      ", args->deviceTreeP);
+		line("adtLen:   ", args->deviceTreeLength);
+		line("memActual:", args->memSizeActual);
+		pl011_puts(PL011_BASE, "cmdline:  ");
+		pl011_puts(PL011_BASE, args->CommandLine);
+		pl011_puts(PL011_BASE, "\n");
+
+		uint8_t *p = adt_prop(adt, "/chosen", "dram-base", &len);
+		if (p != 0 && len == 8) {
+			line("dramBase: ", le64(p));
+		}
+		p = adt_prop(adt, "/chosen", "dram-size", &len);
+		if (p != 0 && len == 8) {
+			line("dramSize: ", le64(p));
+		}
+		p = adt_prop(adt, "/cpus/cpu0", "timebase-frequency", &len);
+		if (p != 0 && len == 4) {
+			value = (uint64_t)p[0] | ((uint64_t)p[1] << 8) | ((uint64_t)p[2] << 16) |
+				((uint64_t)p[3] << 24);
+			line("timebase: ", value);
+		}
+	}
+
+	pl011_puts(PL011_BASE, "payload done\n");
+}

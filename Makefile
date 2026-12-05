@@ -5,7 +5,7 @@ BOARD ?= pi5
 XNU_VERSION ?= xnu-8796.141.3
 KERNEL ?= build/kernel.development.bcm2712
 
-.PHONY: help bootstrap check lint test fmt docs loader qemu xnu-fetch xnu-patches fetch-dtb netboot publish-netboot payload hw-smoke clean
+.PHONY: help bootstrap check lint test fmt docs loader qemu testpayload xnu-fetch xnu-patches fetch-dtb netboot publish-netboot payload hw-smoke clean
 
 help:
 	@echo "DarwinTV"
@@ -13,6 +13,7 @@ help:
 	@echo "  make check          lint + tests + docs + shell/C checks"
 	@echo "  make loader         build bootloader/build/$(BOARD)/loader8.img"
 	@echo "  make qemu           hello loader under QEMU raspi4b"
+	@echo "  make testpayload    handoff test stub for QEMU (see scripts/mktestpayload.sh)"
 	@echo "  make docs           build the MkDocs site"
 	@echo "  make xnu-fetch      fetch XNU $(XNU_VERSION) into third_party/xnu"
 	@echo "  make xnu-patches    apply patches/ to third_party/xnu"
@@ -46,6 +47,9 @@ loader:
 
 qemu:
 	./scripts/run-qemu.sh
+
+testpayload:
+	./scripts/mktestpayload.sh
 
 xnu-fetch:
 	./scripts/fetch-xnu.sh $(XNU_VERSION)

@@ -42,6 +42,8 @@ uint32_t fdt_cells(const struct fdt *fdt, int node, const char *name, uint32_t d
 /* Decodes a reg-style property; returns the number of regions stored. */
 int fdt_regions(const struct fdt *fdt, int node, const char *name, struct fdt_region *out, int max,
 		uint32_t address_cells, uint32_t size_cells);
+/* /chosen/linux,initrd-start..-end: where a ramdisk was loaded, if any. */
+int fdt_initrd(const struct fdt *fdt, struct fdt_region *out);
 /* The memory reservation block that precedes the structure block. */
 int fdt_reserved(const struct fdt *fdt, struct fdt_region *out, int max);
 /* Prints model, memory banks, reserved regions and reservations on the UART. */

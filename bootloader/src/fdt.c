@@ -35,6 +35,18 @@ static uint32_t prop_offset(const struct fdt *fdt, const struct fdt_prop *prop)
 	return (uint32_t)(prop->data - fdt->blob);
 }
 
+/* Big-endian cells at offset, at most two (64 bits). */
+static uint64_t read_cells(const struct fdt *fdt, uint32_t offset, uint32_t cells)
+{
+	uint64_t value = 0;
+	uint32_t i;
+
+	for (i = 0; i < cells; i++) {
+		value = (value << 32) | get32(fdt, offset + 4u * i);
+	}
+	return value;
+}
+
 static int string_equal(const char *a, const char *b)
 {
 	while (*a != '\0' && *a == *b) {
@@ -293,7 +305,6 @@ int fdt_regions(const struct fdt *fdt, int node, const char *name, struct fdt_re
 	uint32_t base;
 	uint32_t stride;
 	uint32_t off;
-	uint32_t i;
 	int count = 0;
 
 	if (fdt_prop(fdt, node, name, &prop) == 0 || address_cells < 1u || address_cells > 2u ||
@@ -303,20 +314,35 @@ int fdt_regions(const struct fdt *fdt, int node, const char *name, struct fdt_re
 	base = prop_offset(fdt, &prop);
 	stride = 4u * (address_cells + size_cells);
 	for (off = 0; off + stride <= (uint32_t)prop.len && count < max; off += stride) {
-		uint64_t address = 0;
-		uint64_t size = 0;
+		uint64_t address = read_cells(fdt, base + off, address_cells);
+		uint64_t size = read_cells(fdt, base + off + 4u * address_cells, size_cells);
 
-		for (i = 0; i < address_cells; i++) {
-			address = (address << 32) | get32(fdt, base + off + 4u * i);
-		}
-		for (i = 0; i < size_cells; i++) {
-			size = (size << 32) | get32(fdt, base + off + 4u * (address_cells + i));
-		}
 		out[count].start = address;
 		out[count].size = size;
 		count++;
 	}
 	return count;
+}
+
+int fdt_initrd(const struct fdt *fdt, struct fdt_region *out)
+{
+	struct fdt_prop start;
+	struct fdt_prop end;
+	uint32_t cells;
+	int node = fdt_path(fdt, "/chosen");
+
+	if (node < 0) {
+		return 0;
+	}
+	cells = fdt_cells(fdt, fdt_root(fdt), "#address-cells", 2);
+	if (cells < 1u || cells > 2u || fdt_prop(fdt, node, "linux,initrd-start", &start) == 0 ||
+	    fdt_prop(fdt, node, "linux,initrd-end", &end) == 0 ||
+	    (uint32_t)start.len != 4u * cells || (uint32_t)end.len != 4u * cells) {
+		return 0;
+	}
+	out->start = read_cells(fdt, prop_offset(fdt, &start), cells);
+	out->size = read_cells(fdt, prop_offset(fdt, &end), cells) - out->start;
+	return out->size > 0 && out->size < FDT_MAX_SIZE;
 }
 
 int fdt_reserved(const struct fdt *fdt, struct fdt_region *out, int max)
