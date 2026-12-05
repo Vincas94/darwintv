@@ -42,6 +42,7 @@ for the PiKVM. Everything that identifies the bench lives in the gitignored `hil
 | `hil-screen [out.jpg]` | HDMI snapshot (`/api/streamer/snapshot`, ustreamer socket as fallback). Says *pas de signal* when the frame is all black: the capture stick keeps streaming black with the Pi 5 off. |
 | `hil-deploy <dir\|file>` | Publishes into the PiKVM TFTP root over SSH (`rw` → copy → `ro`, checksums verified). The only deploy path today. |
 | `hil run` | The whole loop in one command: deploy → `hil-uart` (background) → `hil-power cycle` → `hil-screen` → timings relative to power-on. |
+| `hil eeprom <check\|apply --yes>` | The one EEPROM change: `BOOT_ORDER=0xf12`, on the running Pi 5 OS over SSH. `check` is read-only and shows whether the write would be allowed. `apply` refuses unless `rpi-eeprom-update` reports the bootloader **up to date**, with the build timestamp measured on the UART, and the only difference in the configuration is the `BOOT_ORDER` line. |
 
 Typical use:
 
@@ -98,4 +99,9 @@ are unchanged.
 * No `dd`, no partitioning, nothing is ever written to the Pi 5 SD card.
 * The TFTP root must not contain `pieeprom.bin`, `recovery.bin` or `boot.conf`:
   the bootloader would rewrite its EEPROM from them.
+* On a Pi 5 the bootloader configuration is a file inside the EEPROM image:
+  changing it means reflashing the image, so the image must be the release
+  already on the board. `hil eeprom` enforces that; a `rpi-eeprom-update`
+  that says *update available* means the package would flash a newer
+  bootloader, which is not this mission's to do.
 * `logs/` holds UART captures and HDMI snapshots and is gitignored.
