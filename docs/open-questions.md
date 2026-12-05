@@ -42,8 +42,8 @@ fact to `docs/facts.md` with a confidence level and close the item here.
 | Q25 | What is the legal boundary for the tvOS userland? | Avoid distributing Apple files | `NOTICE`, `THIRD_PARTY_LICENSES.md`, `docs/tvos.md`; not legal advice |
 | Q26 | Can PSCI `CPU_ON` start cores that the loader parked in `wfe`? | SMP is deferred, but the parked-core model may block it | Test on QEMU/Pi 5; compare with TF-A held state; update `docs/boot-flow.md` |
 | Q27 | Which closed kexts/services are required by tvOS (AMFI, Sandbox, AppleKeyStore, etc.)? | The plan stubs security, but the exact dependency set is unverified | Read `launchd`/`dyld` failures, `ios-sweet`/HakiOS stubs; add to `docs/open-questions.md` and patches |
-| Q28 | Should the BCM2712 port be backported to `xnu-8796.141.3` or repin to `xnu-on-pi`? | The prior branch diverges (merge base .101.5), uses 4K and IOKit GIC | ADR 0009 chose backport; revisit only if backport cost is prohibitive |
-| Q29 | What is the ARM generic timer frequency (`CNTFRQ_EL0`)? | The DTS has no timer frequency; the ADT currently assumes 54 MHz | Loader reads/prints `CNTFRQ_EL0`; update `facts.md` and the ADT/payload |
+| Q28 | Should the BCM2712 port be backported to `xnu-8796.141.3` or repin to `xnu-on-pi`? | The prior branch diverges (merge base .101.5), uses 4K and IOKit GIC. Correction 2026-12-05: `xnu-on-pi` is 23 commits on top of `xnu-12377.121.6` (the "33 ahead" counts 10 release snapshots), so a backport carries every hunk across one kernel generation | ADR 0009 chose backport; revisit only if backport cost is prohibitive |
+| Q29 | What is the ARM generic timer frequency (`CNTFRQ_EL0`)? | The DTS has no timer frequency; the ADT currently assumes 54 MHz | The loader prints it as `cntfrq:` (commit e71bbcd) and patches `timebase-frequency` from it (commit 71ec6ec); run it on the board, then update `facts.md` and the ADT/payload |
 | Q30 | Does Pi 5 TFTP firmware load `bcm2712-rpi-5-b.dtb` from the TFTP tree? | The loader needs the firmware DTB for `/memory` | Add the DTB to the TFTP tree; `tcpdump`; serial `dtb:` pointer |
 | Q31 | What is the measured TFTP time for a 15 MB payload? | Stop-and-wait TFTP is not line-rate; current docs have no measurement | Measure after the first network boot; update `docs/network-boot.md` and `docs/facts.md` |
 
@@ -52,7 +52,9 @@ fact to `docs/facts.md` with a confidence level and close the item here.
 Move answered items here with a one-line answer and a link to the fact row. Do not delete the
 history; it is how the next agent knows what was already tried.
 
-- **Q3 — Pi 5 RAM/revision:** 8 GB, board revision `d04171` (rev 1.1, Sony UK). See
-  `docs/facts.md` and `docs/hardware/test-rig.md`.
+- **Q3 — Pi 5 RAM/revision:** first recorded as 8 GB, board revision `d04171` (rev 1.1, Sony UK):
+  another unit than the bench. The bench unit measured on 2026-12-05 is `c04171`, rev 1.1,
+  **4 GB**, Sony UK (`total-size: 32Gbit`). See `docs/facts.md` ("The bench unit") and
+  `docs/hardware/test-rig.md`.
 - **Q6 — microSD controller:** `sdio1`; the Pi 5 board DTS says "SDIO1 is used to drive the SD
   card" and "SDIO2 drives the WLAN interface". See `docs/facts.md`.

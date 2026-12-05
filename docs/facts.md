@@ -9,7 +9,7 @@ mark the confidence; do not leave it only in a chat or a code comment.
 | Fact | Value | Source | Confidence |
 |---|---|---|---|
 | SoC | Broadcom BCM2712 | BCM2712 DTS `compatible = "brcm,bcm2712"` | A |
-| Board revision | `d04171` = Raspberry Pi 5 rev 1.1, 8 GB, Sony UK | Raspberry Pi revision-codes documentation | A (user-provided code + official table) |
+| Board revision | `d04171` = Raspberry Pi 5 rev 1.1, 8 GB, Sony UK. This is the unit recorded first, not the bench unit below | Raspberry Pi revision-codes documentation | A (user-provided code + official table) |
 | CPU | 4× Cortex-A76, ARMv8.2-A, 2.4 GHz | BCM2712 DTS `cpu@0..3`, `arm,cortex-a76`; Raspberry Pi docs | A |
 | 16K translation granule | supported by A76; Pi 5 Linux uses `kernel_2712.img` with 16K pages | Raspberry Pi `config.txt` docs (Pi 5 defaults to `kernel_2712.img`, 16K page-size); ARM A76 TRM | A (CPU/firmware), B (XNU use) |
 | Interrupt controller | ARM GIC-400 (GICv2): GICD `0x10_7fff9000`, GICC `0x10_7fffa000` | BCM2712 DTS `interrupt-controller@7fff9000`, `compatible = "arm,gic-400"` | A (DTS), C (silicon revision) |
@@ -29,6 +29,24 @@ mark the confidence; do not leave it only in a chat or a code comment.
 | Timer interrupt | GIC **INTID 27** (DT PPI 11), level-low; virtual timer | BCM2712 DTS `timer` node (`GIC_PPI 11`); GIC PPI mapping | A (mapping), B (virtual timer use) |
 | Timer frequency | `CNTFRQ_EL0`; the DTS gives a 54 MHz `clk_osc` but no timer frequency | BCM2712 DTS clocks; loader must read `CNTFRQ_EL0` | C |
 | Network boot | implemented in the EEPROM second-stage bootloader; `BOOT_ORDER` mode `0x2` | Raspberry Pi EEPROM/network-boot docs | A (docs), C (exact TFTP file flow) |
+
+## The bench unit (measured 2026-12-05)
+
+Anthony's Pi 5 on the HIL bench, as its own bootloader reports it. The captures are not in git
+(`logs/`); the lines are quoted in `HIL_JOURNAL.md` (experiments E1 and E2).
+
+| Fact | Value | Source | Confidence |
+|---|---|---|---|
+| Board | Raspberry Pi 5 rev 1.1, 4 GB, Sony UK: `boardrev c04171`, `Initialising SDRAM rank 2 total-size: 32Gbit`, `DDR 4267 Mbps dual-rank:1` | bootloader UART (`logs/uart_20261205-162854.log`); the revision-code table gives `c04171` = Pi 5, 1.1, 4 GB | A |
+| Serial | `89e778fd` (the bootloader's `serial` field) | same capture | A |
+| EEPROM bootloader | `086b83e3`, 2026/05/26 16:01:25, `BUILD_TIMESTAMP=1779807685`, `MFG_VER: 1`, `EEPROM ID 0xef4015` | same capture | A |
+| EEPROM config | `BOOT_UART=1`, `POWER_OFF_ON_HALT=0`, `BOOT_ORDER=0xf461`; the bootloader itself prints `POWER_OFF_ON_HALT: 0 WAIT_FOR_POWER_BUTTON 0` | `BOOT_ORDER` from the owner, read before this session; the UART line for `POWER_OFF_ON_HALT` | B until `rpi-eeprom-config` is captured |
+| Boot order as observed | no SD card, no USB disk: `Boot mode: SD (01) order f4` → `USB-MSD (04) order f` → `RESTART (0f) order 0`, `Restart N max -1`. One loop takes 26 s, of which `USB MSD stopped. Timeout: 25 seconds` | same capture | A |
+| Card detect | `SD_OC: 0` is printed with the slot empty. The HDMI diagnostic says `SD: card not detected`: that is the line to trust | same capture, `logs/screen_20261205-162854.jpg`, card removed by the owner | A |
+| Cold-boot timing | from power on by the smart plug: `RPi: BOOTSYS` at +3.1 s and `RPi: BOOTLOADER` at +6.3 s (two runs: 3.14/6.27 s and 3.19/6.32 s) | `HIL_JOURNAL.md` E1 and E2 | A |
+| UART at 115200 | the bootloader log is decoded cleanly at 115200 8N1 through the PiKVM's FT232R on the 3-pin debug connector | same captures | A (115200 only; Q1 stays open for the faster rates) |
+| HDMI sinks | `DISP0: HPD=0 EDID=none #0 DISP1: HDMI HPD=1 EDID=ok #2`: the HDMI capture is on the connector the firmware calls DISP1 | HDMI diagnostic snapshot, `HIL_JOURNAL.md` E2 | A |
+| Firmware base DTB | `raspberrypi/firmware` `d38af811`: `memory@0` has `reg = <0 0 0 0x28000000>`, a 640 MiB placeholder; `uart10: serial@7d001000` with `interrupts = <0 0x79 4>`; `timer` PPI 13/14/11/10; `gicv2: interrupt-controller@7fff9000` (`arm,gic-400`; `0x7fff9000+0x1000`, `0x7fffa000+0x2000`, `0x7fffc000+0x2000`, `0x7fffe000+0x2000`); no `/chosen`, no `/reserved-memory`, no reservation block | `make fetch-dtb` (blob `8a2e69fd`, 79,532 bytes) read with `dtc` | A for this file; what the firmware adds at boot is Q4 |
 
 ## Apple TV / tvOS target
 
@@ -65,7 +83,8 @@ mark the confidence; do not leave it only in a chat or a code comment.
 |---|---|---|---|
 | Apple XNU ships BCM2837 support | `pexpert/pexpert/arm64/BCM2837.h`, `config/MASTER.arm64.bcm2837`, `MACHINE_FLAGS_ARM64_BCM2837`; guards in `start.s`, `startup.c`, `IOStartIOKit.cpp`, `pe_serial.c` | `apple-oss-distributions/xnu` tag `xnu-8796.141.3` | A |
 | `tansanrao/xnu` `xnu-on-pi` branch | BCM2712 port: `MASTER.arm64.bcm2712`, `BCM2712.h`, `BCM2712PlatformExpert.cpp`, `BCM2712InterruptController.cpp`, `BCM2712Serial.cpp`, `BCM2712CPU.cpp`, `machine_routines_bcm2712.c`; head `0c7ff382` (2026-09-05) | GitHub branch tree and compare API | A (files), B (behavior) |
-| `xnu-on-pi` base/divergence | merge base `aca3bea` (xnu-8796.101.5), 33 commits ahead / 2 behind `rel/xnu-8796`; not descended from `xnu-8796.141.3` | GitHub compare API | A |
+| `xnu-on-pi` base | the fork's history is a linear chain of single-parent release snapshots: `1031c58` is `xnu-10002.1.13`, …, `ac9718f` is `xnu-12377.121.6` (10 of them after `aca3bea`). The port is 23 commits on top of `ac9718f`: `ca29a30` (2026-09-02) to `0c7ff38` (2026-09-05) | GitHub compare API, commit list of `xnu-8796.101.5...xnu-on-pi`; `docs/research/2026-12-05-xnu-on-pi-reference.md` | A |
+| `xnu-on-pi` divergence | GitHub reports "33 ahead / 2 behind `xnu-8796.141.3`, merge base `aca3bea`". The 33 are the 10 snapshots plus the 23 port commits, so the port is one kernel generation (8796 → 12377) away from our pin, not 33 commits. Its file list is capped at 300 entries | same; `xnu-8796.141.3...xnu-on-pi` | A |
 | `xnu-on-pi` page size | 4 KiB granule; its `BCM2712.h` says not to define `__ARM_16K_PG__` | branch `pexpert/pexpert/arm64/BCM2712.h` | A |
 | `xnu-on-pi` interrupt controller | IOKit `BCM2712InterruptController.cpp`, not `pexpert/arm/pe_gicv2.c` | branch tree | A |
 | `xnu-on-pi5` branch | older RPi4 branch (`RPI4.h`, `pe_gicv2.c`, `MASTER.arm64.rpi4.MacOSX`); not the BCM2712 port | branch tree | A |
@@ -80,6 +99,9 @@ mark the confidence; do not leave it only in a chat or a code comment.
 | Python | 3.11+ | `pyproject.toml` | A |
 | QEMU reference | `raspi4b` (GIC-400/PL011) and `virt,gic-version=2` | `docs/testing.md`; QEMU docs | B |
 | Cross compiler | `aarch64-linux-gnu-gcc` | `bootloader/Makefile`, CI | A |
+| Cross compiler on a Mac | Android NDK clang and lld 19.0.1 through the shims in `hil_tools/cross/bin/` (`--target=aarch64-none-elf`) | `make loader BOARD=pi5` with `CROSS_COMPILE`; `hil_tools/README.md` | A |
+| QEMU on the bench host | 11.1.0. `-M raspi4b` passes ATAGs at `0x100`, not a device tree. On `-M virt` a raw `-kernel` image loads at RAM base + `0x80000`; its device tree is written with `virt,dumpdtb=` and handed back with `-dtb` | `scripts/run-qemu.sh`, board `qemu-virt-dtb`; the loader's own `dtb:` line | A |
+| Firmware DTB pin | `raspberrypi/firmware` commit `d38af811` (2026-12-03), blob `8a2e69fd91eb54b5f742a4e0fef22975812cf37f`, the 6.18.66 firmware | `scripts/fetch-dtb.sh` | A |
 
 ## The rules for adding a fact
 

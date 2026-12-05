@@ -23,10 +23,12 @@ The repository does not fork XNU. `scripts/fetch-xnu.sh` checks out `xnu-8796.14
 
 ## Backport reference
 
-The newer `tansanrao/xnu` branch **`xnu-on-pi`** (head `0c7ff382`) has a BCM2712 port. It is not
-descended from our pin (merge base `xnu-8796.101.5`, 33 ahead / 2 behind), uses **4 KiB** pages,
-and uses an **IOKit** GIC driver. Treat it as a reference for files and hardware sequencing, not
-as a cherry-pick source. See [ADR 0009](decisions/0009-bcm2712-backport.md).
+The newer `tansanrao/xnu` branch **`xnu-on-pi`** (head `0c7ff382`) has a BCM2712 port. Its 23
+port commits sit on `xnu-12377.121.6`, one kernel generation past our pin (the "merge base
+`xnu-8796.101.5`, 33 ahead / 2 behind" of GitHub's compare view counts the 10 release snapshots
+in between), it uses **4 KiB** pages, and it uses an **IOKit** GIC driver. Treat it as a reference
+for files and hardware sequencing, not as a cherry-pick source. See
+[ADR 0009](decisions/0009-bcm2712-backport.md).
 
 ## Interrupt path
 

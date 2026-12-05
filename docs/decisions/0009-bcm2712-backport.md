@@ -24,6 +24,13 @@ BCM2712 port (`MASTER.arm64.bcm2712`, `BCM2712.h`, `BCM2712PlatformExpert.cpp`,
 (`xnu-8796.101.5`), 33 commits ahead and 2 behind `rel/xnu-8796`. It is not descended from
 `xnu-8796.141.3`.
 
+> **Correction, 2026-12-05.** The paragraph above is true of ancestry only. The fork's history
+> is a chain of single-parent release snapshots, and the port's 23 commits sit on the last of
+> them, `xnu-12377.121.6`; the other 10 of the 33 are the snapshots between that and
+> `aca3bea`. The backport therefore carries every hunk across one kernel generation, not
+> across 33 commits. The decision is unchanged; its cost is higher than it looked. See
+> `docs/facts.md` ("`xnu-on-pi` base") and `docs/research/2026-12-05-xnu-on-pi-reference.md`.
+
 That branch also:
 
 - uses a **4 KiB** granule and explicitly says not to define `__ARM_16K_PG__`;
