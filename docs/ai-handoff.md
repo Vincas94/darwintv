@@ -15,13 +15,17 @@ breaking the project.
 
 ## Current state in one paragraph
 
-The host tools, docs, CI, and a freestanding M1 loader exist. The loader checks its runtime
-address, saves the firmware DTB pointer, prints `CNTFRQ_EL0`, installs exception vectors,
-sets `VPIDR_EL2`/`VMPIDR_EL2`, and validates/prints `payload.bin`. It does not parse `/memory`,
-copy the segments, build `boot_args`, or jump to XNU yet. Apple's tag ships a BCM2837 port; the
-newer `xnu-on-pi` branch is a BCM2712 backport reference (ADR 0009).
-No XNU patch, build, or Pi 5 run exists yet. The immediate milestone is M2: payload format +
-loader handoff + XNU board config/platform expert.
+The host tools, docs, CI, and a freestanding loader exist. On a real board the loader checks its
+runtime address, saves the firmware DTB pointer, prints `CNTFRQ_EL0`, installs exception
+vectors, sets `VPIDR_EL2`/`VMPIDR_EL2`, drops to EL1, reads the firmware device tree
+(`/memory`, `/reserved-memory`, `/chosen`), validates the payload, copies its segments, patches
+the ADT, builds `boot_args` and jumps to the entry with `x0` = physical `boot_args`. All of that
+is checked under QEMU with a test stub; none of it has run on a Pi 5 yet. Apple's tag ships a
+BCM2837 port; the newer `xnu-on-pi` branch is a BCM2712 backport reference (ADR 0009, one
+kernel generation ahead of the pin).
+No XNU kernel has been built and no Pi 5 run exists yet: `STATUS.md` and `HIL_JOURNAL.md` say
+where the bench and the XNU build stand. The immediate milestone is M2: XNU build + board
+config/platform expert.
 
 ## Hard rules (short version)
 

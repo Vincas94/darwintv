@@ -4,8 +4,10 @@ Running log of the hardware-in-the-loop bring-up. Newest experiment last.
 Every entry is: commit → symptom (UART) → diagnosis → result. Facts promoted to
 `docs/facts.md` are marked **A** and cite their serial log.
 
-**Latest milestone reached:** none yet on hardware (Phase 0 in progress:
-bench harness operational, BOOT_ORDER change pending).
+**Latest milestone reached:** none yet on hardware. Off the board, the loader's
+XNU handoff is done and checked under QEMU (commit `71ec6ec`), and the Pi 5
+network-boot set with a test stub is built. The bench is waiting for the
+NasPi card to be put back before the `BOOT_ORDER` change.
 
 **Bench:** see `docs/hardware/test-rig.md`; tools in `hil_tools/` (`README.md`).
 
@@ -16,6 +18,7 @@ bench harness operational, BOOT_ORDER change pending).
 | EEPROM bootloader | `086b83e3`, 2026/05/26 16:01:25, `BUILD_TIMESTAMP=1779807685` | factory/previous owner |
 | EEPROM config | `BOOT_UART=1`, `POWER_OFF_ON_HALT=0`, `BOOT_ORDER=0xf461` | target: `0xf12` |
 | SD card | **removed** by Anthony on 2026-12-05 to protect the NasPi OS | 2026-12-05 |
+| Power | off since 16:32:01, by the plug; no power action until the card is back | 2026-12-05 |
 
 ## Experiments
 
@@ -71,6 +74,83 @@ remote `pyserial` process holding the port (now: 0.5 s abort polling + a 2 s
 heartbeat on the remote side, so a closed session is noticed even with a silent
 UART); `hil setup --reboot` gave up on the first slow SSH after boot.
 
+### 2026-12-05, 16:35–17:40 — host work while the DUT is off
+
+The Pi 5 was powered off at 16:32:01 and stays off until Anthony says the
+NasPi card is back in place. Nothing below touched the plug.
+
+**E3 — QEMU, "loader → handoff → stub".** Command (the NDK wrappers are
+needed on a Mac for the loader build inside it):
+
+    CROSS_COMPILE="$PWD/hil_tools/cross/bin/aarch64-linux-gnu-" \
+    make qemu BOARD=qemu-virt-dtb \
+        QEMU_EXTRA="-initrd build/test-payload-qemu-virt-dtb.bin"
+
+The `virt` machine boots a raw image the way the Pi firmware does (image at
+a fixed address, device tree in `x0`). Loader: `fdt: model linux,dummy-virt`,
+`fdt: memory 0x40000000+0x80000000`, `kernel: 0x4020000`, `entry:
+0x40204000`, `mem: 0x7fe00000`, `ram end: 0xc0000000`, `adt: 0x40208000`,
+`args: 0x4020c000`. Stub: `el: 1`, `x0: 0x4020c000`, `x1`–`x3: 0`,
+`sctlr: 0x30d00800`, `dramBase 0x4020000`, `dramSize 0x7fe00000`,
+`timebase 0x3b9aca0` (62.5 MHz, the QEMU counter). Result: **PASS**. This
+is a toolchain and logic check, not a hardware fact.
+
+**Findings of the afternoon:**
+
+- `make qemu BOARD=qemu-virt-dtb` ran the `raspi4b` machine: the runner
+  takes its board as an argument and the Makefile did not pass it. The
+  command above is what works since `45f0eb2`; the loader commit `71ec6ec`
+  describes an older form of it.
+- The bench unit is a **4 GB** Pi 5 rev 1.1 (`c04171`; `total-size:
+  32Gbit`). The 8 GB / `d04171` recorded upstream is another unit.
+- `xnu-on-pi` is 23 commits on top of `xnu-12377.121.6`. "33 ahead of our
+  pin" counts the 10 release snapshots in between. Corrected in
+  `docs/facts.md`, noted under ADR 0009.
+- `make fetch-dtb` was broken by a stale blob pin. It now fetches from a
+  pinned `raspberrypi/firmware` commit (`f0657da`). The firmware DTB has a
+  640 MiB `memory@0` placeholder and no `/chosen`: only the running
+  firmware can answer Q4.
+- The pre-commit `check-yaml` hook rejected `mkdocs.yml` on an upstream
+  line (mkdocs-material's `!!python/name:` tag). It now checks syntax only;
+  a broken YAML file is still rejected (`7955598`).
+- `xcrun`, without `SDKROOT`, names a CommandLineTools SDK that is not
+  installed on this Mac. Every XNU build command passes `SDKROOT=macosx`.
+
+**Commits on `hil/pi5-bringup` so far:** `cabec0e` harness, `e71bbcd`
+loader reads the firmware device tree, `71ec6ec` loader hands off to XNU,
+`7955598` and `a06e9ba` hook and nav, `a860586` ignore rule, `f0657da` DTB
+pin, `45f0eb2` Pi 5 handoff stub and `make qemu`.
+
+**Ready for the board:** `build/netboot/darwintv/` = `kernel8.img` (loader,
+20,156 bytes), `config.txt` (`arm_64bit=1`, `kernel_address=0x200000`,
+`ramfsfile=payload.bin` at `0x08000000`), `bcm2712-rpi-5-b.dtb` (firmware
+`d38af811`, blob `8a2e69fd`), `payload.bin` (the stub at `phys_base
+0x02000000`, 6,024 bytes). The TFTP root of the PiKVM is `/srv/tftp` with
+no prefix: only `BOOT_ORDER` is to change in the EEPROM, so nothing else
+from `configs/pi5/eeprom-netboot.conf` applies (no `TFTP_IP`, no
+`TFTP_PREFIX_STR`).
+
+**Planned sequence for the `BOOT_ORDER` change** (the one EEPROM write):
+
+1. Anthony confirms the card is in. Power on under capture, let NasPi boot
+   to `login:`, never cut power while it runs.
+2. Read only: `rpi-eeprom-config`, `rpi-eeprom-update`, `rpi-eeprom-update
+   -l`, package version, and the bootloader release of the newest image the
+   package carries.
+3. Apply only if that image is the **same release** as the installed
+   `086b83e3` (2026-05-26). A newer release would be a firmware update,
+   which is not authorized: stop and ask.
+4. Take the card's own DTB (`hil-deploy --fetch-firmware`), compare it with
+   the firmware one, push the set with `hil-deploy`.
+5. `boot.conf` = the current config with `BOOT_ORDER=0xf12` and nothing
+   else changed; `sudo rpi-eeprom-config --apply <boot.conf> <image>`.
+6. UART capture running, `sudo reboot`. The bootloader rewrites its EEPROM
+   (the board must stay powered whatever happens on the screen), reboots,
+   tries the network first: DHCP and TFTP from the PiKVM, loader banner,
+   stub output.
+7. The stub does not touch the card. Power off from the plug, then tell
+   Anthony the board is off and the card can come out.
+
 ## Dead ends (do not retry)
 
 | Idea | Why not |
@@ -79,7 +159,10 @@ UART); `hil setup --reboot` gave up on the first slow SSH after boot.
 | Apply `BOOT_ORDER` without an OS on the Pi 5 | `rpi-eeprom-config` needs a running Linux; `rpiboot`/OTG need cables that are not connected. |
 | `rpi-eeprom-config -a boot.conf` with no image argument | It flashes the *latest* EEPROM image of the installed package: a firmware update if that package is newer than `086b83e3`. Pass the image of the installed release, or check first. |
 | Put `pieeprom.bin`, `recovery.bin`, `boot.conf` on the TFTP root | The bootloader would rewrite its EEPROM from them. Pi 5 firmware and armstub live in the EEPROM; the TFTP tree needs only `config.txt`, the loader and the DTB. |
-| `make fetch-dtb` | Upstream blob pin is stale on 2026-12-05 (`8a2e69fd…` ≠ `30c8179…`). Take the DTB from the Pi 5 SD card (`hil-deploy --fetch-firmware`). |
+| `make fetch-dtb` | Was broken: upstream blob pin stale on 2026-12-05 (`8a2e69fd…` ≠ `30c8179…`). Fixed in `f0657da` (pinned commit); compare the firmware DTB with the card's own when the card is back. |
+| Commit `mkdocs.yml` with the stock `check-yaml` hook | The hook cannot build mkdocs-material's `!!python/name:` tag (line 39, upstream). Hook set to syntax-only in `7955598`. |
+| `make qemu BOARD=<board>` before `45f0eb2` | The `BOARD` value was dropped: every board ran the `raspi4b` machine. |
+| Read `SD_OC: 0` as "card present" | Printed with the slot empty (E1, E2). The HDMI diagnostic's `SD: card not detected` is the reliable line. |
 
 ## Open questions raised on the bench
 
@@ -88,3 +171,10 @@ UART); `hil setup --reboot` gave up on the first slow SSH after boot.
 - Q: which files does the Pi 5 bootloader fetch over TFTP, and does it fall
   back from the `<serial>/` prefix to the root? → dnsmasq log of the first
   network boot (upstream Q7/Q8/Q30).
+- Q: does the firmware write `linux,initrd-start` as two cells after
+  loading `ramfsfile`? → the loader's `payload:` line: address of the
+  `ramfsaddr` means it read `/chosen`; if the stub still runs, the fixed
+  address is right too.
+- Q: is the card's own `bcm2712-rpi-5-b.dtb` (kernel 6.18.60) different
+  from the firmware one served for the first test (6.18.66)? →
+  `hil-deploy --fetch-firmware`, then `cmp`.

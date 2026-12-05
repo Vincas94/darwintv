@@ -1,13 +1,13 @@
 # Roadmap
 
-Status as of 2026-11-08. A milestone is done only when its exit criterion is reproducible by
-someone else.
+Status as of 2026-12-05, branch `hil/pi5-bringup`. A milestone is done only when its exit
+criterion is reproducible by someone else.
 
 | Milestone | Status | Exit criterion | Main work |
 |---|---|---|---|
-| **M0 — Reference** | in progress | Pi 4 XNU reference boots under QEMU; tvOS 16.6 IPSW extracts cleanly | QEMU `raspi4b`, IPSW tooling, ADT writer |
-| **M1 — Hello UART** | in progress | `DarwinTV loader` banner on the Pi 5 debug UART | `bootloader/`, `configs/pi5/` |
-| **M2 — XNU console** | in progress | XNU banner and `bsd_init` on the Pi 5 UART | payload packer/validator done; FDT, segment copy, boot_args, jump |
+| **M0 — Reference** | in progress | Pi 4 XNU reference boots under QEMU; tvOS 16.6 IPSW extracts cleanly | QEMU `raspi4b`, `qemu-virt-dtb`; IPSW tooling, ADT writer; HIL bench harness is in place |
+| **M1 — Hello UART** | in progress | `DarwinTV loader` banner on the Pi 5 debug UART | `bootloader/`, `configs/pi5/`; loader done and checked under QEMU, first Pi 5 boot waits for the EEPROM `BOOT_ORDER` change |
+| **M2 — XNU console** | in progress | XNU banner and `bsd_init` on the Pi 5 UART | loader handoff done (QEMU); XNU build without the KDK in progress; then BCM2712 board config, platform expert, GICv2 |
 | **M3 — Interrupts** | planned | GICv2 timer and UART RX IRQs stable | GIC-400 driver, PPI 27, SPI attach |
 | **M4 — Root** | planned | HFS+ root mounts; `launchd` starts | M4a RAM-disk root via U-Boot; M4b SDHCI + HFS+ persistent root |
 | **M5 — PineBoard** | planned | tvOS home screen drawn at 1080p | IOSurface, IOMobileFramebuffer, HID, identity |

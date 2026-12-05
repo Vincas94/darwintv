@@ -7,6 +7,46 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+Branch `hil/pi5-bringup`, 2026-12-05:
+
+### Added
+
+- HIL bench harness (`hil_tools/`): four non-interactive tools run from the host (`hil-power`,
+  `hil-uart`, `hil-screen`, `hil-deploy`), PiKVM provisioning (`hil setup`: static `eth0`, dnsmasq
+  DHCP + TFTP bound to it), and the one-command loop `hil run`. Bench addresses and passwords
+  live in a gitignored `hil.env`.
+- `HIL_JOURNAL.md`: every run on the real Pi 5, dead ends, and the plan for the EEPROM change.
+- The loader reads the firmware device tree (`/memory`, `/reserved-memory`, the reservation
+  block, `/chosen`), reports the memory map and `CNTFRQ_EL0`, and takes the payload from
+  `/chosen/linux,initrd-start` when the firmware loaded one.
+- The loader hands off to XNU: segments copied to `phys_base + 16 KiB`, ADT patched
+  (`dram-base`, `dram-size`, `timebase-frequency`, `random-seed`), `boot_args` built, jump at
+  EL1 with `x0` = physical `boot_args`. Checked under QEMU with a test stub (`make testpayload`).
+- Board `qemu-virt-dtb`: the `virt` machine booted the way the Pi firmware boots (raw image,
+  device tree in `x0`). `tools/payload/macho.py` wraps a flat binary as a Mach-O.
+- Cross-compilation on macOS through Android NDK wrappers (`hil_tools/cross/`).
+- `docs/research/2026-12-05-xnu-8796-boot-contract.md` and
+  `docs/research/2026-12-05-xnu-on-pi-reference.md`.
+- Facts measured on the bench unit (4 GB, `c04171`, bootloader `086b83e3`, boot timings, what
+  `SD_OC: 0` really means) in `docs/facts.md`.
+
+### Changed
+
+- `xnu-on-pi` is 23 commits on top of `xnu-12377.121.6`; the "33 ahead, merge base
+  `xnu-8796.101.5`" of the compare view counts 10 release snapshots. `docs/facts.md`,
+  `docs/patches.md`, `docs/building-xnu.md`, `docs/tvos.md` and a dated note under ADR 0009.
+- `make qemu` passes a `qemu-*` `BOARD` to the runner; before, every board ran `raspi4b`.
+- The network-boot configs set `arm_64bit=1` and say the file is served at the TFTP root.
+- `make testpayload BOARD=pi5` builds the handoff stub for the Pi 5.
+- `check-yaml` checks syntax only: it could not build mkdocs-material's `!!python/name:` tag.
+
+### Fixed
+
+- `make fetch-dtb`: the blob pin was stale. It now fetches from a pinned `raspberrypi/firmware`
+  commit and no longer depends on GNU `stat`.
+
+Earlier entries:
+
 ### Added
 
 - Initial repository scaffold: docs, ADRs, CI, devcontainer, AI-agent instructions.

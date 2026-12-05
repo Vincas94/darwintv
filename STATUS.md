@@ -1,9 +1,12 @@
 # DarwinTV status
 
-**Snapshot:** 2026-11-08 · **Phase:** pre-alpha · **XNU on a Pi 5:** not yet.
+**Snapshot:** 2026-12-05 · **Phase:** pre-alpha · **XNU on a Pi 5:** not yet.
 
-**Test target:** Raspberry Pi 5 Model B, 8 GB, board revision `d04171` (rev 1.1, Sony UK),
-Raspberry Pi Debug Probe on `/dev/ttyACM0`, first boot from **TFTP** via host `192.168.9.103`.
+**Test target (HIL bench, branch `hil/pi5-bringup`):** Raspberry Pi 5 Model B, 4 GB, board
+revision `c04171` (rev 1.1, Sony UK), bootloader `086b83e3`, FT232R adapter on the PiKVM's
+`/dev/ttyUSB0`, first boot from **TFTP** served by the PiKVM at `192.168.77.1` over a direct
+Ethernet link. Power and HDMI capture go through the PiKVM; the log of every run is
+`HIL_JOURNAL.md`. (The first snapshot named another unit, 8 GB `d04171`.)
 
 This is the first file a new contributor or AI agent should read. It separates what is built
 from what is assumed, and lists what is blocked on hardware.
@@ -12,53 +15,58 @@ from what is assumed, and lists what is blocked on hardware.
 
 | Item | State | Evidence |
 |---|---|---|
-| Host tooling | works | `pytest` (19 tests), `ruff`, `shellcheck`, `clang-format`, `mkdocs --strict` |
+| Host tooling | works | `pytest` (21 tests), `ruff`, `shellcheck`, `clang-format`, `mkdocs --strict` |
 | ADT writer | works on the host | `tools/adt/adt.py`, tests; not yet consumed by XNU |
 | IPSW listing/extraction | works on local ZIPs | `tools/ipsw/extract.py`, tests |
-| M1 loader | builds | `make loader BOARD=pi5`, `qemu-raspi4b`, `qemu-virt`; ~9.1 KB raw image (vectors + payload validator) |
-| M1 loader on QEMU | **verified** | `raspi4b` (local QEMU 11) and `virt` (CI) boot the banner; payload validator prints a synthetic payload |
-| M1 loader on hardware | **not run** | no Pi 5 boot yet |
-| Payload packer/validator | works | `tools/payload`, 6 tests; `payload.bin` round-trips |
-| XNU patches | none yet | `patches/` is empty; `docs/patches.md` is the plan |
-| XNU build | not attempted | needs macOS/Xcode; `docs/building-xnu.md` |
+| M1 loader | builds | `make loader BOARD=pi5`, `qemu-raspi4b`, `qemu-virt`, `qemu-virt-dtb`; 20 KB raw image (banner, firmware device tree, payload validator, XNU handoff) |
+| M1 loader on QEMU | **verified** | `raspi4b` banner (local QEMU 11 and CI `virt`); `qemu-virt-dtb` boots it with a device tree at the Pi firmware's load address |
+| M1 loader on hardware | **not run** | the bootloader's own log is captured on the bench (`HIL_JOURNAL.md` E1, E2); the loader has not been given a boot medium yet |
+| M2 loader handoff | **verified under QEMU only** | segments copied, ADT patched, `boot_args` built, jump at EL1 with `x0` = `boot_args`; a test stub prints what it was handed (`make testpayload`) |
+| Payload packer/validator | works | `tools/payload`; a real Mach-O round-trips, a flat binary can be wrapped as one |
+| HIL bench harness | works on the real bench | `hil_tools/`: `hil-power`, `hil-uart` and `hil-screen` were exercised on the bench on 2026-12-05; `hil-deploy status` reads the PiKVM's TFTP root (still empty: no set pushed yet) |
+| XNU patches | build-enabling series in progress | `docs/patches.md` is the plan for the board port |
+| XNU build | in progress | Xcode 27.2 on the bench Mac, no KDK; `docs/building-xnu.md` |
 | tvOS IPSW extraction | researched, not automated | `docs/ipsw.md`; `OS`/DeviceTree roles verified from the ZIP |
 | tvOS root image | not built | `tools/rootfs/README.md` is the plan; `scripts/make-rootfs.sh` exits 2 |
-| Pi 5 network boot | host ready, not hardware-tested | `docs/network-boot.md`; `tftpd.service`; EEPROM `BOOT_ORDER=0xf12` |
-| TFTP DTB | fetched and verified | `make fetch-dtb`; blob `30c8179…`; published with `make netboot` |
-| Hardware facts | catalogued with confidence | `docs/facts.md` — read the confidence column |
+| Pi 5 network boot | host and PiKVM ready, not hardware-tested | `docs/network-boot.md`; DHCP + TFTP provisioned on the PiKVM (`hil setup`), set pushed with `hil-deploy`; EEPROM `BOOT_ORDER=0xf12` not applied yet |
+| TFTP DTB | fetched from a pinned firmware commit | `make fetch-dtb`; `raspberrypi/firmware` `d38af811`, blob `8a2e69fd…` (the first pin, `30c8179…`, went stale) |
+| Hardware facts | catalogued with confidence | `docs/facts.md` — read the confidence column; the bench unit has its own table |
 | Open research | listed | `docs/open-questions.md` |
 | Prior-art/plan review | recorded | BCM2837 support and the newer BCM2712 branch in `docs/facts.md`, ADR 0009, and the [review addendum](https://github.com/Vincas94/darwintv/blob/main/docs/research/2026-11-08-review-addendum.md) |
 
 ## What is not done
 
-- No XNU source tree is pinned/fetched in this workspace (`third_party/xnu` is empty).
-- No `patches/0001-*.patch` exists.
-- No XNU kernel has been built for BCM2712.
-- The loader validates and prints a payload, but does not copy the segments or jump yet (M2).
-- The loader prints a banner, preserves the DTB pointer, and validates/prints a payload; it does
-  not parse `/memory`, copy segments, build `boot_args`, or jump to XNU yet.
+- No XNU kernel has been built: the closed pieces of the XNU build are being replaced on the
+  bench Mac (`scripts/build-xnu.sh`).
+- No board patch exists (`patches/0001-*.patch` for BCM2712).
+- The loader's handoff has never run on the Pi 5: it needs the first network boot.
 - No SDHCI, HFS+, framebuffer, HID or RP1 driver.
 - No tvOS root image or `PineBoard` run.
 
-## Blocked on the UART cable / hardware
+## Blocked on the bench
 
-1. Confirm the Pi 5 debug UART clock and usable baud rates on the actual board.
-2. Confirm the Debug Probe's maximum reliable baud and signal integrity at 460800/576000.
-3. Dump the firmware FDT (`/memory`, `/reserved-memory`) and read `CNTFRQ_EL0` to replace the
-   placeholder memory/timer values.
-4. Read `GICD_PIDR2`, `GICD_TYPER`, `GICC_IIDR` to confirm the GIC-400 revision.
-5. Confirm the EEPROM network-boot TFTP file flow, including the DTB, on the Pi 5 firmware.
-6. Run the M1 loader on the Pi 5 and capture the banner.
+The Pi 5's SD card holds a NAS OS. Its owner took the card out during bring-up, so the board is
+off until it is back: changing `BOOT_ORDER` needs the board running.
+
+1. Boot the NasPi card under UART capture, read the EEPROM config and the bootloader release
+   the installed `rpi-eeprom` package would flash.
+2. Apply `BOOT_ORDER=0xf12` (and nothing else) with an image of the **same** release.
+3. First network boot: DHCP and TFTP from the PiKVM, `DarwinTV loader` banner, then the handoff
+   stub (`build/netboot/darwintv/`).
+4. From that boot: the firmware's `/memory` and `/reserved-memory` (Q4), `CNTFRQ_EL0` (Q29),
+   the TFTP file flow (Q7, Q8, Q30).
+5. Still later on hardware: `GICD_PIDR2`, `GICD_TYPER`, `GICC_IIDR` (Q5); UART clock and faster
+   baud rates (Q1, Q2).
 
 ## Immediate task queue
 
-1. **M1 on hardware:** TFTP-boot `loader8.img`, capture the banner at 115200, record the DTB
-   pointer and `CNTFRQ_EL0`.
-2. **Fact pass:** replace every `C` confidence row in `docs/facts.md` that the board can answer.
-3. **M2 loader:** parse the firmware `/memory`, copy payload segments to `0x02004000`, build
-   `boot_args` from the embedded ADT, and jump to XNU.
-4. **XNU build:** pin `xnu-8796.141.3`, base the BCM2712 board config on Apple's BCM2837 port,
-   and add the platform expert/GICv2 path (ADR 0009).
+1. **XNU build:** make `xnu-8796.141.3` build on the bench Mac without the KDK
+   (`scripts/build-xnu.sh`, build-enabling patches).
+2. **First network boot** as soon as the card is back (sequence in `HIL_JOURNAL.md`).
+3. **Fact pass:** replace every `C` confidence row in `docs/facts.md` that the board can answer.
+4. **BCM2712 board config:** base it on Apple's BCM2837 port, add the platform expert and the
+   GICv2 path (ADR 0009; the reference branch is one kernel generation ahead, see the note
+   under that ADR).
 
 ## Confidence legend
 

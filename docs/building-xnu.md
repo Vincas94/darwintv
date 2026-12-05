@@ -61,7 +61,9 @@ That is the only in-tree example of XNU on a non-Apple SoC. For BCM2712:
 `tansanrao/xnu` branch **`xnu-on-pi`** (head `0c7ff382`, 2026-09-05) already contains a BCM2712
 port. It is a **backport reference**, not a base:
 
-- its merge base is `xnu-8796.101.5`, not our `xnu-8796.141.3` tag (33 ahead / 2 behind);
+- the fork's history is a chain of release snapshots and the port's 23 commits sit on
+  `xnu-12377.121.6`, one kernel generation past our `xnu-8796.141.3` tag. (GitHub's "merge base
+  `xnu-8796.101.5`, 33 ahead / 2 behind" counts the 10 snapshots in between.);
 - it uses a **4 KiB** granule and an **IOKit** GIC driver;
 - we keep **16 KiB** pages for tvOS and start with the pexpert GICv2 path.
 
@@ -111,8 +113,9 @@ python -m tools.payload pack --kernel ... --out build/payload.bin
 python -m tools.payload info build/payload.bin
 ```
 
-The loader validates the magic/CRC, prints the payload, and (next M2 step) copies the segments to
-`0x02004000`, builds `boot_args`, and jumps.
+The loader validates the magic/CRC, prints the payload, copies the segments to
+`phys_base + 16 KiB` (`0x02004000` with the default `--phys-base 0x02000000`), patches the ADT,
+builds `boot_args` behind it and jumps. Checked under QEMU with a stub, not yet with XNU.
 
 ## Step 5 — boot
 

@@ -19,21 +19,23 @@ The loader deliberately does **not** touch `IBRD`/`FBRD`: the firmware has
 already configured 115200 8N1, and the BCM2712 UART reference clock is not yet
 modelled here.
 
-## Current M2 state
+## Boot flow
 
-The loader now:
+On a board with a firmware device tree, the loader:
 
 1. checks its runtime address against `LOAD_ADDR` and prints a clear EEPROM error on mismatch,
-2. saves the firmware DTB pointer (`x0`) and prints it plus `CNTFRQ_EL0`,
+2. saves the firmware DTB pointer (`x0`), prints it plus `CNTFRQ_EL0`, and reports what the
+   device tree says about memory (`fdt:` lines),
 3. installs EL1/EL2 exception vectors that print `ESR`/`ELR`/`FAR`/`SPSR`,
 4. copies `MIDR_EL1`/`MPIDR_EL1` to `VPIDR_EL2`/`VMPIDR_EL2` before the EL drop,
-5. validates `payload.bin` at `PAYLOAD_ADDR` (magic, version, bounds, CRC32),
+5. validates the payload (`payload.bin` at `PAYLOAD_ADDR`, or where
+   `/chosen/linux,initrd-start` says the firmware loaded one): magic, version, bounds, CRC32,
 6. prints the entry, bases, segments and command line,
-7. spins.
+7. copies the segments to `phys_base + 16 KiB + (vmaddr - virt_base)`, patches the ADT
+   (`dram-base`, `dram-size`, `timebase-frequency`, `random-seed`), builds `boot_args` behind
+   it, and jumps to the entry at EL1 with `x0` = physical `boot_args`, MMU and caches off.
 
-Next:
-
-1. parse `/memory` from the firmware FDT,
-2. copy the payload segments to `phys_base + (vmaddr - virt_base)`,
-3. build `boot_args` behind the ADT,
-4. jump to the entry with `x0 = boot_args` at EL1.
+Without a valid payload it prints `no valid payload at` and stops. Without a device tree it
+still hands off: the payload's own window is then the only memory limit.
+`make testpayload` builds a stub that prints what it was handed; the chain is checked under
+QEMU (`make qemu BOARD=qemu-virt-dtb QEMU_EXTRA="-initrd <stub payload>"`), not yet on a Pi 5.

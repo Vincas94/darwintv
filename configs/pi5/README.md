@@ -40,7 +40,8 @@ sync
 ```
 
 Keep a backup of the original `config.txt` and the boot partition. The loader
-does not write to the SD card; it only prints to the UART and spins.
+does not write to the SD card: it prints to the UART, then loads the payload
+and hands control to it (`bootloader/README.md`).
 
 ## Expected output
 
