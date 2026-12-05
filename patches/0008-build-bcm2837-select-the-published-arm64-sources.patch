@@ -1,0 +1,36 @@
+From 4fa684baeccacbbbaf60e73866d152cd9bc56dbc Mon Sep 17 00:00:00 2001
+From: elkir0 <anthony.dhaene@gmail.com>
+Date: Sat, 5 Dec 2026 18:40:49 -0400
+Subject: [PATCH 08/13] config/bcm2837: select the arm64 sources the published
+ tree carries
+
+KERNEL_BASE names ARM_EXTRAS_BASE, which no file of the published sources defines
+(the other arm64 configurations name it as well): doconf stops on the unknown
+attribute. The group stands for the pmap, the arm64 assembly and the per-SoC extras
+(config_pmap_ppl, nos_arm_asm, nos_arm_pmap, ...); the first is already named here,
+so the two others take its place.
+
+Without them the kernel is linked without osfmk/arm/pmap/*.c and without the arm64
+assembly sources (locore.s, start.s, caches_asm.s, ...): 240 undefined symbols.
+
+Signed-off-by: elkir0 <anthony.dhaene@gmail.com>
+---
+ config/MASTER.arm64.bcm2837 | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/config/MASTER.arm64.bcm2837 b/config/MASTER.arm64.bcm2837
+index 1ed75ee..1182009 100644
+--- a/config/MASTER.arm64.bcm2837
++++ b/config/MASTER.arm64.bcm2837
+@@ -16,7 +16,7 @@
+ #  Standard Apple OS Configurations:
+ #  -------- ----- -- ---------------
+ #
+-#  KERNEL_BASE =    [ arm64 config_pmap_ppl xsmall msgb_small config_embedded config_requires_u32_munging ARM_EXTRAS_BASE ]
++#  KERNEL_BASE =    [ arm64 config_pmap_ppl xsmall msgb_small config_embedded config_requires_u32_munging nos_arm_asm nos_arm_pmap ]
+ #  KERNEL_RELEASE = [ KERNEL_BASE ]
+ #  KERNEL_DEV =     [ KERNEL_BASE development mach_assert config_xnupost proc_ref_debug ]
+ #  KERNEL_DEBUG =   [ KERNEL_BASE debug mach_assert config_xnupost config_waitq_stats config_workloop_debug ]
+-- 
+2.52.0
+
