@@ -1,8 +1,10 @@
 /*
- * Reports the state the bootloader handed control in, then parks. Under QEMU:
+ * Reports the state the bootloader handed control in, checks it the way XNU's
+ * start.s does, then parks. Under QEMU:
  *
  *   make testpayload
- *   make qemu BOARD=qemu-virt-dtb QEMU_EXTRA="-initrd build/test-payload.bin"
+ *   make qemu BOARD=qemu-virt-dtb \
+ *       QEMU_EXTRA="-initrd build/test-payload-qemu-virt-dtb.bin"
  */
 
 #include "adt.h"
@@ -12,7 +14,14 @@
 
 #include <stdint.h>
 
-/* Saved by stub.S: x0-x3 and the stack and link register at entry. */
+/* Where the linker script put the entry point (scripts/mktestpayload.sh). A
+ * runtime address of it would be PC-relative, so it comes from the build. */
+#ifndef LINK_BASE
+#error "LINK_BASE, the link address of the stub, must be defined"
+#endif
+
+/* Saved by stub.S: x0-x3, the stack and link register at entry, and the
+ * address the entry point really ran at. */
 struct entry_state {
 	uint64_t x0;
 	uint64_t x1;
@@ -20,6 +29,7 @@ struct entry_state {
 	uint64_t x3;
 	uint64_t sp;
 	uint64_t lr;
+	uint64_t entry_pa;
 };
 
 void stub_main(const struct entry_state *state);
@@ -66,6 +76,7 @@ void stub_main(const struct entry_state *state)
 	} else {
 		uint8_t *adt = (uint8_t *)(uintptr_t)args->deviceTreeP;
 		uint64_t value = 0;
+		uint64_t mapped;
 		int len = 0;
 
 		line("virtBase: ", args->virtBase);
@@ -78,6 +89,22 @@ void stub_main(const struct entry_state *state)
 		pl011_puts(PL011_BASE, "cmdline:  ");
 		pl011_puts(PL011_BASE, args->CommandLine);
 		pl011_puts(PL011_BASE, "\n");
+
+		/* XNU (start.s) maps its whole image as VA = virtBase + (PA - physBase)
+		 * once it has moved both bases to the header. For the entry point that
+		 * must give back this code's own link address, or the kernel would run
+		 * shifted. */
+		mapped = args->virtBase + (state->entry_pa - args->physBase);
+		line("entryPa: ", state->entry_pa);
+		line("mapped:  ", mapped);
+		line("linked:  ", LINK_BASE);
+		if (mapped == LINK_BASE) {
+			pl011_puts(PL011_BASE, "xnu layout: ok\n");
+		} else {
+			pl011_puts(PL011_BASE, "xnu layout: WRONG by ");
+			pl011_put_hex(PL011_BASE, (uintptr_t)(mapped - LINK_BASE));
+			pl011_puts(PL011_BASE, "\n");
+		}
 
 		uint8_t *p = adt_prop(adt, "/chosen", "dram-base", &len);
 		if (p != 0 && len == 8) {

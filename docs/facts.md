@@ -74,6 +74,9 @@ Anthony's Pi 5 on the HIL bench, as its own bootloader reports it. The captures 
 | ADT format | `{u32 nprops, u32 nchildren, props, children}`, property name 32 bytes, length + value | `pexpert/gen/device_tree.c`; `tools/adt/adt.py` | A |
 | RAM-disk root | `/chosen/memory-map` property `RAMDisk` = `<physical base, size>` creates `/dev/md0`; `rd=md0` roots on it | `iokit/bsddev/IOKitBSDInit.cpp`; `bsd/kern/bsd_init.c` | A |
 | 16K pages | `__ARM_16K_PG__` selects `ARM_PGSHIFT 14` | `osfmk/arm64/proc_reg.h`; `osfmk/mach/arm/vm_param.h` | A |
+| Bootstrap image map | `start.s` maps the kernel image with whole L2 blocks (32 MiB at 16 KiB pages): the block index comes from the virtual base and the physical side is masked to the block. The physical base must therefore sit in its block exactly as the link base does. The link base `0xfffffff007000000` is 16 MiB into a block, so the kernel is loaded at `0x03000000`, not `0x02000000` | `osfmk/arm64/start.s`: `create_l2_block_entries`, `create_bootstrap_mapping`, xnu-8796.141.3 | A (source), B (not yet run with a real kernel) |
+| `boot_args.virtBase` | names the page below the Mach-O header: `start.s` takes the address its header really is at and adds `header − physBase` to both bases | `osfmk/arm64/start.s:551-574`; same layout as the xnu-on-pi loader (`Loader.swift`) | A |
+| `boot_args.deviceTreeP` | a physical address: read as is by `PE_init_platform`, slid later by `PE_slide_devicetree` | `pexpert/arm/pe_init.c:404, 387-390` | A |
 | Non-PAC build | board header omits `CPU_HAS_APPLE_PAC`; kernel is built arm64, not arm64e. `HAS_APPLE_PAC` is only set by `CPU_HAS_APPLE_PAC && __arm64e__` | `pexpert/pexpert/arm64/apple_arm64_common.h`; `BCM2837.h`/`BCM2712.h` omit it | A (mechanism), B (Pi 5 target) |
 | Kernel build host | XNU requires macOS/Xcode/Apple clang; not buildable on Linux | Apple XNU build docs | A |
 

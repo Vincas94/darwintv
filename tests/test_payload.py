@@ -118,4 +118,6 @@ def test_info_text_mentions_segments() -> None:
     blob, _ = build_payload(image)
     text = info_text(blob)
     assert "segments:   1" in text
-    assert "phys_base:  0x0000000002000000" in text
+    # The header's own link address, and a base 16 MiB into a 32 MiB block like it.
+    assert "virt_base:  0xfffffff007004000" in text
+    assert "phys_base:  0x0000000003000000" in text

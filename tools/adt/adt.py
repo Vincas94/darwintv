@@ -108,7 +108,7 @@ def _serialize(node: Node) -> bytes:
 
 
 def pi5_adt(
-    dram_base: int = 0x02000000,
+    dram_base: int = 0x03000000,
     dram_size: int = 0x0FE000000,
     cmdline: str = "debug=0xc serial=1 cpus=1 keepsyms=1 -noprogress",
     timebase: int = TIMEBASE_HZ,
@@ -178,7 +178,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Build a Raspberry Pi 5 ADT blob")
     parser.add_argument("--out", type=Path, default=Path("build/pi5.adt"))
     parser.add_argument("--cmdline", default="debug=0xc serial=1 cpus=1 keepsyms=1 -noprogress")
-    parser.add_argument("--dram-base", type=lambda x: int(x, 0), default=0x02000000)
+    parser.add_argument("--dram-base", type=lambda x: int(x, 0), default=0x03000000)
     parser.add_argument("--dram-size", type=lambda x: int(x, 0), default=0x0FE000000)
     parser.add_argument("--ramdisk-base", type=lambda x: int(x, 0), default=None)
     parser.add_argument("--ramdisk-size", type=lambda x: int(x, 0), default=None)

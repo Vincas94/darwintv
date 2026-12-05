@@ -12,19 +12,24 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 CROSS_COMPILE="${CROSS_COMPILE:-aarch64-linux-gnu-}"
 BOARD="${BOARD:-qemu-virt-dtb}"
 # Payload virt_base (tools/payload/payload.py): the stub is linked there and
-# the bootloader runs it from phys_base + 16 KiB with the MMU off.
-VIRT_BASE=0xfffffff006000000
+# the bootloader runs it from phys_base + 16 KiB with the MMU off. XNU's own
+# link address (ARM64_LINK_ADDR), so that the test keeps XNU's layout: the
+# base XNU is given is the 32 MiB aligned page below it.
+VIRT_BASE=0xfffffff007004000
 case "$BOARD" in
 qemu-virt-dtb)
 	# The QEMU virt machine has its RAM at 0x40000000: the kernel window
 	# starts 32 MiB above it, like the Pi 5 layout (loader below, kernel above).
+	# XNU maps its image in 32 MiB blocks whose index comes from the virtual
+	# address: the physical base must sit in its block the way the link base
+	# (0xfffffff007000000) does, 16 MiB in.
 	BOARD_FLAGS=(-DBOARD_QEMU_VIRT_DTB)
-	PHYS_BASE=0x40200000
+	PHYS_BASE=0x43000000
 	;;
 pi5)
 	# bootloader/include/board.h takes the Pi 5 as its default board.
 	BOARD_FLAGS=()
-	PHYS_BASE=0x02000000
+	PHYS_BASE=0x03000000
 	;;
 *)
 	echo "error: unknown BOARD '$BOARD' (qemu-virt-dtb or pi5)" >&2
@@ -35,7 +40,7 @@ OUT="$ROOT/build/testpayload/$BOARD"
 PAYLOAD="$ROOT/build/test-payload-$BOARD.bin"
 
 CFLAGS=(-std=c11 -O2 -g -Wall -Wextra -Werror -ffreestanding -fno-stack-protector
-	-fno-pic -fno-pie -mgeneral-regs-only -mstrict-align
+	-fno-pic -fno-pie -mgeneral-regs-only -mstrict-align -DLINK_BASE="$VIRT_BASE"
 	${BOARD_FLAGS[@]+"${BOARD_FLAGS[@]}"} -I"$ROOT/bootloader/include")
 
 mkdir -p "$OUT"

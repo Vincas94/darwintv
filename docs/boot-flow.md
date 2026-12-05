@@ -12,7 +12,7 @@ BCM2712 boot ROM
           └─ DarwinTV bootloader (EL2)
               ├─ parks secondary cores
               ├─ parses the firmware FDT (/memory)
-              ├─ copies the XNU Mach-O to 0x02000000 + 0x4000
+              ├─ copies the XNU Mach-O to 0x03000000 + 0x4000
               ├─ builds the ADT and boot_args behind the kernel
               └─ EL2 → EL1, x0 = boot_args, jump
                   └─ XNU → platform expert → bsd_init
@@ -25,11 +25,11 @@ off at EL1. The fields the loader must fill:
 
 | Field | Value |
 |---|---|
-| `virtBase` | kernel link base (for example `0xfffffff006000000`) |
-| `physBase` | kernel physical base (`0x02000000`) |
+| `virtBase` | the base below the kernel image, not the header: the header's link address minus 16 KiB (`0xfffffff007000000` for a kernel linked at XNU's `ARM64_LINK_ADDR`). XNU's `start.s` moves it to the header itself |
+| `physBase` | the page below the image (`0x03000000`); it must sit in a 32 MiB block as the link base does, because XNU maps its image with whole blocks |
 | `memSize` | usable RAM end minus `physBase` |
 | `topOfKernelData` | end of ADT + `boot_args`, page-aligned |
-| `deviceTreeP` | ADT virtual address (`virtBase + (adt_pa - physBase)`) |
+| `deviceTreeP` | ADT **physical** address: XNU reads it on the identity map and slides it itself (`PE_slide_devicetree`) |
 | `deviceTreeLength` | ADT size |
 | `CommandLine` | `debug=0xc serial=1 cpus=1 keepsyms=1 -noprogress` |
 | `memSizeActual` | full RAM size |
@@ -64,10 +64,10 @@ Apple TV's `DeviceTree.j42dap.im4p` so `MobileGestalt` and `PineBoard` see the r
 | Region | Address |
 |---|---|
 | Loader | `0x00200000` |
-| XNU Mach-O | `0x02004000` (16K header offset) |
+| XNU Mach-O header | `0x03004000` (16 KiB above a base that lines up with the link address) |
 | ADT | after the kernel |
 | `boot_args` | after the ADT |
-| Kernel RAM window | `0x02000000` … min(RAM, 4 GB) |
+| Kernel RAM window | `0x03000000` … min(RAM, 4 GB) |
 
 The BCM2712 `soc` block at `0x10_7c000000` is about 65.9 GiB, well above the 16 GiB maximum RAM
 (the 16 GiB end is `0x4_0000_0000`). It is not a RAM conflict. The first boot caps the kernel
@@ -78,7 +78,7 @@ marked `C` in `docs/facts.md`.
 ## Why the loader is at 0x200000
 
 The Pi 5 firmware's documented 64-bit load address is `0x200000`. The loader must end before
-`0x02000000`, where the XNU Mach-O begins. The linker script asserts this.
+`0x03000000`, where the XNU kernel image begins. The linker script asserts this.
 
 
 ## Secondary cores

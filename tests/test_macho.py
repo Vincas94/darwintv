@@ -1,5 +1,5 @@
 from tools.payload.macho import wrap_flat
-from tools.payload.payload import parse_macho
+from tools.payload.payload import build_payload, parse_macho
 
 
 def test_wrap_flat_round_trips_through_the_kernel_parser() -> None:
@@ -26,3 +26,15 @@ def test_wrap_flat_rejects_an_entry_outside_the_binary() -> None:
         assert "outside" in str(exc)
     else:
         raise AssertionError("entry outside the binary must be rejected")
+
+
+def test_payload_takes_virt_base_from_the_kernel_header() -> None:
+    # XNU maps its image as VA = virtBase + (PA - physBase), so virt_base has to
+    # be the header's own link address, whatever the kernel was linked at.
+    vmaddr = 0xFFFFFFF007004000  # ARM64_LINK_ADDR of xnu-8796
+    macho = wrap_flat(bytes(64), vmaddr=vmaddr, entry=vmaddr)
+
+    _, header = build_payload(macho, phys_base=0x03000000)
+
+    assert header.virt_base == vmaddr
+    assert header.entry_va == vmaddr

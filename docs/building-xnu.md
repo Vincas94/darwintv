@@ -114,7 +114,7 @@ python -m tools.payload info build/payload.bin
 ```
 
 The loader validates the magic/CRC, prints the payload, copies the segments to
-`phys_base + 16 KiB` (`0x02004000` with the default `--phys-base 0x02000000`), patches the ADT,
+`phys_base + 16 KiB` (`0x03004000` with the default `--phys-base 0x03000000`), patches the ADT,
 builds `boot_args` behind it and jumps. Checked under QEMU with a stub, not yet with XNU.
 
 ## Step 5 — boot

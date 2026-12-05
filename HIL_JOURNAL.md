@@ -95,6 +95,31 @@ a fixed address, device tree in `x0`). Loader: `fdt: model linux,dummy-virt`,
 `timebase 0x3b9aca0` (62.5 MHz, the QEMU counter). Result: **PASS**. This
 is a toolchain and logic check, not a hardware fact.
 
+**E4 — QEMU, same chain, loader of `71ec6ec` against a stub that checks
+XNU's own rule.** Read from `osfmk/arm64/start.s` (xnu-8796.141.3), not
+guessed: XNU moves `virtBase` and `physBase` to the address its Mach-O
+header really is at, then maps its image with `VA = virtBase + (PA -
+physBase)` using whole L2 blocks (32 MiB at 16 KiB pages), the block index
+taken from the virtual address and the physical side masked to the block.
+Two consequences the first stub could not see, because it runs wherever it
+is put:
+
+- `boot_args.virtBase` has to name the page below the image. The loader
+  gave the header's address: the stub, now checking `virtBase + (entryPA -
+  physBase)` against its link address, says `xnu layout: WRONG by 0x4000`
+  on the loader of `71ec6ec`.
+- The kernel cannot be loaded at `0x02000000`. XNU's link base
+  (`0xfffffff007000000`) is 16 MiB into a 32 MiB block, so the physical
+  base must be as well: `0x03000000`. xnu-on-pi gets away with
+  `0x02000000` only because it runs 4 KiB pages (2 MiB blocks).
+
+After the fix (stub linked at XNU's `ARM64_LINK_ADDR`, base `0x43000000`
+under QEMU): `virtBase: 0xfffffff007000000`, `physBase: 0x43000000`,
+`mapped` = `linked` = `0xfffffff007004000`, **`xnu layout: ok`**. The
+loader now refuses a base that does not sit in its block like the link
+address, and the packer takes `virt_base` from the kernel's own header.
+Result: **PASS** (logic), still to be confirmed with a real kernel.
+
 **Findings of the afternoon:**
 
 - `make qemu BOARD=qemu-virt-dtb` ran the `raspi4b` machine: the runner
@@ -122,10 +147,10 @@ loader reads the firmware device tree, `71ec6ec` loader hands off to XNU,
 pin, `45f0eb2` Pi 5 handoff stub and `make qemu`.
 
 **Ready for the board:** `build/netboot/darwintv/` = `kernel8.img` (loader,
-20,156 bytes), `config.txt` (`arm_64bit=1`, `kernel_address=0x200000`,
+20,252 bytes), `config.txt` (`arm_64bit=1`, `kernel_address=0x200000`,
 `ramfsfile=payload.bin` at `0x08000000`), `bcm2712-rpi-5-b.dtb` (firmware
 `d38af811`, blob `8a2e69fd`), `payload.bin` (the stub at `phys_base
-0x02000000`, 6,024 bytes). The TFTP root of the PiKVM is `/srv/tftp` with
+0x03000000`, 6,316 bytes). The TFTP root of the PiKVM is `/srv/tftp` with
 no prefix: only `BOOT_ORDER` is to change in the EEPROM, so nothing else
 from `configs/pi5/eeprom-netboot.conf` applies (no `TFTP_IP`, no
 `TFTP_PREFIX_STR`).

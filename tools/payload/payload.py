@@ -186,16 +186,27 @@ def parse_macho(data: bytes) -> MachO:
 def build_payload(
     kernel: bytes,
     *,
-    virt_base: int = 0xFFFFFFF006000000,
-    phys_base: int = 0x02000000,
+    virt_base: int | None = None,
+    phys_base: int = 0x03000000,
     mem_size: int = 0x0FE000000,
     cmdline: str = "debug=0xc serial=1 cpus=1 keepsyms=1 -noprogress",
     adt: bytes | None = None,
     ramdisk: tuple[int, int] | None = None,
     timebase: int = 54_000_000,
 ) -> tuple[bytes, PayloadHeader]:
-    """Pack a kernel Mach-O, an ADT and a command line into payload.bin."""
+    """Pack a kernel Mach-O, an ADT and a command line into payload.bin.
+
+    ``virt_base`` is the link address of the Mach-O header, the first bytes of
+    the lowest segment: the bootloader places segment bytes at
+    ``phys_base + 16 KiB + (vmaddr - virt_base)`` and reports
+    ``virt_base - 16 KiB`` to XNU as ``boot_args.virtBase``. It defaults to the
+    kernel's own value rather than to a constant, because XNU maps its image
+    as ``VA = virtBase + (PA - physBase)``: a ``virt_base`` that is not the
+    header's address would run the kernel shifted.
+    """
     macho = parse_macho(kernel)
+    if virt_base is None:
+        virt_base = min(seg.vmaddr for seg in macho.segments)
 
     if adt is None:
         adt = pi5_adt(
@@ -348,8 +359,17 @@ def main(argv: list[str] | None = None) -> int:
     pack.add_argument("--out", type=Path, required=True)
     pack.add_argument("--adt", type=Path)
     pack.add_argument("--cmdline", default="debug=0xc serial=1 cpus=1 keepsyms=1 -noprogress")
-    pack.add_argument("--virt-base", type=lambda x: int(x, 0), default=0xFFFFFFF006000000)
-    pack.add_argument("--phys-base", type=lambda x: int(x, 0), default=0x02000000)
+    pack.add_argument(
+        "--virt-base",
+        type=lambda x: int(x, 0),
+        help="link address of the Mach-O header (default: the lowest segment's vmaddr)",
+    )
+    pack.add_argument(
+        "--phys-base",
+        type=lambda x: int(x, 0),
+        default=0x03000000,
+        help="page below the kernel image; must sit in a 32 MiB block like the link base",
+    )
     pack.add_argument("--mem-size", type=lambda x: int(x, 0), default=0x0FE000000)
     pack.add_argument("--ramdisk-base", type=lambda x: int(x, 0))
     pack.add_argument("--ramdisk-size", type=lambda x: int(x, 0))

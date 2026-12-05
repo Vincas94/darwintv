@@ -34,8 +34,13 @@ On a board with a firmware device tree, the loader:
 7. copies the segments to `phys_base + 16 KiB + (vmaddr - virt_base)`, patches the ADT
    (`dram-base`, `dram-size`, `timebase-frequency`, `random-seed`), builds `boot_args` behind
    it, and jumps to the entry at EL1 with `x0` = physical `boot_args`, MMU and caches off.
+   `virtBase` is `virt_base - 16 KiB`, the page below the image: XNU's `start.s` moves both
+   bases to the header itself, then maps the image with 32 MiB blocks whose index comes from the
+   virtual address. So `phys_base` has to sit in its block as the link base does, which the
+   loader checks (the default is `0x03000000`, 16 MiB into a block like `0xfffffff007000000`).
 
 Without a valid payload it prints `no valid payload at` and stops. Without a device tree it
 still hands off: the payload's own window is then the only memory limit.
-`make testpayload` builds a stub that prints what it was handed; the chain is checked under
-QEMU (`make qemu BOARD=qemu-virt-dtb QEMU_EXTRA="-initrd <stub payload>"`), not yet on a Pi 5.
+`make testpayload` builds a stub that prints what it was handed and checks it the way XNU's
+`start.s` does (`xnu layout: ok`); the chain is checked under QEMU (`make qemu BOARD=qemu-virt-dtb
+QEMU_EXTRA="-initrd <stub payload>"`), not yet on a Pi 5.

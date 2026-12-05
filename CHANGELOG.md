@@ -42,6 +42,15 @@ Branch `hil/pi5-bringup`, 2026-12-05:
 
 ### Fixed
 
+- The loader gave XNU a `virtBase` one page above the page below the kernel image, and the
+  packer took a fixed `virt_base` (`0xfffffff006000000`) instead of the kernel's own header
+  address. XNU maps its image as `VA = virtBase + (PA - physBase)`, so a real kernel would have
+  run 16 KiB off. The test stub now checks that rule: with the old loader it reports
+  `xnu layout: WRONG by 0x4000`.
+- The kernel is loaded at `0x03000000`, no longer `0x02000000`. XNU maps its image with whole
+  32 MiB blocks whose index comes from the virtual address, and its link base
+  (`0xfffffff007000000`) is 16 MiB into a block: the physical base has to be too. The loader
+  refuses a base that does not line up.
 - `make fetch-dtb`: the blob pin was stale. It now fetches from a pinned `raspberrypi/firmware`
   commit and no longer depends on GNU `stat`.
 

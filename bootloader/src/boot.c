@@ -1,12 +1,20 @@
 /*
  * M2: hand off to the XNU in the payload.
  *
- * Physical layout after the copy (16 KiB aligned where XNU cares):
+ * Physical layout after the copy:
  *
- *   phys_base                  kernel header page
- *   phys_base + 16 KiB         __TEXT, then the other segments, contiguously
+ *   phys_base                  the 16 KiB page below the kernel image
+ *   phys_base + 16 KiB         the Mach-O header (the first bytes of __TEXT),
+ *                              then the other segments, contiguously
  *   end of the last segment    the ADT, copied from the payload and patched
  *   after the ADT              boot_args
+ *
+ * boot_args names the page below the image, not the header: XNU's start.s
+ * takes the address its header really is at, subtracts physBase, and adds the
+ * difference to virtBase and physBase alike. So the rule is linear: a segment
+ * at vmaddr V lands at phys_base + 16 KiB + (V - virt_base), where virt_base is
+ * the header's own link address, and virtBase = virt_base - 16 KiB. The same
+ * layout as the loader of the xnu-on-pi port.
  *
  * The loader stays below phys_base. Everything is checked before anything is
  * written; the kernel image must not reach into the payload it is copied from.
@@ -21,9 +29,12 @@
 
 #include <stdint.h>
 
-/* XNU expects __TEXT 16 KiB above the physical base of its Mach-O. */
+/* XNU's image starts one 16 KiB page above the base it is given (makedefs:
+ * "Offset image base by page to have iBoot load kernel TEXT correctly"). */
 #define KERNEL_HEADER_OFFSET 0x4000u
 #define PAGE_16K 0x4000u
+/* Largest block XNU maps its image with: an L2 block at 16 KiB pages. */
+#define L2_BLOCK_32M 0x02000000u
 #define BOOT_ARGS_REVISION 2u
 #define BOOT_ARGS_VERSION 2u
 #define RANDOM_SEED_SIZE 256u
@@ -221,6 +232,12 @@ void boot_handoff(const struct fdt *fdt, uint64_t dtb, const struct payload_info
 	    (header->entry_va - header->virt_base) > header->mem_size) {
 		fail("payload addresses do not fit");
 	}
+	/* XNU maps its image from the block that holds the base, in both spaces.
+	 * The base must sit at the same place in a block on each side, or the
+	 * first blocks do not line up. */
+	if (((phys_base ^ (header->virt_base - KERNEL_HEADER_OFFSET)) & (L2_BLOCK_32M - 1u)) != 0) {
+		fail("kernel base is not aligned like its link address");
+	}
 	ram_end = usable_ram_end(fdt, phys_base, header->mem_size);
 	kernel_end = phys_base + KERNEL_HEADER_OFFSET;
 	for (i = 0; i < header->nsegs; i++) {
@@ -282,7 +299,8 @@ void boot_handoff(const struct fdt *fdt, uint64_t dtb, const struct payload_info
 	zero_block((uint8_t *)args, sizeof(struct boot_args));
 	args->Revision = BOOT_ARGS_REVISION;
 	args->Version = BOOT_ARGS_VERSION;
-	args->virtBase = header->virt_base;
+	/* The page below the header: start.s adds (header - physBase) to both. */
+	args->virtBase = header->virt_base - KERNEL_HEADER_OFFSET;
 	args->physBase = phys_base;
 	args->memSize = mem_size;
 	args->topOfKernelData = align_up(args_pa + sizeof(struct boot_args), PAGE_16K);

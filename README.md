@@ -55,7 +55,7 @@ BCM2712 boot ROM
           └─ TF-A BL31 armstub: EL3 → EL2
               └─ DarwinTV bootloader (bootloader/)
                   ├─ parse the firmware FDT
-                  ├─ copy the XNU Mach-O to 0x02000000 + 0x4000
+                  ├─ copy the XNU Mach-O to 0x03000000 + 0x4000
                   ├─ build an Apple Device Tree (ADT) and boot_args
                   └─ EL2 → EL1, jump to XNU
                       └─ XNU (patched xnu-8796.141.3)

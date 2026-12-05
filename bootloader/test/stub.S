@@ -16,10 +16,12 @@ _start:
 	mov	x23, sp
 	mov	x24, x30
 
-	sub	sp, sp, #64
+	sub	sp, sp, #80
 	stp	x19, x20, [sp, #0]
 	stp	x21, x22, [sp, #16]
 	stp	x23, x24, [sp, #32]
+	adr	x19, _start					// where the bootloader really put us
+	str	x19, [sp, #48]
 	mov	x0, sp
 
 	/* Clear .bss. */
