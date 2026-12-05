@@ -134,18 +134,23 @@ from `configs/pi5/eeprom-netboot.conf` applies (no `TFTP_IP`, no
 
 1. Anthony confirms the card is in. Power on under capture, let NasPi boot
    to `login:`, never cut power while it runs.
-2. Read only: `rpi-eeprom-config`, `rpi-eeprom-update`, `rpi-eeprom-update
-   -l`, package version, and the bootloader release of the newest image the
-   package carries.
-3. Apply only if that image is the **same release** as the installed
-   `086b83e3` (2026-05-26). A newer release would be a firmware update,
-   which is not authorized: stop and ask.
+2. Read only, `./hil_tools/hil eeprom check`: what `rpi-eeprom-update` says
+   (up to date or not, current and latest build timestamps), the current
+   configuration, whether an update is pending, whether `rpi-eeprom-ab` is
+   there. It prints the one-line change planned.
+3. The tool writes only if the bootloader is **up to date** with the build
+   timestamp measured on the UART (`1779807685`, `086b83e3`). A newer
+   release in the package would be a firmware update, which is not
+   authorized: it refuses, and the question goes to Anthony.
 4. Take the card's own DTB (`hil-deploy --fetch-firmware`), compare it with
    the firmware one, push the set with `hil-deploy`.
-5. `boot.conf` = the current config with `BOOT_ORDER=0xf12` and nothing
-   else changed; `sudo rpi-eeprom-config --apply <boot.conf> <image>`.
-6. UART capture running, `sudo reboot`. The bootloader rewrites its EEPROM
-   (the board must stay powered whatever happens on the screen), reboots,
+5. `./hil_tools/hil eeprom apply --yes`: `BOOT_ORDER=0xf12` is the only line
+   that changes. On a Pi 5 the configuration lives inside the EEPROM image,
+   so this reflashes the image: at once if `rpi-eeprom-ab` is installed,
+   else from `recovery.bin` at the next reboot. Never cut the power during
+   it.
+6. UART capture running, `sudo reboot` (needed in the `recovery.bin` case).
+   The board stays powered whatever happens on the screen. It reboots,
    tries the network first: DHCP and TFTP from the PiKVM, loader banner,
    stub output.
 7. The stub does not touch the card. Power off from the plug, then tell
