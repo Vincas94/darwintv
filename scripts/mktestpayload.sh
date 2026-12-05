@@ -1,24 +1,42 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Builds build/test-payload.bin: a tiny program that prints the state the
-# bootloader handed control in, packed exactly like an XNU kernel. Load it
-# under QEMU with:
-#   make qemu BOARD=qemu-virt-dtb QEMU_EXTRA="-initrd build/test-payload.bin"
+# Builds build/test-payload-<board>.bin: a tiny program that prints the state
+# the bootloader handed control in, packed exactly like an XNU kernel.
+#   make testpayload                # QEMU virt, then:
+#   make qemu BOARD=qemu-virt-dtb \
+#       QEMU_EXTRA="-initrd build/test-payload-qemu-virt-dtb.bin"
+#   make testpayload BOARD=pi5      # the Pi 5: serve it as payload.bin
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 CROSS_COMPILE="${CROSS_COMPILE:-aarch64-linux-gnu-}"
-OUT="$ROOT/build/testpayload"
+BOARD="${BOARD:-qemu-virt-dtb}"
 # Payload virt_base (tools/payload/payload.py): the stub is linked there and
 # the bootloader runs it from phys_base + 16 KiB with the MMU off.
 VIRT_BASE=0xfffffff006000000
-# The QEMU virt machine has its RAM at 0x40000000: the kernel window starts
-# 32 MiB above it, like the Pi 5 layout (loader below, kernel above).
-PHYS_BASE=0x40200000
+case "$BOARD" in
+qemu-virt-dtb)
+	# The QEMU virt machine has its RAM at 0x40000000: the kernel window
+	# starts 32 MiB above it, like the Pi 5 layout (loader below, kernel above).
+	BOARD_FLAGS=(-DBOARD_QEMU_VIRT_DTB)
+	PHYS_BASE=0x40200000
+	;;
+pi5)
+	# bootloader/include/board.h takes the Pi 5 as its default board.
+	BOARD_FLAGS=()
+	PHYS_BASE=0x02000000
+	;;
+*)
+	echo "error: unknown BOARD '$BOARD' (qemu-virt-dtb or pi5)" >&2
+	exit 1
+	;;
+esac
+OUT="$ROOT/build/testpayload/$BOARD"
+PAYLOAD="$ROOT/build/test-payload-$BOARD.bin"
 
 CFLAGS=(-std=c11 -O2 -g -Wall -Wextra -Werror -ffreestanding -fno-stack-protector
-	-fno-pic -fno-pie -mgeneral-regs-only -mstrict-align -DBOARD_QEMU_VIRT_DTB
-	-I"$ROOT/bootloader/include")
+	-fno-pic -fno-pie -mgeneral-regs-only -mstrict-align
+	${BOARD_FLAGS[@]+"${BOARD_FLAGS[@]}"} -I"$ROOT/bootloader/include")
 
 mkdir -p "$OUT"
 "${CROSS_COMPILE}gcc" "${CFLAGS[@]}" -c "$ROOT/bootloader/test/stub.S" -o "$OUT/stub_start.o"
@@ -43,4 +61,4 @@ flat = (out / "stub.bin").read_bytes()
 print(f"stub.bin {len(flat)} bytes at 0x{virt_base:x}")
 PY
 PYTHONPATH="$ROOT" python3 -m tools.payload pack --kernel "$OUT/stub.macho" \
-	--phys-base "$PHYS_BASE" --out "$ROOT/build/test-payload.bin"
+	--phys-base "$PHYS_BASE" --out "$PAYLOAD"
