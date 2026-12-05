@@ -4,7 +4,10 @@ repos:
     hooks:
       - id: trailing-whitespace
       - id: end-of-file-fixer
+      # Syntax only: mkdocs.yml uses mkdocs-material's !!python/name: tags, which
+      # this hook cannot construct. Broken YAML is still rejected.
       - id: check-yaml
+        args: ["--unsafe"]
       - id: check-toml
       - id: check-added-large-files
         args: ["--maxkb=1024"]
