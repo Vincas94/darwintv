@@ -18,6 +18,17 @@
 #define PL011_BASE 0x09000000UL
 #define LOAD_ADDR 0x40000000UL
 #define PAYLOAD_ADDR 0x48000000UL
+#elif defined(BOARD_QEMU_VIRT_DTB)
+/*
+ * The same QEMU virt machine, booted the way the Pi firmware boots the Pi 5:
+ * a raw image at a fixed address and a flattened device tree in x0
+ * (scripts/run-qemu.sh passes the machine DTB). QEMU loads a raw kernel
+ * 512 KiB above RAM base.
+ */
+#define BOARD_NAME "qemu-virt-dtb"
+#define PL011_BASE 0x09000000UL
+#define LOAD_ADDR 0x40080000UL
+#define PAYLOAD_ADDR 0x48000000UL
 #else
 #define BOARD_NAME "raspberry-pi-5"
 #define PL011_BASE 0x107d001000UL

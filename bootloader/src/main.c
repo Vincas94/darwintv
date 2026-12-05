@@ -1,4 +1,5 @@
 #include "board.h"
+#include "fdt.h"
 #include "payload.h"
 #include "pl011.h"
 
@@ -25,6 +26,7 @@ void fault_report(uint64_t esr, uint64_t elr, uint64_t far, uint64_t spsr)
 void loader_main(uint64_t dtb)
 {
 	struct payload_info info;
+	struct fdt fdt;
 	uint64_t cntfrq;
 
 	__asm__ volatile("mrs %0, cntfrq_el0" : "=r"(cntfrq));
@@ -45,6 +47,15 @@ void loader_main(uint64_t dtb)
 	pl011_puts(PL011_BASE, "\ncntfrq:  ");
 	pl011_put_hex(PL011_BASE, cntfrq);
 	pl011_puts(PL011_BASE, "\n");
+
+	/* The firmware fills /memory and /reserved-memory at boot: report what it says. */
+	if (fdt_open(&fdt, (const void *)(uintptr_t)dtb, FDT_MAX_SIZE)) {
+		fdt_report(&fdt);
+	} else {
+		pl011_puts(PL011_BASE, "fdt:     no flattened device tree at ");
+		pl011_put_hex(PL011_BASE, (uintptr_t)dtb);
+		pl011_puts(PL011_BASE, "\n");
+	}
 
 	if (payload_validate((const void *)PAYLOAD_ADDR, PAYLOAD_MAX_SIZE, &info)) {
 		payload_print(&info);

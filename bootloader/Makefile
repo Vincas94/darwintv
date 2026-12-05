@@ -15,6 +15,9 @@ LOAD_ADDR := 0x00080000
 else ifeq ($(BOARD),qemu-virt)
 BOARD_DEFINE := -DBOARD_QEMU_VIRT
 LOAD_ADDR := 0x40000000
+else ifeq ($(BOARD),qemu-virt-dtb)
+BOARD_DEFINE := -DBOARD_QEMU_VIRT_DTB
+LOAD_ADDR := 0x40080000
 else
 BOARD_DEFINE := -DBOARD_RASPBERRY_PI_5
 LOAD_ADDR := 0x00200000
@@ -30,8 +33,9 @@ CFLAGS := -std=c11 -O2 -g -Wall -Wextra -Werror -ffreestanding \
 LDFLAGS := -T linker.ld -nostdlib -nostartfiles -Wl,--build-id=none \
            -Wl,--no-warn-rwx-segments -Wl,--defsym=LOAD_ADDR=$(LOAD_ADDR)
 
-SRCS := src/start.S src/main.c src/pl011.c src/payload.c
+SRCS := src/start.S src/main.c src/fdt.c src/pl011.c src/payload.c
 OBJS := $(patsubst src/%,$(BUILD)/%.o,$(SRCS))
+HEADERS := $(wildcard include/*.h)
 
 .PHONY: all clean
 
@@ -40,10 +44,10 @@ all: $(IMG)
 $(BUILD):
 	mkdir -p $(BUILD)
 
-$(BUILD)/%.S.o: src/%.S | $(BUILD)
+$(BUILD)/%.S.o: src/%.S $(HEADERS) | $(BUILD)
 	$(CC) $(CFLAGS) -c $< -o $@
 
-$(BUILD)/%.c.o: src/%.c | $(BUILD)
+$(BUILD)/%.c.o: src/%.c $(HEADERS) | $(BUILD)
 	$(CC) $(CFLAGS) -c $< -o $@
 
 $(ELF): $(OBJS) linker.ld

@@ -13,9 +13,24 @@ BOARD="${1:-qemu-raspi4b}"
 make -C "$ROOT/bootloader" BOARD="$BOARD"
 
 if [ "$BOARD" = "qemu-virt" ]; then
+    # shellcheck disable=SC2086  # QEMU_EXTRA is a word list on purpose
     exec qemu-system-aarch64 \
         -M virt,gic-version=2 -cpu cortex-a76 -smp 4 -m 2G \
         -kernel "$ROOT/bootloader/build/qemu-virt/loader.elf" \
+        -serial stdio -display none -monitor none
+fi
+
+if [ "$BOARD" = "qemu-virt-dtb" ]; then
+    # Like the Pi firmware: raw image at a fixed address, device tree in x0.
+    # QEMU_EXTRA can add -initrd payload.bin to test the payload handoff.
+    BUILD="$ROOT/bootloader/build/qemu-virt-dtb"
+    qemu-system-aarch64 -M "virt,gic-version=2,dumpdtb=$BUILD/machine.dtb" \
+        -cpu cortex-a76 -smp 4 -m 2G -display none >/dev/null
+    # shellcheck disable=SC2086  # QEMU_EXTRA is a word list on purpose
+    exec qemu-system-aarch64 \
+        -M virt,gic-version=2 -cpu cortex-a76 -smp 4 -m 2G \
+        -kernel "$BUILD/loader8.img" -dtb "$BUILD/machine.dtb" \
+        ${QEMU_EXTRA:-} \
         -serial stdio -display none -monitor none
 fi
 
