@@ -18,6 +18,8 @@ __pycache__/
 
 # Upstream XNU (fetched, never committed)
 third_party/xnu/
+# Sources and libraries fetched or built to compile XNU without the KDK
+third_party/xnu-deps/
 
 # Apple firmware and userland (never commit)
 *.ipsw
