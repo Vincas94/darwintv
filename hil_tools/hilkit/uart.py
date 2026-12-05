@@ -120,14 +120,18 @@ DEFAULT_MARKERS: list[tuple[str, str]] = [
     ("kernel-load", r"Loading '"),
     ("linux", r"Booting Linux"),
     ("loader", r"DarwinTV loader"),
-    ("xnu", r"Darwin"),
+    ("load-error", r"load error:"),
+    ("stub", r"DarwinTV test payload"),
+    # What the test stub concludes about the layout XNU expects (boot.c).
+    ("handoff", r"xnu layout: (ok|WRONG)"),
+    ("xnu", r"Darwin Kernel Version"),
     ("fault", r"\bFAULT\b"),
     ("panic", r"\bpanic\b"),
     ("power-down", r"reboot: Power down"),
     ("login", r"login:"),
 ]
 # Capture ends early on these unless --stop-on replaces the list.
-DEFAULT_STOP = [r"\bpanic\b", r"login:", r"reboot: Power down", r"\bFAULT\b"]
+DEFAULT_STOP = [r"\bpanic\b", r"login:", r"reboot: Power down", r"\bFAULT\b", r"payload done"]
 
 
 class Tap:

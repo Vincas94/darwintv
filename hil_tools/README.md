@@ -64,9 +64,11 @@ Useful flags:
   SD OS is silent (a hung darwintv boot): cut at once instead of waiting 30 s.
 * `--off-for SEC`: keep the plug off longer than the 3 s minimum.
 * `hil-uart --stop-on REGEX`: replaces the default early-stop list
-  (`panic`, `login:`, `reboot: Power down`, `FAULT`); the markers reported in the
+  (`panic`, `login:`, `reboot: Power down`, `FAULT`, `payload done`); the markers reported in the
   summary are always the same (boot ROM, bootloader, boot mode, config, kernel
-  load, Linux, loader banner, XNU, fault, panic, power down, login).
+  load, Linux, loader banner, load error, test stub, the stub's `xnu layout`
+  verdict, XNU banner, fault, panic, power down, login).
+* `hil run --expect "xnu layout: ok"`: the first run with the test stub should end there.
 * `hil-deploy status --log N`: TFTP root, service state, last dnsmasq lines.
 * `hil setup --check` / `--uninstall`: verify without changing; restore the
   original `eth0.network` and remove the service.
