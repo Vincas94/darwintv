@@ -144,7 +144,10 @@ Result: **PASS** (logic), still to be confirmed with a real kernel.
 **Commits on `hil/pi5-bringup` so far:** `cabec0e` harness, `e71bbcd`
 loader reads the firmware device tree, `71ec6ec` loader hands off to XNU,
 `7955598` and `a06e9ba` hook and nav, `a860586` ignore rule, `f0657da` DTB
-pin, `45f0eb2` Pi 5 handoff stub and `make qemu`.
+pin, `45f0eb2` Pi 5 handoff stub and `make qemu`, `25cdd06` facts of the
+bench, `2feadc1` status, `ca0118f` EEPROM gate (`hil eeprom`), `0e7583d`
+which EEPROM configuration applies where, `b92eaaa` handoff fix (E4),
+`b822dae` UART markers.
 
 **Ready for the board:** `build/netboot/darwintv/` = `kernel8.img` (loader,
 20,252 bytes), `config.txt` (`arm_64bit=1`, `kernel_address=0x200000`,

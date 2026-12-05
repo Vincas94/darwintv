@@ -21,7 +21,7 @@ from what is assumed, and lists what is blocked on hardware.
 | M1 loader | builds | `make loader BOARD=pi5`, `qemu-raspi4b`, `qemu-virt`, `qemu-virt-dtb`; 20 KB raw image (banner, firmware device tree, payload validator, XNU handoff) |
 | M1 loader on QEMU | **verified** | `raspi4b` banner (local QEMU 11 and CI `virt`); `qemu-virt-dtb` boots it with a device tree at the Pi firmware's load address |
 | M1 loader on hardware | **not run** | the bootloader's own log is captured on the bench (`HIL_JOURNAL.md` E1, E2); the loader has not been given a boot medium yet |
-| M2 loader handoff | **verified under QEMU only** | segments copied, ADT patched, `boot_args` built, jump at EL1 with `x0` = `boot_args`; a test stub prints what it was handed (`make testpayload`) |
+| M2 loader handoff | **verified under QEMU only** | segments copied, ADT patched, `boot_args` built, jump at EL1 with `x0` = `boot_args`; a test stub prints what it was handed and checks XNU's image-mapping rule from `start.s` (`xnu layout: ok`) (`make testpayload`) |
 | Payload packer/validator | works | `tools/payload`; a real Mach-O round-trips, a flat binary can be wrapped as one |
 | HIL bench harness | works on the real bench | `hil_tools/`: `hil-power`, `hil-uart` and `hil-screen` were exercised on the bench on 2026-12-05; `hil-deploy status` reads the PiKVM's TFTP root (still empty: no set pushed yet) |
 | XNU patches | build-enabling series in progress | `docs/patches.md` is the plan for the board port |
