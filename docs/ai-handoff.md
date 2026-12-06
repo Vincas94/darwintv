@@ -19,14 +19,17 @@ breaking the project.
 
 ## Current state in one paragraph
 
-XNU `xnu-8796.141.3` plus `patches/0001`–`0036` builds with Xcode alone, as the `BCM2712`
+XNU `xnu-8796.141.3` plus `patches/0001`–`0038` builds with Xcode alone, as the `BCM2712`
 configuration of the Raspberry Pi 5 (`scripts/build-xnu.sh`), and it **boots on a real Pi 5 to
 a root shell** since 2026-12-06 09:43: through our loader, fetched over the network from the
 PiKVM, it prints its banner, takes its timer interrupt through a GICv2 driver, registers its
 platform expert, mounts a FAT RAM disk as root, and its `launchd` runs four test programs
 (fork, exec, a pipe, threads) before the shell `dtv# `. Since 10:41 the kernel needs no help
 for FP/SIMD (0035, its own `isb`, validated with a loader that enables nothing) and since 10:43
-it has a PRNG of its own (0036, the first patch ported from `ios-sweet` under ADR 0010). The
+it has a PRNG of its own (0036, the first patch ported from `ios-sweet` under ADR 0010),
+and 0037 and 0038 give the prelinking kit the two exports it looks for (gate B0 of ADR 0011
+passed on the host; the first prelinked boot under QEMU reaches the shell and refuses every
+kext: gate B1 is open). The
 loader reads the firmware's tree alike everywhere and reports PSCI (`smc`), the four cores, the
 interrupt of the console (INTID 153) and the banks; no secondary core enters it (Q39 closed at
 10:58). The framebuffer that the EEPROM bootloader sets (`0x3f400000`, 1920×1080, over the

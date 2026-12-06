@@ -5,7 +5,7 @@ NEXT_TASK.md à la racine et exécute cette mission »), ou à coller tel quel.
 Écrit le 2026-12-06 après la première nuit sur le banc et l'enquête sur les autres portages ;
 mis à jour le même jour à 11:05 (le shell du Pi 5, l'entrée série vérifiée, le harnais, les
  correctifs 0035 et 0036 validés sur le banc, la sonde, le chargeur corrigé, l'étude de C et
- l'ADR 0011, et le framebuffer du chargeur lu sur le banc ; 11:25).
+ l'ADR 0011, le framebuffer du chargeur lu sur le banc et la porte B0 ; 12:20).
 
 ---
 
@@ -110,9 +110,14 @@ noyau ; le lecteur hérite désormais des cellules, et le chargeur affiche `cell
 les quatre cœurs `0x0` à `0x300`, `uart intid: 153`, `memory total 0xff400000`,
 `secondaries entered: 0`), la sonde en lecture seule (Q5 fermée ; `fb4753d`), les correctifs
 `0035` et `0036` de B, validés sur le banc (`fcb05e9`, `a4526b6`), l'étude de C et l'ADR 0011
-(`9879dc6`). **En cours à 11:05** : B0 de la voie B (`0037`, le kit XnuPrelink), puis Q37 (le
-design est fait : la fenêtre va jusqu'au sommet de la banque haute et le noyau retient les plages
-inutilisables d'une propriété de l'ADT).
+(`9879dc6`), B0 de la voie B (`2cfa3c7`, `ba1136c` : `0037` et `0038` donnent au kit XnuPrelink
+ses deux exports ; sur l'hôte il émet une image préliée de 9 kexts sans liaison non résolue ;
+l'empaqueteur accepte un noyau dont les kexts ne sont pas sous son en-tête). **En cours à 12:20** :
+B1 (le premier boot QEMU de l'image préliée, 12:10, va jusqu'au shell sans panique mais refuse
+chaque kext : « module start pointer is outside of kext range »), Q37 (le chargeur est fait, le
+correctif noyau `0039` est exporté, les tests QEMU sont en cours ; la fenêtre va jusqu'au sommet
+de la banque haute et le noyau retient les plages inutilisables d'une propriété de l'ADT), puis la
+console du noyau sur HDMI (`boot_args.Video`, sans correctif noyau).
 
 **A0. Le chargeur et le harnais, avant le noyau.** Trois travaux :
 (1) Q39 : le chargeur affiche une réservation du firmware (`0x3fd23240+0x37` par TFTP,

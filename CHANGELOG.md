@@ -11,6 +11,11 @@ Branch `hil/pi5-bringup`, 2026-12-06:
 
 ### Added
 
+- XNU 0037 and 0038, the two exports the kit XnuPrelink looks for in a kernel (taken from
+  UniXNU's kit, BSD-2-Clause-Patent): with them the kit emits, on the host, an image of our
+  kernel prelinked with the 9 kexts of the APFS root set of tvOS 16.6's kernelcache, with no
+  unresolved binding (gate B0 of ADR 0011). `tools.payload pack` takes a kernel whose kexts
+  are not below its header and says where the header is; seven tests.
 - The loader reads the firmware's tree alike everywhere (the cells of `/memory`, of the children
   of `/reserved-memory` and of the initrd are inherited from the parent nodes) and reports what a
   port of the secondary CPUs and of drivers needs: `fdt:     cells`, `/psci` (`smc` on the board),
