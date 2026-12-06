@@ -9,6 +9,11 @@ and validates it before copying anything. Layout, little-endian::
     cmdline     aligned 16, NUL-terminated
     segment data aligned 16
 
+The segments are the kernel Mach-O's, then the RAM disk image when there is
+one (``pack --ramdisk``): the bootloader copies it behind the kernel and the
+ADT names that address as ``/chosen/memory-map/RAMDisk``, which XNU picks up
+as ``/dev/md0`` (``IOFindBSDRoot``).
+
 The header's CRC32 covers the whole file with the CRC field zeroed. The
 bootloader can compute it without allocating a second copy.
 """
@@ -17,11 +22,12 @@ from __future__ import annotations
 
 import argparse
 import struct
+import sys
 import zlib
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from tools.adt.adt import pi5_adt
+from tools.adt.adt import BOARDS, build_adt
 
 MAGIC = b"DTVPLD01"
 VERSION = 1
@@ -30,6 +36,13 @@ SEGMENT_SIZE = 40
 ALIGN = 16
 HEADER_FORMAT = "<8sII9QII32s"
 CRC_OFFSET = 92
+PAGE_16K = 0x4000
+# Where the bootloader puts the Mach-O header above the base it is given
+# (bootloader/src/boot.c); the bytes of a segment at vmaddr V follow at
+# phys_base + KERNEL_HEADER_OFFSET + (V - virt_base).
+KERNEL_HEADER_OFFSET = PAGE_16K
+# The boot-arg that makes the RAM disk of the ADT the root device.
+RAMDISK_ROOT = "rd=md0"
 
 LC_SEGMENT_64 = 0x19
 LC_UNIXTHREAD = 0x5
@@ -192,7 +205,9 @@ def build_payload(
     cmdline: str = "debug=0xc serial=1 cpus=1 keepsyms=1 -noprogress",
     adt: bytes | None = None,
     ramdisk: tuple[int, int] | None = None,
-    timebase: int = 54_000_000,
+    timebase: int | None = None,
+    board: str | None = None,
+    ramdisk_image: bytes | None = None,
 ) -> tuple[bytes, PayloadHeader]:
     """Pack a kernel Mach-O, an ADT and a command line into payload.bin.
 
@@ -203,13 +218,43 @@ def build_payload(
     kernel's own value rather than to a constant, because XNU maps its image
     as ``VA = virtBase + (PA - physBase)``: a ``virt_base`` that is not the
     header's address would run the kernel shifted.
+
+    ``board`` selects the ADT built here (the Raspberry Pi 5 by default);
+    ``adt`` gives one built elsewhere instead.
+
+    ``ramdisk_image`` is a RAM disk image. It becomes the last segment, behind
+    the kernel, and the ADT names its address: this needs the ADT to be built
+    here and ``rd=md0`` in ``cmdline``, the boot-arg under which XNU mounts it
+    as root. ``ramdisk`` names an image placed by other means.
     """
     macho = parse_macho(kernel)
     if virt_base is None:
         virt_base = min(seg.vmaddr for seg in macho.segments)
 
+    segments = list(macho.segments)
+    ramdisk_segment: MachOSegment | None = None
+    if ramdisk_image is not None:
+        if not ramdisk_image:
+            raise ValueError("the RAM disk image is empty")
+        if adt is not None:
+            raise ValueError("a RAM disk image needs the ADT built here, which names its address")
+        if ramdisk is not None:
+            raise ValueError("give the RAM disk either as an image or by address, not both")
+        if RAMDISK_ROOT not in cmdline.split():
+            raise ValueError(
+                f"a RAM disk image is the root device under {RAMDISK_ROOT}, "
+                "which the command line does not carry"
+            )
+        vmaddr = align_up(max(seg.vmaddr + seg.vmsize for seg in macho.segments), PAGE_16K)
+        size = align_up(len(ramdisk_image), PAGE_16K)
+        ramdisk_segment = MachOSegment(source_offset=0, file_size=size, vmaddr=vmaddr, vmsize=size)
+        segments.append(ramdisk_segment)
+        # Where the bootloader will have copied the image when the kernel runs.
+        ramdisk = (phys_base + KERNEL_HEADER_OFFSET + (vmaddr - virt_base), size)
+
     if adt is None:
-        adt = pi5_adt(
+        adt = build_adt(
+            BOARDS[board or "pi5"],
             dram_base=phys_base,
             dram_size=mem_size,
             cmdline=cmdline,
@@ -218,7 +263,7 @@ def build_payload(
         )
     cmdline_bytes = cmdline.encode() + b"\0"
 
-    for seg in macho.segments:
+    for seg in segments:
         if seg.vmaddr < virt_base:
             raise ValueError(f"segment 0x{seg.vmaddr:x} is below virt_base 0x{virt_base:x}")
         if seg.vmaddr - virt_base + seg.vmsize > mem_size:
@@ -226,7 +271,7 @@ def build_payload(
     if macho.entry < virt_base:
         raise ValueError("entry point is below virt_base")
 
-    nsegs = len(macho.segments)
+    nsegs = len(segments)
     table_end = HEADER_SIZE + nsegs * SEGMENT_SIZE
     adt_offset = align_up(table_end)
     adt_size = len(adt)
@@ -239,10 +284,14 @@ def build_payload(
     out[cmdline_offset : cmdline_offset + cmdline_size] = cmdline_bytes
 
     built: list[Segment] = []
-    for seg in macho.segments:
+    for seg in segments:
         out += b"\0" * (-len(out) & (ALIGN - 1))
         file_offset = len(out)
-        out += kernel[seg.source_offset : seg.source_offset + seg.file_size]
+        if seg is ramdisk_segment:
+            assert ramdisk_image is not None
+            out += ramdisk_image.ljust(seg.file_size, b"\0")
+        else:
+            out += kernel[seg.source_offset : seg.source_offset + seg.file_size]
         built.append(
             Segment(
                 file_offset=file_offset,
@@ -357,7 +406,21 @@ def main(argv: list[str] | None = None) -> int:
     pack = sub.add_parser("pack", help="pack a kernel Mach-O")
     pack.add_argument("--kernel", type=Path, required=True)
     pack.add_argument("--out", type=Path, required=True)
-    pack.add_argument("--adt", type=Path)
+    source = pack.add_mutually_exclusive_group()
+    source.add_argument(
+        "--adt",
+        type=Path,
+        help="ADT built elsewhere (default: built here for --board)",
+    )
+    source.add_argument(
+        "--ramdisk",
+        type=Path,
+        help="RAM disk image, loaded behind the kernel and named in the ADT as the root "
+        f"device of a command line that carries {RAMDISK_ROOT}",
+    )
+    pack.add_argument(
+        "--board", choices=sorted(BOARDS), help="machine the ADT describes (default: pi5)"
+    )
     pack.add_argument("--cmdline", default="debug=0xc serial=1 cpus=1 keepsyms=1 -noprogress")
     pack.add_argument(
         "--virt-base",
@@ -373,7 +436,11 @@ def main(argv: list[str] | None = None) -> int:
     pack.add_argument("--mem-size", type=lambda x: int(x, 0), default=0x0FE000000)
     pack.add_argument("--ramdisk-base", type=lambda x: int(x, 0))
     pack.add_argument("--ramdisk-size", type=lambda x: int(x, 0))
-    pack.add_argument("--timebase", type=lambda x: int(x, 0), default=54_000_000)
+    pack.add_argument(
+        "--timebase",
+        type=lambda x: int(x, 0),
+        help="timer frequency of the ADT (default: the board's)",
+    )
 
     info = sub.add_parser("info", help="validate and print a payload")
     info.add_argument("payload", type=Path)
@@ -389,18 +456,25 @@ def main(argv: list[str] | None = None) -> int:
         if args.ramdisk_base is None or args.ramdisk_size is None:
             parser.error("--ramdisk-base and --ramdisk-size must be given together")
         ramdisk = (args.ramdisk_base, args.ramdisk_size)
+    if args.ramdisk is not None and ramdisk is not None:
+        parser.error("--ramdisk places the image itself; give no --ramdisk-base or --ramdisk-size")
 
-    adt = args.adt.read_bytes() if args.adt else None
-    blob, header = build_payload(
-        args.kernel.read_bytes(),
-        virt_base=args.virt_base,
-        phys_base=args.phys_base,
-        mem_size=args.mem_size,
-        cmdline=args.cmdline,
-        adt=adt,
-        ramdisk=ramdisk,
-        timebase=args.timebase,
-    )
+    try:
+        blob, header = build_payload(
+            args.kernel.read_bytes(),
+            virt_base=args.virt_base,
+            phys_base=args.phys_base,
+            mem_size=args.mem_size,
+            cmdline=args.cmdline,
+            adt=args.adt.read_bytes() if args.adt else None,
+            ramdisk=ramdisk,
+            timebase=args.timebase,
+            board=args.board,
+            ramdisk_image=args.ramdisk.read_bytes() if args.ramdisk else None,
+        )
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_bytes(blob)
     print(f"wrote {args.out} ({header.total_size} bytes, {header.nsegs} segments)")

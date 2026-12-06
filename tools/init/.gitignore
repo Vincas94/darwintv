@@ -1,0 +1,3 @@
+# Built by make -C tools/init: the RAM disk image of the first process, and the linker map.
+dtv-init
+dtv-init.map
