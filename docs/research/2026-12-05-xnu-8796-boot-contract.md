@@ -262,6 +262,7 @@ Uncertain, because the tree shows no precedent:
 ## Open points
 
 - The PA-versus-VA convention iBoot uses for `deviceTreeP` cannot be determined from the tree; only the "no conversion applied" facts above are quoted.
+  - **Answered on 2026-12-05 by running the kernel** (QEMU `virt`, `BCM2712` configuration, commit `b864bd2`): the pointer has to be a kernel virtual address. Handed a physical address, the kernel is silent: its first device-tree read after `arm_vm_init` (`pmap_bootstrap` → `pmap_compute_max_asids` → `SecureDTGetProperty("/defaults")`) takes a data abort, and the fault handlers recurse on the boot interrupt stack until they hit its guard page. Handed `virtBase + (PA − physBase)`, it prints its banner and IOKit reads the platform name from the tree. The convention iBoot itself uses is still not quoted from a source; what this kernel needs is settled.
 - PA-width handling in `X/osfmk/arm/pmap/pmap.c` and the `PE_parse_boot_argn` parser were not read.
 - Secondary CPU bring-up and the interrupt path compiled for BCM2837 were not traced.
 

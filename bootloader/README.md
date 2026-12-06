@@ -24,8 +24,9 @@ modelled here.
 On a board with a firmware device tree, the loader:
 
 1. checks its runtime address against `LOAD_ADDR` and prints a clear EEPROM error on mismatch,
-2. saves the firmware DTB pointer (`x0`), prints it plus `CNTFRQ_EL0`, and reports what the
-   device tree says about memory (`fdt:` lines),
+2. saves the firmware DTB pointer (`x0`), prints it plus `CNTFRQ_EL0` and `CTR_EL0` (the cache
+   line sizes the kernel assumes for the board), and reports what the device tree says about
+   memory (`fdt:` lines),
 3. installs EL1/EL2 exception vectors that print `ESR`/`ELR`/`FAR`/`SPSR`,
 4. copies `MIDR_EL1`/`MPIDR_EL1` to `VPIDR_EL2`/`VMPIDR_EL2` before the EL drop,
 5. validates the payload (`payload.bin` at `PAYLOAD_ADDR`, or where
@@ -38,9 +39,13 @@ On a board with a firmware device tree, the loader:
    bases to the header itself, then maps the image with 32 MiB blocks whose index comes from the
    virtual address. So `phys_base` has to sit in its block as the link base does, which the
    loader checks (the default is `0x03000000`, 16 MiB into a block like `0xfffffff007000000`).
+   `deviceTreeP` is the one field that is not physical: XNU keeps that pointer as it is given
+   and still reads the tree once the identity map is gone, so it is handed over at the kernel
+   address `virtBase + (ADT - physBase)`.
 
 Without a valid payload it prints `no valid payload at` and stops. Without a device tree it
 still hands off: the payload's own window is then the only memory limit.
 `make testpayload` builds a stub that prints what it was handed and checks it the way XNU's
 `start.s` does (`xnu layout: ok`); the chain is checked under QEMU (`make qemu BOARD=qemu-virt-dtb
-QEMU_EXTRA="-initrd <stub payload>"`), not yet on a Pi 5.
+QEMU_EXTRA="-initrd <stub payload>"`), not yet on a Pi 5. The same command with a packed
+`BCM2712` kernel prints XNU's banner under QEMU (`docs/building-xnu.md`).

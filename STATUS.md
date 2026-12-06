@@ -15,18 +15,19 @@ from what is assumed, and lists what is blocked on hardware.
 
 | Item | State | Evidence |
 |---|---|---|
-| Host tooling | works | `pytest` (29 tests), `ruff`, `shellcheck`, `clang-format`, `mkdocs --strict` |
-| ADT writer | works on the host | `tools/adt/adt.py`, tests; not yet consumed by XNU |
+| Host tooling | works | `pytest` (35 tests), `ruff`, `shellcheck`, `clang-format`, `mkdocs --strict` |
+| ADT writer | works | `tools/adt/adt.py`, one table per board (`pi5`, `virt`); the `virt` tree is read by the real kernel under QEMU |
 | IPSW listing/extraction | works on local ZIPs | `tools/ipsw/extract.py`, tests |
 | M1 loader | builds | `make loader BOARD=pi5`, `qemu-raspi4b`, `qemu-virt`, `qemu-virt-dtb`; 20 KB raw image (banner, firmware device tree, payload validator, XNU handoff) |
 | M1 loader on QEMU | **verified** | `raspi4b` banner (local QEMU 11 and CI `virt`); `qemu-virt-dtb` boots it with a device tree at the Pi firmware's load address |
 | M1 loader on hardware | **not run** | the bootloader's own log is captured on the bench (`HIL_JOURNAL.md` E1, E2); the loader has not been given a boot medium yet |
-| M2 loader handoff | **verified under QEMU only** | segments copied, ADT patched, `boot_args` built, jump at EL1 with `x0` = `boot_args`; a test stub prints what it was handed and checks XNU's image-mapping rule from `start.s` (`xnu layout: ok`) (`make testpayload`) |
+| M2 loader handoff | **verified under QEMU, with XNU** | segments copied, ADT patched, `boot_args` built (the device tree at its kernel address), jump at EL1 with `x0` = `boot_args`; a test stub checks XNU's image-mapping rule from `start.s` (`xnu layout: ok`) (`make testpayload`), and the real `BCM2712` kernel boots through it to its banner |
 | Payload packer/validator | works | `tools/payload`; a real Mach-O round-trips, a flat binary can be wrapped as one |
 | HIL bench harness | works on the real bench | `hil_tools/`: `hil-power`, `hil-uart` and `hil-screen` were exercised on the bench on 2026-12-05; `hil-deploy status` reads the PiKVM's TFTP root (still empty: no set pushed yet) |
 | XNU patches, build series | 0001–0013 applied | what makes the published tree compile and link; none of it is Pi 5 work (`docs/patches.md`) |
-| XNU build | **builds**, not booted | `scripts/build-xnu.sh -j8`: `xnu-8796.141.3` + `patches/` → `RELEASE_ARM64_BCM2837` (Apple's in-tree Pi 3 configuration) in 92 s on the bench Mac, with Xcode 27.2 and no KDK; 9.6 MB, no undefined symbol (`docs/building-xnu.md`) |
-| XNU patches, board series | none yet | planned from `patches/0014` (BCM2712 board config, console, GICv2, timer, platform expert); `docs/patches.md` |
+| XNU build | **builds**, no KDK | `scripts/build-xnu.sh -j8 [MACHINE_CONFIGS=BCM2712]`: `xnu-8796.141.3` + `patches/` on the bench Mac with Xcode 27.2; about 1.5 min a configuration (`docs/building-xnu.md`) |
+| XNU banner under QEMU | **reached** | `RELEASE_ARM64_BCM2712` (10.1 MB, no undefined symbol) on the `virt` machine prints `Darwin Kernel Version`, gets through VM bootstrap, and stops at `Unable to find driver for this platform` (`docs/building-xnu.md`, "Boot it under QEMU") |
+| XNU patches, board series | 0014–0018 applied | PL011 console, `BCM2712` machine configuration, three fixes to reach the banner; `docs/patches.md` |
 | tvOS IPSW extraction | researched, not automated | `docs/ipsw.md`; `OS`/DeviceTree roles verified from the ZIP |
 | tvOS root image | not built | `tools/rootfs/README.md` is the plan; `scripts/make-rootfs.sh` exits 2 |
 | Pi 5 network boot | host and PiKVM ready, not hardware-tested | `docs/network-boot.md`; DHCP + TFTP provisioned on the PiKVM (`hil setup`), set pushed with `hil-deploy`; EEPROM `BOOT_ORDER=0xf12` not applied yet |
@@ -37,9 +38,11 @@ from what is assumed, and lists what is blocked on hardware.
 
 ## What is not done
 
-- The XNU kernel that builds is Apple's `BCM2837` configuration, which is not the Pi 5's SoC. No
-  `BCM2712` configuration and no board patch exist yet (`patches/0014-*.patch` onward).
-- No XNU kernel has ever been booted here, not even under QEMU.
+- The `BCM2712` kernel stops under QEMU at `Unable to find driver for this platform`: it has no
+  platform expert, no interrupt controller (GIC-400), no timer and no CPU driver. Nothing
+  delivers an interrupt yet (`patches/0019-*.patch` onward, `docs/patches.md`).
+- No XNU kernel has run on a Pi 5.
+- No crypto module: `read_random()` draws from the early generator, nothing can be code-signed.
 - The loader's handoff has never run on the Pi 5: it needs the first network boot.
 - No SDHCI, HFS+, framebuffer, HID or RP1 driver.
 - No tvOS root image or `PineBoard` run.
@@ -61,10 +64,11 @@ off until it is back: changing `BOOT_ORDER` needs the board running.
 
 ## Immediate task queue
 
-1. **First network boot** as soon as the card is back (sequence in `HIL_JOURNAL.md`).
-2. **BCM2712 board config:** base it on Apple's BCM2837 port, add the platform expert and the
-   GICv2 path (ADR 0009; the reference branch is one kernel generation ahead, see the note
-   under that ADR). Then the first boot under QEMU.
+1. **First network boot** as soon as the card is back (sequence in `HIL_JOURNAL.md`): the test
+   stub first, then the `BCM2712` kernel, whose banner on the Pi 5's UART is M1b.
+2. **BCM2712, step 2:** a platform expert in the kernel, the GICv2 path and the timer (ADR 0009),
+   the boot CPU, up to `bsd_init` under QEMU. The reference branch is one kernel generation ahead
+   (note under that ADR).
 3. **Fact pass:** replace every `C` confidence row in `docs/facts.md` that the board can answer.
 4. **macOS build job in CI:** `.github/workflows/xnu.yml` only applies the series on Linux.
 

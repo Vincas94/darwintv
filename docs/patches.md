@@ -34,27 +34,58 @@ Two of these change behaviour and are written down so that they are not forgotte
 - **0013.** A kext that needs one of the 35 removed symbols will not link against this kernel.
   The list is in the patch.
 
-## Board series (planned, from 0014)
+## Applied series: board (0014–0018)
 
-Numbers 0001–0013 are taken by the build series above. The order follows what the UART can show:
-the kernel banner (M1b) needs only 0014–0016, since the console is polled and takes no interrupt;
-the timer and the scheduler come next. File names will change.
+The first step of the BCM2712 port: what it takes to go from a kernel that builds to a kernel
+that prints its banner. Each of 0016, 0017 and 0018 was a panic on the way, measured under QEMU
+through the gdb stub.
+
+| # | Patch | What it does |
+|---|---|---|
+| 0014 | a polled PL011 console that takes its address from the device tree | `pexpert/arm/pe_serial.c` and a new `pexpert/pexpert/arm/pl011.h`, compiled when a board defines `PL011_UART`: the console is the first node whose `compatible` is `arm,pl011`, its `reg` an offset into the SoC; 8N1 with the FIFOs, the baud divisor inherited from the firmware; polled, no interrupt |
+| 0015 | the BCM2712 machine configuration | `makedefs/MakeInc.def` (`-mcpu=cortex-a76`), `osfmk/arm64/proc_reg.h` (64-byte cache lines), a new `pexpert/pexpert/arm64/BCM2712.h` (`__ARM_16K_PG__`, `PL011_UART`, `NO_MONITOR`), `board_config.h` (`MAX_CPUS 4`), and a new `config/MASTER.arm64.bcm2712`: the options of `MASTER.arm64.bcm2837` without `no_printf_str` |
+| 0016 | keep the zones of a size class within the array | `osfmk/kern/kalloc.c`: a size class gets at most 31 zones; the published code asserts it and writes past the array otherwise |
+| 0017 | corecrypto random without a crypto module | `libkern/crypto/corecrypto_rand.c`: the four random entry points fall back to `read_frandom()` when no table is registered |
+| 0018 | skip the trust cache runtime and the RTC wait | the two `BCM2837` guards of `osfmk/kern/startup.c` and `iokit/Kernel/IOStartIOKit.cpp` take `BCM2712` too |
+
+What these change, beyond making the kernel boot:
+
+- **0015.** The RELEASE kernel keeps the strings of `printf()` (about 45 KB). A stock RELEASE
+  kernel prints nothing of its own; `kprintf()` stays silent either way.
+- **0015.** The cache line size, the CPU count and the cluster count are hard-coded for the SoC
+  (`MMU_CLINE 6`, `MAX_CPUS 4`, `MAX_CPU_CLUSTERS 1`); only the addresses come from the device
+  tree.
+- **0016.** The types of a size class beyond its 31 zones get no zone of their own: one hardening
+  of kalloc types is weaker on this kernel than its policy asks.
+- **0017.** `read_random()` draws from the corecrypto HMAC DRBG behind `early_random()`, not from
+  the crypto module's generator, and `cc_rand_generate()` answers "no crypto".
+- **0018.** No trust cache, so nothing can be code-signed; no wait for an RTC, so the calendar
+  starts without one.
+
+Left alone on purpose: the `start.s` block that routes the Pi 3's timer. It is Pi 3 hardware
+init, and the BCM2712 takes its timer as a GIC interrupt.
+
+Result under QEMU (`docs/building-xnu.md`): the banner, then `Unable to find driver for this
+platform`, because this kernel has no platform expert, interrupt controller or CPU driver.
+
+## Board series (planned, from 0019)
 
 | # | Patch | Files | Depends on | Purpose |
 |---|---|---|---|---|
-| 0014 | BCM2712 board config | `makedefs/MakeInc.def`, `config/MASTER.arm64.bcm2712`, `pexpert/pexpert/arm64/BCM2712.h` | 0013 | Based on Apple's `BCM2837`/`MASTER.arm64.bcm2837`; `-mcpu=cortex-a76`, 16K pages, non-PAC. No `.MacOSX` suffix: the board configurations compile for the embedded platform |
-| 0015 | BCM2837-style guards | `osfmk/kern/startup.c`, `iokit/Kernel/IOStartIOKit.cpp`, `osfmk/arm64/start.s`, `pexpert/arm/pe_serial.c` | 0014 | Mirror only the guards the Pi 5 needs (no trust cache, no RTC, timer, serial) |
-| 0016 | PL011 console | `pexpert/arm/pe_serial.c`, `pexpert/arm/pl011.h` | 0014 | Debug console, base address from the ADT |
-| 0017 | GICv2 | `pexpert/arm/pe_gicv2.c`, `pexpert/arm/protos.h`, config | 0014 | GICD/GICC, timer **INTID 27 (DT PPI 11)**, SPI attach |
-| 0018 | Timer wiring | `osfmk/arm/arm_timer.c` and the FIQ path | 0017 | Architectural timer to rtclock |
-| 0019 | Platform expert | `iokit/Kernel/arm/BCM2712PlatformExpert.cpp`, `iokit/KernelConfigTables.cpp`, `iokit/conf/files.arm64` | 0014 | Match `brcm,bcm2712`, publish CPU/device nubs |
-| 0020 | Non-Apple arm64 at run time | what the boot shows: no PPL/KTRR/CTRR on the core | 0014 | Build and boot on A76. The build half is 0008–0012 |
-| 0021 | mockfs + static userland | `bsd/miscfs/mockfs/*`, build config | 0019 | First `launchd`/shell from RAM |
-| 0022 | SDHCI | new `bsd/dev/arm64`/IOKit driver, ADT node | 0017 | microSD block device |
-| 0023 | HFS+ | config + Apple's open-source HFS+ | 0022 | tvOS root mount |
-| 0024 | Display | `MiniIOSurface`, `MiniIOMobileFramebuffer` (adapted) | 0019 | `backboardd`/`PineBoard` display |
-| 0025 | HID | `IOHIDFamily` + UART-injected events | 0024 | Input for bring-up |
-| 0026 | Security stubs | permissive AMFI/sandbox, `AppleKeyStore` stub | 0021 | Userland daemons start |
+| 0019 | Platform expert | `iokit/Kernel/arm/BCM2712PlatformExpert.cpp`, `iokit/KernelConfigTables.cpp`, `iokit/conf/files.arm64` | 0018 | A kernel-resident expert for the platform node; Apple's are kexts. One kernel for the Pi 5 and for QEMU `virt` |
+| 0020 | Random numbers after the platform expert | `osfmk/prng/`, startup | 0019 | `read_random()` without the crypto module. Expected from the code, not yet measured |
+| 0021 | GICv2 | the pexpert interrupt path (`pe_arm_map_interrupt_controller`) | 0019 | GICD/GICC, timer **INTID 27 (DT PPI 11)**, SPI attach (ADR 0009) |
+| 0022 | Timer wiring | the IRQ path, `osfmk/arm/arm_timer.c` | 0021 | Architectural timer to rtclock |
+| 0023 | The boot CPU | an `IOCPU` provider | 0019 | As far as `bsd_init` needs; secondary CPUs and PSCI are deferred |
+| 0024 | mockfs + static userland | `bsd/miscfs/mockfs/*`, build config | 0019 | First `launchd`/shell from RAM |
+| 0025 | SDHCI | new `bsd/dev/arm64`/IOKit driver, ADT node | 0021 | microSD block device |
+| 0026 | HFS+ | config + Apple's open-source HFS+ | 0025 | tvOS root mount |
+| 0027 | Display | `MiniIOSurface`, `MiniIOMobileFramebuffer` (adapted) | 0019 | `backboardd`/`PineBoard` display |
+| 0028 | HID | `IOHIDFamily` + UART-injected events | 0027 | Input for bring-up |
+| 0029 | Security stubs | permissive AMFI/sandbox, `AppleKeyStore` stub | 0024 | Userland daemons start |
+
+This plan changes with what each boot shows; the dependency order is the part to keep. What a
+boot shows about the core itself (no PPL on this core, for instance) is fixed as it appears.
 
 ## Backport reference
 

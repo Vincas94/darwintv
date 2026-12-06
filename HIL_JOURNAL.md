@@ -5,10 +5,11 @@ Every entry is: commit → symptom (UART) → diagnosis → result. Facts promot
 `docs/facts.md` are marked **A** and cite their serial log.
 
 **Latest milestone reached:** none yet on hardware. Off the board, the loader's
-XNU handoff is done and checked under QEMU (commit `71ec6ec`, corrected in
-`b92eaaa`), the Pi 5 network-boot set with a test stub is built, and
-`xnu-8796.141.3` builds on the host without the KDK (`e00e46f`). The bench is
-waiting for the NasPi card to be put back before the `BOOT_ORDER` change.
+XNU handoff is done and checked under QEMU with the real kernel (commits
+`71ec6ec`, `b92eaaa`, `b864bd2`), the Pi 5 network-boot set with a test stub
+is built, and the `BCM2712` kernel builds without the KDK and prints its
+banner under QEMU (`6b711cd`). The bench is waiting for the NasPi card to be
+put back before the `BOOT_ORDER` change.
 
 **Bench:** see `docs/hardware/test-rig.md`; tools in `hil_tools/` (`README.md`).
 
@@ -75,7 +76,7 @@ remote `pyserial` process holding the port (now: 0.5 s abort polling + a 2 s
 heartbeat on the remote side, so a closed session is noticed even with a silent
 UART); `hil setup --reboot` gave up on the first slow SSH after boot.
 
-### 2026-12-05, 16:35–19:05 — host work while the DUT is off
+### 2026-12-05, 16:35–21:30 — host work while the DUT is off
 
 The Pi 5 was powered off at 16:32:01 and stays off until Anthony says the
 NasPi card is back in place. Nothing below touched the plug.
@@ -136,6 +137,29 @@ build on an M4, with Xcode 27.2 (clang 21.0.0). Packed for a later QEMU run:
 Result: **BUILT**. It is Apple's `BCM2837` configuration, the Pi 3's SoC: a
 toolchain proof, not a Pi 5 kernel, and nothing has booted it.
 
+**E6 — QEMU, "loader → handoff → BCM2712 kernel".** The kernel of
+`patches/0014`–`0018`, built with `scripts/build-xnu.sh -j10
+MACHINE_CONFIGS=BCM2712` (10,131,136 bytes, **0 undefined symbol**,
+1 min 24), packed for the `virt` machine (10,133,936 bytes) and booted
+with the command of E3, the payload in place of the stub:
+
+    CROSS_COMPILE="$PWD/hil_tools/cross/bin/aarch64-linux-gnu-" \
+    make qemu BOARD=qemu-virt-dtb QEMU_EXTRA="-initrd build/xnu-virt/payload.bin"
+
+    Darwin Kernel Version 22.6.0: Sat Dec  5 21:14:24 AST 2026; ...RELEASE_ARM64_BCM2712
+    pmap_startup() init/release time: 7890 microsec
+    vm_page_bootstrap: 126838 free pages, 1162 wired pages, (up to 0 of which are delayed free)
+    panic(cpu 0 caller 0xfffffff0077bc200): Unable to find driver for this
+    platform: "linux,dummy-virt". @IOPlatformExpert.cpp:2319
+
+Result: **BANNER**, twice: once by the sub-agent that wrote the patches,
+once by me with a kernel rebuilt from them. The panic is the next step,
+not a fault of this one: a kernel without kexts has no platform driver,
+and the name it complains about was read from the ADT. The 18 patches
+apply in order on a clean checkout of the tag and reproduce the working
+tree exactly. Not a hardware result: the Pi 5 is still off. Log:
+`build/e6/xnu.log`.
+
 **Findings of the afternoon:**
 
 - `make qemu BOARD=qemu-virt-dtb` ran the `raspi4b` machine: the runner
@@ -180,6 +204,25 @@ toolchain proof, not a Pi 5 kernel, and nothing has booted it.
 - The pre-commit whitespace hooks rewrote the 13 `.patch` files in place: a
   blank context line of a unified diff is one space long. Restored from git;
   `trailing-whitespace` and `end-of-file-fixer` now skip `patches/`.
+- **`deviceTreeP` is a kernel address, not a physical one.** My own fact
+  said the opposite (`docs/facts.md`, `docs/boot-flow.md`: corrected). XNU
+  keeps the pointer as it is given and reads the tree after `arm_vm_init`
+  has dropped the identity map. The first real kernel was silent until the
+  loader handed the tree over at `virtBase + (ADT - physBase)` (`b864bd2`).
+  The stub could not see it: it runs with the MMU off.
+- A stock RELEASE kernel prints nothing of its own: `no_printf_str` turns
+  `printf()` into `_consume_printf_args()`, and `kprintf()` is silent in
+  RELEASE as well. The `BCM2712` configuration keeps the printf strings
+  (0015).
+- Three defects of the published tree, one panic each on the way to the
+  banner: a kalloc zone count written past its array (0016), a null crypto
+  table because nothing registers the crypto module (0017), and the trust
+  cache runtime without image4 (0018).
+- `MACHINE_CONFIGS=BCM2712` on the command line of the build script reached
+  make and nothing else: the summary and the firehose library kept the
+  `BCM2837` defaults. Fixed in `7afee93`.
+- QEMU's `cortex-a76` answers `CTR_EL0 = 0x8444c004`: 64-byte lines, as the
+  kernel assumes for `BCM2712`.
 
 **Commits on `hil/pi5-bringup` so far:** `cabec0e` harness, `e71bbcd`
 loader reads the firmware device tree, `71ec6ec` loader hands off to XNU,
@@ -189,13 +232,20 @@ bench, `2feadc1` status, `ca0118f` EEPROM gate (`hil eeprom`), `0e7583d`
 which EEPROM configuration applies where, `b92eaaa` handoff fix (E4),
 `b822dae` UART markers, `15edf87` journal and status, `08c8aad` base of the
 `xnu-on-pi5` branch, `8f14db7` whitespace hooks out of `patches/`, `e00e46f`
-XNU build without the KDK (E5).
+XNU build without the KDK (E5), `527280f` its documentation, `6b711cd` the
+board patches 0014–0018 (E6), `b864bd2` the loader hands the device tree
+over at its kernel address, `22c29ec` the loader prints `CTR_EL0`,
+`5ac112e` the ADT writer takes a board, `7afee93` the build script takes
+its board as an argument.
 
 **Ready for the board:** `build/netboot/darwintv/` = `kernel8.img` (loader,
-20,252 bytes), `config.txt` (`arm_64bit=1`, `kernel_address=0x200000`,
+20,296 bytes), `config.txt` (`arm_64bit=1`, `kernel_address=0x200000`,
 `ramfsfile=payload.bin` at `0x08000000`), `bcm2712-rpi-5-b.dtb` (firmware
 `d38af811`, blob `8a2e69fd`), `payload.bin` (the stub at `phys_base
-0x03000000`, 6,316 bytes). The TFTP root of the PiKVM is `/srv/tftp` with
+0x03000000`, 6,332 bytes). For the boot after that, `build/xnu-pi5/
+payload.step1.bin`: the `BCM2712` kernel, 10,133,968 bytes, to be copied
+as `payload.bin`; its banner on the UART is M1b, and the platform panic
+follows it. The TFTP root of the PiKVM is `/srv/tftp` with
 no prefix: only `BOOT_ORDER` is to change in the EEPROM, so nothing else
 from `configs/pi5/eeprom-netboot.conf` applies (no `TFTP_IP`, no
 `TFTP_PREFIX_STR`).
@@ -225,6 +275,10 @@ from `configs/pi5/eeprom-netboot.conf` applies (no `TFTP_IP`, no
    stub output.
 7. The stub does not touch the card. Power off from the plug, then tell
    Anthony the board is off and the card can come out.
+8. Card out: power on again from the plug, with `build/xnu-pi5/
+   payload.step1.bin` as `payload.bin`. About 10 MB over TFTP (Q31 gets
+   its first number), then `Darwin Kernel Version` on the UART (M1b) and
+   the platform panic right after it.
 
 ## Dead ends (do not retry)
 
@@ -242,6 +296,9 @@ from `configs/pi5/eeprom-netboot.conf` applies (no `TFTP_IP`, no
 | `PLATFORM=MacOSX` for a board configuration | `config/MASTER.arm64.bcm2837` compiles only for the embedded platform. The script passes `PLATFORM=iPhoneOS`. |
 | Commit a `.patch` through the stock whitespace hooks | `trailing-whitespace` and `end-of-file-fixer` rewrite the blank context lines (one space) of every diff in the series. Skipped for `patches/` since `8f14db7`. |
 | Look for `ctfconvert` with `xcrun -f` | Not in Xcode 27. Build with `DO_CTFMERGE=0`; the kernel has no CTF. |
+| Hand XNU the ADT at its physical address (`deviceTreeP`) | XNU keeps that pointer as it is given and reads the tree after the identity map is gone: a silent kernel. It takes the kernel address `virtBase + (ADT − physBase)` (`b864bd2`). |
+| `MACHINE_CONFIGS=BCM2712` as an argument of `scripts/build-xnu.sh`, before `7afee93` | Reached make only: the summary and the firehose library kept the `BCM2837` defaults. |
+| Stack a patch on lines an earlier patch changed | `apply-patches.sh` detects an applied patch with `git apply --reverse --check`, which needs its exact post-image. Regenerate the earlier patch instead. |
 
 ## Open questions raised on the bench
 
@@ -257,3 +314,6 @@ from `configs/pi5/eeprom-netboot.conf` applies (no `TFTP_IP`, no
 - Q: is the card's own `bcm2712-rpi-5-b.dtb` (kernel 6.18.60) different
   from the firmware one served for the first test (6.18.66)? →
   `hil-deploy --fetch-firmware`, then `cmp`.
+- Q: is the cache line of the bench unit's A76 64 bytes, as the kernel
+  assumes (`MMU_CLINE 6`)? → the loader's `ctr:` line on the first boot
+  (upstream Q32).

@@ -23,11 +23,13 @@ the ADT, builds `boot_args` and jumps to the entry with `x0` = physical `boot_ar
 is checked under QEMU with a test stub; none of it has run on a Pi 5 yet. Apple's tag ships a
 BCM2837 port; the newer `xnu-on-pi` branch is a BCM2712 backport reference (ADR 0009, one
 kernel generation ahead of the pin).
-`xnu-8796.141.3` plus `patches/0001`–`0013` builds with Xcode alone, no KDK (`scripts/build-xnu.sh`,
-92 s), but only in Apple's `BCM2837` configuration, and no kernel has been booted, not even under
-QEMU. `STATUS.md` and `HIL_JOURNAL.md` say where the bench and the board port stand. The immediate
-milestone is M1b: the `BCM2712` configuration (patches from `0014`), a console, and the XNU banner
-on the UART; the first network boot of the loader waits for the bench.
+`xnu-8796.141.3` plus `patches/0001`–`0018` builds with Xcode alone, no KDK (`scripts/build-xnu.sh`,
+about 1.5 min), as the `BCM2712` configuration of the Raspberry Pi 5. Under QEMU `virt` that kernel
+boots through the loader and prints `Darwin Kernel Version`, then stops at `Unable to find driver
+for this platform`: it has no platform expert, interrupt controller, timer or CPU driver yet. No
+kernel has run on a Pi 5. `STATUS.md` and `HIL_JOURNAL.md` say where the bench and the port stand.
+The immediate work is step 2 of the port (`patches/0019` onward): platform expert, GICv2, timer,
+up to `bsd_init` under QEMU; the first network boot of the loader waits for the bench.
 
 ## Hard rules (short version)
 

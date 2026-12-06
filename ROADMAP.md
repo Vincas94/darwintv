@@ -7,7 +7,7 @@ criterion is reproducible by someone else.
 |---|---|---|---|
 | **M0 — Reference** | in progress | Pi 4 XNU reference boots under QEMU; tvOS 16.6 IPSW extracts cleanly | QEMU `raspi4b`, `qemu-virt-dtb`; IPSW tooling, ADT writer; HIL bench harness is in place |
 | **M1 — Hello UART** | in progress | `DarwinTV loader` banner on the Pi 5 debug UART | `bootloader/`, `configs/pi5/`; loader done and checked under QEMU, first Pi 5 boot waits for the EEPROM `BOOT_ORDER` change |
-| **M2 — XNU console** | in progress | XNU banner and `bsd_init` on the Pi 5 UART | loader handoff done (QEMU); `xnu-8796.141.3` builds without the KDK in Apple's `BCM2837` configuration; next: BCM2712 board config (`patches/0014` onward), console, then platform expert, GICv2 |
+| **M2 — XNU console** | in progress | XNU banner and `bsd_init` on the Pi 5 UART | loader handoff verified with the real kernel under QEMU; the `BCM2712` kernel builds without the KDK and prints its banner under QEMU, where it stops at the platform panic; next: platform expert, GICv2 and timer (`patches/0019` onward), then the first Pi 5 boot |
 | **M3 — Interrupts** | planned | GICv2 timer and UART RX IRQs stable | GIC-400 driver, PPI 27, SPI attach |
 | **M4 — Root** | planned | HFS+ root mounts; `launchd` starts | M4a RAM-disk root via U-Boot; M4b SDHCI + HFS+ persistent root |
 | **M5 — PineBoard** | planned | tvOS home screen drawn at 1080p | IOSurface, IOMobileFramebuffer, HID, identity |

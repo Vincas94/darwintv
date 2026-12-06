@@ -29,7 +29,7 @@ off at EL1. The fields the loader must fill:
 | `physBase` | the page below the image (`0x03000000`); it must sit in a 32 MiB block as the link base does, because XNU maps its image with whole blocks |
 | `memSize` | usable RAM end minus `physBase` |
 | `topOfKernelData` | end of ADT + `boot_args`, page-aligned |
-| `deviceTreeP` | ADT **physical** address: XNU reads it on the identity map and slides it itself (`PE_slide_devicetree`) |
+| `deviceTreeP` | ADT **kernel virtual** address: `virtBase + (ADT physical address - physBase)`. XNU keeps the pointer as it is given (`PE_init_platform`) and still reads the tree after `arm_vm_init` has dropped the identity map. With a physical address the kernel prints nothing |
 | `deviceTreeLength` | ADT size |
 | `CommandLine` | `debug=0xc serial=1 cpus=1 keepsyms=1 -noprogress` |
 | `memSizeActual` | full RAM size |

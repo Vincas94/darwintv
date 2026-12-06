@@ -34,6 +34,14 @@ Branch `hil/pi5-bringup`, 2026-12-05:
   symbol, 92 s on an M4). `scripts/xnu/deps.sh` replaces what the KDK ships: an SDK overlay,
   `availability.pl`, `libfirehose_kernel.a` compiled from libdispatch, `libcc_kext.a` from Xcode.
   The kernel is not booted, and `BCM2837` is not the Pi 5's SoC.
+- BCM2712 port, first step (`patches/0014`–`0018`): the `BCM2712` machine configuration of XNU
+  (`-mcpu=cortex-a76`, 16 KiB pages), a PL011 console that takes its address from the device
+  tree, and three fixes the published tree needs to reach its banner. Under QEMU `virt` the
+  kernel prints `Darwin Kernel Version` and stops at `Unable to find driver for this platform`.
+  Nothing has run on a Pi 5.
+- `tools/adt/adt.py` takes a board: `--board pi5` (the default) or `--board virt`; the tests
+  parse the tree and check what XNU reads before its first panic.
+- The loader prints `CTR_EL0` (`ctr:`), the cache line sizes the kernel assumes for the board.
 
 ### Changed
 
@@ -46,9 +54,12 @@ Branch `hil/pi5-bringup`, 2026-12-05:
 - `check-yaml` checks syntax only: it could not build mkdocs-material's `!!python/name:` tag.
 - `trailing-whitespace` and `end-of-file-fixer` skip `patches/`: they rewrote the 13 patch files
   in place (blank context lines of a unified diff are one space long).
-- The board patch series is planned from `patches/0014`. `docs/patches.md` lists the build series
-  that exists (0001–0013) and puts the console before the interrupt controller, because the
-  kernel banner needs no interrupt.
+- The board patch series is planned from `patches/0019`. `docs/patches.md` lists the build series
+  (0001–0013) and the first step of the board series (0014–0018), and puts the console before the
+  interrupt controller, because the kernel banner needs no interrupt.
+- `scripts/build-xnu.sh`: a make variable that names one of its settings (`MACHINE_CONFIGS=BCM2712`
+  for instance) can be given as an argument; the board define of the library the script compiles
+  itself follows the first machine configuration.
 
 ### Fixed
 
@@ -63,6 +74,11 @@ Branch `hil/pi5-bringup`, 2026-12-05:
   refuses a base that does not line up.
 - `make fetch-dtb`: the blob pin was stale. It now fetches from a pinned `raspberrypi/firmware`
   commit and no longer depends on GNU `stat`.
+- The loader handed XNU the device tree as a physical address. XNU keeps `boot_args.deviceTreeP`
+  as it is given and still reads the tree after the identity map is gone, so the kernel was
+  silent. The tree is handed over at its kernel address, `virtBase + (ADT − physBase)`. Found
+  with the first real kernel under QEMU; `docs/facts.md` and `docs/boot-flow.md` said the
+  opposite and are corrected.
 
 Earlier entries:
 

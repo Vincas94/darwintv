@@ -1,10 +1,11 @@
 # Building XNU
 
 !!! note "Status"
-    Built in this repository on 2026-12-05: `xnu-8796.141.3` plus `patches/` compiles, with Xcode
-    alone and no KDK, into Apple's in-tree `BCM2837` configuration. The `BCM2712` configuration, a
-    boot of any kind, and a CI job are not done: those steps below are a plan. `STATUS.md` says
-    where things stand.
+    Built and run here on 2026-12-05: `xnu-8796.141.3` plus `patches/0001`–`0018` compiles, with
+    Xcode alone and no KDK, into the `BCM2712` configuration of the Raspberry Pi 5, and prints its
+    banner under QEMU. It stops there, at a platform panic: no platform expert, interrupt
+    controller or CPU driver is in the kernel yet, and nothing has run on a Pi 5. No CI job builds
+    it. `STATUS.md` says where things stand.
 
 ## Why macOS
 
@@ -39,16 +40,18 @@ scripts/apply-patches.sh      # patches/ in order
 ## Step 2 — build (verified)
 
 ```sh
-scripts/build-xnu.sh -j8                                  # RELEASE ARM64 BCM2837
-scripts/build-xnu.sh -j8 MACHINE_CONFIGS=BCM2712          # another machine config
+scripts/build-xnu.sh -j8                                  # RELEASE ARM64 BCM2837, the default
+scripts/build-xnu.sh -j8 MACHINE_CONFIGS=BCM2712          # RELEASE ARM64 BCM2712: the Pi 5
 scripts/build-xnu.sh --deps-only                          # only the dependencies
-# third_party/xnu/BUILD/obj/RELEASE_ARM64_BCM2837/kernel.release.bcm2837
+# third_party/xnu/BUILD/obj/RELEASE_ARM64_<machine>/kernel.release.<machine>
 ```
 
 The script applies `patches/` itself, so it works from a fresh checkout. It needs Xcode, git and
 perl, installs nothing and writes nothing outside the repository. `third_party/xnu-deps/`
 (gitignored) holds what it fetches and builds; the logs are in `third_party/xnu-deps/logs/`.
-`-h` lists the options; make variables can be given as `NAME=VALUE`.
+`-h` lists the options. Make variables are given as `NAME=VALUE`; one that names a setting of
+the script (`KERNEL_CONFIGS`, `ARCH_CONFIGS`, `MACHINE_CONFIGS`, `XNU_ARCH`, `XNU_TARGET`,
+`XNU_MACHINE_FLAGS`) can come from the environment or from an argument, and sets it here too.
 
 What stands in for the KDK (`scripts/xnu/deps.sh`):
 
@@ -65,14 +68,15 @@ Limits, all observed on the bench Mac (Xcode 27.2, clang 21):
 - `patches/0001` to `0013` are what makes the published tree compile and link. They stand in for
   sources Apple never published (SART, UAT, the per-SoC tunables, the performance counters) and
   drop from the export list the 35 symbols nothing defines: a kext that needs one of them will
-  not link against this kernel.
+  not link against this kernel. `0014` to `0018` are the first step of the `BCM2712` port
+  (Step 3).
 - The board configurations compile only for the embedded platform (`PLATFORM=iPhoneOS`), so the
   kernel is named `mach.<config>.<machine>`; the script adds `kernel.<config>.<machine>` as a link.
 - `XNU_TARGET=all` (XNU's default, which also builds the kext symbol sets of `config/`) does not
   work: it needs tools Xcode 27 does not ship. The script builds the `build` target only.
 - `DEVELOPMENT` and `DEBUG` have not been tried.
 
-## Step 3 — the BCM2712 configuration (plan)
+## Step 3 — the BCM2712 configuration (first step applied)
 
 **Base it on Apple's in-tree BCM2837 port, not on a third-party RPi4 header.** The pinned tag
 already has:
@@ -84,21 +88,51 @@ already has:
   `iokit/Kernel/IOStartIOKit.cpp` and `pexpert/arm/pe_serial.c`
 
 That is the only in-tree example of XNU on a non-Apple SoC. BCM2837 leaves the 4 KiB granule and
-carries no `-mcpu`, so clang targets `apple-m1`. For BCM2712:
+carries no `-mcpu`, so clang targets `apple-m1`.
 
-- `makedefs/MakeInc.def`: `SUPPORTED_ARM64_MACHINE_CONFIGS` += `BCM2712`;
-  `MACHINE_FLAGS_ARM64_BCM2712` with `-mcpu=cortex-a76`
-- `pexpert/pexpert/arm64/BCM2712.h`: `__ARM_16K_PG__` (16 KiB pages), `PL011_UART`,
-  `ARM_ARCH_TIMER`, `NO_MONITOR`
-- `config/MASTER.arm64.bcm2712`, derived from `MASTER.arm64.bcm2837`
-- `pexpert/arm/pe_serial.c`: a PL011 console whose base address comes from the ADT
-- a platform expert, then the GIC-400 and the timer
-- the kernel must be loaded at a base that sits in a 32 MiB block as its link base does
-  (`0x03000000`; `docs/facts.md`, "Bootstrap image map")
+`patches/0014`–`0018` add the board beside it (`docs/patches.md` has each one): the machine
+configuration (`-mcpu=cortex-a76`, 16 KiB pages, 4 CPUs), a PL011 console that takes its address
+from the device tree, and three fixes the published tree needs to reach its banner. The kernel is
+still loaded at a base that sits in a 32 MiB block as its link base does (`0x03000000`;
+`docs/facts.md`, "Bootstrap image map").
 
-Validate each step under QEMU before the board: `make qemu BOARD=qemu-virt-dtb
-QEMU_EXTRA="-initrd <payload>"` boots the loader and its payload on the `virt` machine (Cortex-A76,
-GICv2, PL011), with an ADT for that machine.
+Not done, in the order the boot meets them: a platform expert, the GIC-400 and the timer, a CPU
+driver. The kernel must also be loaded with `boot_args.deviceTreeP` as a kernel address
+(`docs/facts.md`).
+
+### Boot it under QEMU
+
+The `virt` machine stands in for the board: Cortex-A76, GICv2, PL011, and an ADT that
+`tools.adt.adt` writes for it.
+
+```sh
+scripts/build-xnu.sh -j8 MACHINE_CONFIGS=BCM2712
+.venv/bin/python -m tools.adt.adt --board virt --out build/xnu-virt/virt.adt
+.venv/bin/python -m tools.payload pack \
+    --kernel third_party/xnu/BUILD/obj/RELEASE_ARM64_BCM2712/kernel.release.bcm2712 \
+    --phys-base 0x43000000 --mem-size 0x7D000000 --adt build/xnu-virt/virt.adt \
+    --out build/xnu-virt/payload.bin
+export CROSS_COMPILE="$PWD/hil_tools/cross/bin/aarch64-linux-gnu-"   # a Mac only
+make qemu BOARD=qemu-virt-dtb QEMU_EXTRA="-initrd build/xnu-virt/payload.bin"
+```
+
+`tools.adt.adt` prints a harmless `RuntimeWarning` before its `wrote ...` line. QEMU never exits
+by itself: run it in the background, read the log, kill it.
+
+What comes out today (QEMU 11.1.0), after the loader's own lines:
+
+```text
+Darwin Kernel Version 22.6.0: ...; .../RELEASE_ARM64_BCM2712
+pmap_startup() init/release time: 7890 microsec
+vm_page_bootstrap: 126838 free pages, 1162 wired pages, (up to 0 of which are delayed free)
+...
+panic(cpu 0 caller 0xfffffff0077bc200): Unable to find driver for this platform: "linux,dummy-virt". @IOPlatformExpert.cpp:2319
+```
+
+The panic is IOKit's: a kernel without kexts has no platform driver. What precedes it shows that
+the handoff works with a real kernel: the layout, `boot_args`, the device tree, and 16 KiB pages
+(the page counts of the `vm_page_bootstrap` line add up to the memory size at 16384 bytes a
+page).
 
 ### The newer BCM2712 reference branch
 
@@ -114,14 +148,14 @@ port. It is a **backport reference**, not a base:
 The older `xnu-on-pi5` branch (RPI4, with `pexpert/arm/pe_gicv2.c`) is on the same snapshots. See
 [ADR 0009](decisions/0009-bcm2712-backport.md). Do not cherry-pick either wholesale.
 
-### BCM2837 guards to evaluate
+### BCM2837 guards
 
-| Guard | Pi 5 need |
+| Guard | Pi 5 |
 |---|---|
-| `startup.c`: skip trust-cache init | likely yes (no trust cache) |
-| `IOStartIOKit.cpp`: no RTC wait | likely yes (no RTC) |
-| `start.s`: timer routing before MMU | adapt to BCM2712/GIC |
-| `pe_serial.c`: mini UART | no — Pi 5 has a PL011 |
+| `startup.c`: skip trust-cache init | mirrored, patch 0018 |
+| `IOStartIOKit.cpp`: no RTC wait | mirrored, patch 0018 |
+| `start.s`: timer routing before the MMU | not mirrored: it is Pi 3 hardware, and the BCM2712 takes its timer through the GIC (not done) |
+| `pe_serial.c`: mini UART | replaced by the PL011 driver of patch 0014 |
 
 ## Step 4 — pack a payload
 
@@ -148,13 +182,13 @@ python -m tools.payload info build/payload.bin
 The packer takes `virt_base` from the kernel's own Mach-O header and the entry from
 `LC_UNIXTHREAD`. The loader validates the magic/CRC, prints the payload, copies the segments to
 `phys_base + 16 KiB` (`0x03004000` with the default `--phys-base 0x03000000`), patches the ADT,
-builds `boot_args` behind it and jumps. Checked under QEMU with a stub that applies XNU's own
-mapping rule, not yet with XNU.
+builds `boot_args` behind it and jumps. Checked under QEMU with the test stub and with the real
+`BCM2712` kernel; not on a Pi 5.
 
 ## Step 5 — boot
 
-- QEMU `virt` first (`BOARD=qemu-virt-dtb`).
-- Pi 5 via TFTP (`docs/network-boot.md`); on the bench, the `hil_tools/` loop.
+- QEMU `virt` first (`BOARD=qemu-virt-dtb`): done up to the platform panic.
+- Pi 5 via TFTP (`docs/network-boot.md`); on the bench, the `hil_tools/` loop. Not run.
 - Boot args: `debug=0xc serial=1 cpus=1 keepsyms=1 -noprogress`.
 - Success: XNU banner, platform expert, `bsd_init`, then a root or a panic with a useful log.
 

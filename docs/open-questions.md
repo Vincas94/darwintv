@@ -13,8 +13,9 @@ fact to `docs/facts.md` with a confidence level and close the item here.
 | Q5 | What are `GICD_PIDR2`, `GICD_TYPER`, `GICC_IIDR` on the Pi 5? | Confirms GIC-400 revision and line count | Read via a small bare-metal loader or `/dev/mem` on Linux |
 | Q7 | Does the Pi 5 EEPROM TFTP boot fetch `config.txt`, `kernel8.img`, the DTB and `ramfsfile`? | The network-boot loop depends on it | `tcpdump -i <interface> port 67 or 69` during a network boot; update `docs/network-boot.md` |
 | Q8 | Does the Pi 5 firmware honor `TFTP_PREFIX` for `config.txt`? | Determines the TFTP directory layout | Try `TFTP_PREFIX=1` with `darwintv/`; if not, root layout |
-| Q9 | Does XNU accept the M1 ADT and boot args on BCM2712? | The first real XNU milestone | M2 loader + XNU build; serial banner |
-| Q10 | Does the A76 accept the 16K XNU build and non-PAC code? | The Pi 5 is ARMv8.2, not Apple silicon | Build and boot; check for PAC/illegal-instruction faults |
+| Q9 | Does XNU accept the ADT and boot args of this loader? | The first real XNU milestone | **Under QEMU `virt`, yes: banner, then the platform panic (2026-12-05).** On the Pi 5: first network boot; serial banner |
+| Q10 | Does the A76 accept the 16K XNU build and non-PAC code? | The Pi 5 is ARMv8.2, not Apple silicon | **Under QEMU's `cortex-a76`, to the platform panic (2026-12-05).** On the Pi 5: check for PAC/illegal-instruction faults |
+| Q32 | What is `CTR_EL0` on the bench Pi 5? | The kernel hard-codes 64-byte cache lines for `BCM2712` (`MMU_CLINE 6`, patch 0015); QEMU's model answers `0x8444c004` | The loader prints `ctr:` on the first boot; if bits [19:16] or [3:0] are not 4, fix the board header |
 
 ## P1 — first XNU bring-up
 
@@ -23,8 +24,8 @@ fact to `docs/facts.md` with a confidence level and close the item here.
 | Q11 | Should the first interrupt path be `pe_gicv2.c` or the IOKit `BCM2712InterruptController`? | GIC/timer is the hardest early driver; the prior-art branch chose IOKit | Start with `pe_gicv2.c` for timer/console (ADR 0009), then evaluate the IOKit driver for SPI/userland |
 | Q12 | Is GIC INTID 27 (DT PPI 11) the virtual timer on the Pi 5? | XNU's rtclock needs it | Read `GICD_ISENABLER`/timer; test timer ticks; verify `CNTFRQ_EL0` |
 | Q13 | Does PSCI `CPU_ON` work through the Pi 5 TF-A? | SMP is deferred, but needed later | `smc` call test from the loader; start secondary cores |
-| Q14 | Does the PL011 driver match the `uart0` ADT node and clock? | The console is the primary debug channel | Serial banner; test RX |
-| Q15 | What is the correct `arm-io/ranges` and `soc` base for the ADT? | The serial/GIC nodes are offsets from it | 0x107c000000 from the DTS; verify by mapping the UART |
+| Q14 | Does the PL011 console work on the Pi 5 with the firmware's divisor? | The console is the primary debug channel | **Under QEMU `virt`, yes (patch 0014, 2026-12-05).** On the Pi 5: serial banner; test RX |
+| Q15 | What is the correct `arm-io/ranges` and `soc` base for the ADT? | The serial/GIC nodes are offsets from it | **The rule is settled (2026-12-05): XNU adds the parent address of `/arm-io` (second word of `ranges`) to every `reg`; `docs/facts.md`, "SoC base".** On the Pi 5: `0x107c000000` from the DTS, confirmed by the banner on the UART |
 | Q16 | What is the exact BCM2712 SDHCI quirk set (`cfg`, `busisol`, `lcpll`)? | The microSD root depends on it | Read the Linux `sdhci-of-dwcmshc`/`brcm` driver and the DTS; test on hardware |
 | Q17 | Does the firmware framebuffer mailbox path work under XNU? | The tvOS UI needs a framebuffer | Mailbox `FB_ALLOCATE`/`FB_GET_INFO`; test a solid color |
 | Q18 | What is the exact `/product` identity of `AppleTV5,3`? | `MobileGestalt`/`PineBoard` need it | Extract `DeviceTree.j42dap.im4p`, decompress the ADT, read `/product` |
@@ -58,3 +59,8 @@ history; it is how the next agent knows what was already tried.
   `docs/hardware/test-rig.md`.
 - **Q6 — microSD controller:** `sdio1`; the Pi 5 board DTS says "SDIO1 is used to drive the SD
   card" and "SDIO2 drives the WLAN interface". See `docs/facts.md`.
+- **Boot contract of `deviceTreeP` (was an open point of
+  `docs/research/2026-12-05-xnu-8796-boot-contract.md`):** the pointer is a kernel virtual
+  address, `virtBase + (ADT - physBase)`. With a physical address the kernel is silent; with the
+  kernel address it boots to its banner (QEMU, 2026-12-05). See `docs/facts.md`,
+  "`boot_args.deviceTreeP`".
