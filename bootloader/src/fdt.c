@@ -592,7 +592,7 @@ static int next_memory_node(const struct fdt *fdt, int root, uint32_t *cursor)
 }
 
 /* Banks of every memory node, each read with the cells its node inherits. */
-static int memory_banks(const struct fdt *fdt, struct fdt_region *out, int max)
+int fdt_memory_banks(const struct fdt *fdt, struct fdt_region *out, int max)
 {
 	uint32_t cursor = 0;
 	int total = 0;
@@ -612,7 +612,7 @@ static int memory_banks(const struct fdt *fdt, struct fdt_region *out, int max)
 
 /* Regions of the /reserved-memory children that have a reg property, each read
  * with the cells /reserved-memory inherits. */
-static int reserved_regions(const struct fdt *fdt, struct fdt_region *out, int max)
+int fdt_reserved_regions(const struct fdt *fdt, struct fdt_region *out, int max)
 {
 	uint32_t cursor = 0;
 	int total = 0;
@@ -648,7 +648,7 @@ uint64_t fdt_ram_limit(const struct fdt *fdt, uint64_t base, uint64_t window)
 	if (fdt == 0 || fdt_root(fdt) < 0) {
 		return base + window;
 	}
-	count = memory_banks(fdt, regions, FDT_MAX_BANKS);
+	count = fdt_memory_banks(fdt, regions, FDT_MAX_BANKS);
 	for (i = 0; i < count; i++) {
 		if (regions[i].start <= base && base - regions[i].start < regions[i].size &&
 		    regions[i].start + regions[i].size > bank_end) {
@@ -660,7 +660,7 @@ uint64_t fdt_ram_limit(const struct fdt *fdt, uint64_t base, uint64_t window)
 		limit = base + window;
 	}
 
-	count = reserved_regions(fdt, regions, FDT_MAX_BANKS);
+	count = fdt_reserved_regions(fdt, regions, FDT_MAX_BANKS);
 	for (i = 0; i < count; i++) {
 		if (regions[i].start > base && regions[i].start < limit) {
 			limit = regions[i].start;
@@ -673,6 +673,213 @@ uint64_t fdt_ram_limit(const struct fdt *fdt, uint64_t base, uint64_t window)
 		}
 	}
 	return limit;
+}
+
+/* Both ends of a region: an absurd size ends at the top instead of wrapping. */
+static void region_bounds(const struct fdt_region *region, uint64_t *start, uint64_t *end)
+{
+	*start = region->start;
+	*end =
+	    region->size > UINT64_MAX - region->start ? UINT64_MAX : region->start + region->size;
+}
+
+/* The part of [start, end) that lies in [base, limit), if there is one. */
+static int clip_range(uint64_t start, uint64_t end, uint64_t base, uint64_t limit,
+		      uint64_t *clipped, uint64_t *clipped_end)
+{
+	if (start < base) {
+		start = base;
+	}
+	if (end > limit) {
+		end = limit;
+	}
+	*clipped = start;
+	*clipped_end = end;
+	return start < end;
+}
+
+/* Rounds a range out to whole 16 KiB pages: an end that would wrap stays. */
+static void round_range_out(struct fdt_region *range)
+{
+	uint64_t start = range->start & ~(uint64_t)(FDT_PAGE_16K - 1u);
+	uint64_t end = range->start + range->size;
+
+	if (end <= UINT64_MAX - (FDT_PAGE_16K - 1u)) {
+		end = (end + FDT_PAGE_16K - 1u) & ~(uint64_t)(FDT_PAGE_16K - 1u);
+	}
+	range->start = start;
+	range->size = end - start;
+}
+
+/*
+ * Sorts the ranges by start and merges those that touch or overlap. They all
+ * lie in one window, so no end wraps. Returns how many are left.
+ */
+static int merge_ranges(struct fdt_region *ranges, int count)
+{
+	int kept = 0;
+	int i;
+	int j;
+
+	for (i = 1; i < count; i++) {
+		struct fdt_region range = ranges[i];
+
+		for (j = i - 1; j >= 0 && ranges[j].start > range.start; j--) {
+			ranges[j + 1] = ranges[j];
+		}
+		ranges[j + 1] = range;
+	}
+	for (i = 0; i < count; i++) {
+		if (kept != 0 &&
+		    ranges[kept - 1].start + ranges[kept - 1].size >= ranges[i].start) {
+			uint64_t end = ranges[i].start + ranges[i].size;
+
+			if (end > ranges[kept - 1].start + ranges[kept - 1].size) {
+				ranges[kept - 1].size = end - ranges[kept - 1].start;
+			}
+		} else {
+			ranges[kept++] = ranges[i];
+		}
+	}
+	return kept;
+}
+
+/*
+ * The window of a kernel that withholds the RAM it must not use, and that
+ * RAM (Q37; fdt.h has the contract). XNU manages one range without a hole:
+ * the pages of the window that are no RAM, or that the firmware kept, are
+ * given to it and never released to its free lists. Its first allocations
+ * come up from image_end in one piece, so none of those pages may be among
+ * them: that is the clearance. A tree that does not say everything, because
+ * a list of regions is cut short, gets today's window.
+ */
+void fdt_withheld(const struct fdt *fdt, uint64_t base, uint64_t window, uint64_t image_end,
+		  struct fdt_withheld *out)
+{
+	/* The banks as clipped, then the reserved regions, then the reservations. */
+	struct fdt_region banks[FDT_MAX_BANKS];
+	/* One gap more than the banks, then both lists of reserved regions. */
+	struct fdt_region ranges[3 * FDT_MAX_BANKS + 1];
+	uint64_t today;
+	uint64_t limit;
+	uint64_t top = 0;
+	uint64_t end;
+	uint64_t cursor;
+	int count;
+	int total = 0;
+	int nbanks;
+	int i;
+
+	today = fdt_ram_limit(fdt, base, window);
+	limit = base + window;
+	out->end = today;
+	out->count = 0;
+	out->status = FDT_WITHHELD_NONE;
+	if (fdt == 0 || fdt_root(fdt) < 0) {
+		return;
+	}
+	nbanks = fdt_memory_banks(fdt, banks, FDT_MAX_BANKS);
+	if (nbanks == 0 || nbanks == FDT_MAX_BANKS) {
+		return;
+	}
+	/* The top of the highest bank that rises above the base. */
+	for (i = 0; i < nbanks; i++) {
+		uint64_t start;
+		uint64_t bank_end;
+
+		region_bounds(&banks[i], &start, &bank_end);
+		if (bank_end > base && bank_end > top) {
+			top = bank_end;
+		}
+	}
+	if (top == 0) {
+		return;
+	}
+	end = top < limit ? top : limit;
+	if (end <= today) {
+		return; /* no bank above the window the kernel already gets */
+	}
+
+	/* The banks inside the window, one sorted list: what is between them is no RAM. */
+	count = 0;
+	for (i = 0; i < nbanks; i++) {
+		uint64_t start;
+		uint64_t bank_end;
+
+		region_bounds(&banks[i], &start, &bank_end);
+		if (clip_range(start, bank_end, base, end, &start, &bank_end) != 0) {
+			banks[count].start = start;
+			banks[count].size = bank_end - start;
+			count++;
+		}
+	}
+	count = merge_ranges(banks, count);
+	cursor = base;
+	for (i = 0; i <= count; i++) {
+		uint64_t next = i < count ? banks[i].start : end;
+
+		if (cursor < next) {
+			ranges[total].start = cursor;
+			ranges[total].size = next - cursor;
+			total++;
+		}
+		if (i < count && banks[i].start + banks[i].size > cursor) {
+			cursor = banks[i].start + banks[i].size;
+		}
+	}
+
+	/* What the firmware reserved inside the window. */
+	count = fdt_reserved_regions(fdt, banks, FDT_MAX_BANKS);
+	if (count == FDT_MAX_BANKS) {
+		return;
+	}
+	for (i = 0; i < count; i++) {
+		uint64_t start;
+		uint64_t reserved_end;
+
+		region_bounds(&banks[i], &start, &reserved_end);
+		if (clip_range(start, reserved_end, base, end, &start, &reserved_end) != 0) {
+			ranges[total].start = start;
+			ranges[total].size = reserved_end - start;
+			total++;
+		}
+	}
+	count = fdt_reserved(fdt, banks, FDT_MAX_BANKS);
+	if (count == FDT_MAX_BANKS) {
+		return;
+	}
+	for (i = 0; i < count; i++) {
+		uint64_t start;
+		uint64_t reserved_end;
+
+		region_bounds(&banks[i], &start, &reserved_end);
+		if (clip_range(start, reserved_end, base, end, &start, &reserved_end) != 0) {
+			ranges[total].start = start;
+			ranges[total].size = reserved_end - start;
+			total++;
+		}
+	}
+	for (i = 0; i < total; i++) {
+		round_range_out(&ranges[i]);
+	}
+	total = merge_ranges(ranges, total);
+	if (total > FDT_MAX_WITHHELD) {
+		out->status = FDT_WITHHELD_TOO_MANY;
+		return;
+	}
+	for (i = 0; i < total; i++) {
+		if (ranges[i].start < image_end + FDT_WITHHELD_CLEARANCE) {
+			out->ranges[0] = ranges[i];
+			out->status = FDT_WITHHELD_NEAR_IMAGE;
+			return;
+		}
+	}
+	for (i = 0; i < total; i++) {
+		out->ranges[i] = ranges[i];
+	}
+	out->end = end;
+	out->count = total;
+	out->status = FDT_WITHHELD_WIDENED;
 }
 
 /* Prints "label: 0xstart+0xsize" lines; the first one gets the label. */
@@ -716,6 +923,49 @@ static void report_decimal(uint32_t value)
 	while (n > 0) {
 		pl011_putc(PL011_BASE, digits[--n]);
 	}
+}
+
+/* One range as "0xstart+0xsize", after the label the caller printed. */
+static void report_range(const struct fdt_region *range)
+{
+	pl011_put_hex(PL011_BASE, (uintptr_t)range->start);
+	pl011_puts(PL011_BASE, "+");
+	pl011_put_hex(PL011_BASE, (uintptr_t)range->size);
+}
+
+void fdt_withheld_report(const struct fdt_withheld *withheld)
+{
+	uint64_t pages = 0;
+	int i;
+
+	if (withheld->status == FDT_WITHHELD_NEAR_IMAGE) {
+		pl011_puts(PL011_BASE, "fdt:     withheld refused ");
+		report_range(&withheld->ranges[0]);
+		pl011_puts(PL011_BASE, ": within ");
+		pl011_put_hex(PL011_BASE, FDT_WITHHELD_CLEARANCE);
+		pl011_puts(PL011_BASE, " of the image\n");
+		return;
+	}
+	if (withheld->status == FDT_WITHHELD_TOO_MANY) {
+		pl011_puts(PL011_BASE, "fdt:     withheld refused: more than ");
+		report_decimal(FDT_MAX_WITHHELD);
+		pl011_puts(PL011_BASE, " ranges\n");
+		return;
+	}
+	if (withheld->status != FDT_WITHHELD_WIDENED) {
+		return;
+	}
+	for (i = 0; i < withheld->count; i++) {
+		pl011_puts(PL011_BASE, "fdt:     withheld ");
+		report_range(&withheld->ranges[i]);
+		pl011_puts(PL011_BASE, "\n");
+		pages += withheld->ranges[i].size / FDT_PAGE_16K;
+	}
+	pl011_puts(PL011_BASE, "fdt:     withheld ");
+	report_decimal((uint32_t)withheld->count);
+	pl011_puts(PL011_BASE, withheld->count == 1 ? " range, " : " ranges, ");
+	report_decimal((uint32_t)pages);
+	pl011_puts(PL011_BASE, " pages\n");
 }
 
 /* Effective cells of a node as "address/size" in decimal, or "absent". */
@@ -928,7 +1178,7 @@ void fdt_report(const struct fdt *fdt)
 	report_cells(fdt, reserved);
 	pl011_puts(PL011_BASE, "\n");
 
-	count = memory_banks(fdt, regions, FDT_MAX_BANKS);
+	count = fdt_memory_banks(fdt, regions, FDT_MAX_BANKS);
 	report_regions("fdt:     memory ", regions, count);
 	for (i = 0; i < count; i++) {
 		total += regions[i].size;
@@ -936,7 +1186,7 @@ void fdt_report(const struct fdt *fdt)
 	pl011_puts(PL011_BASE, "fdt:     memory total ");
 	pl011_put_hex(PL011_BASE, (uintptr_t)total);
 	pl011_puts(PL011_BASE, "\n");
-	count = reserved_regions(fdt, regions, FDT_MAX_BANKS);
+	count = fdt_reserved_regions(fdt, regions, FDT_MAX_BANKS);
 	report_regions("fdt:     reserved ", regions, count);
 	count = fdt_reserved(fdt, regions, FDT_MAX_BANKS);
 	report_regions("fdt:     memreserve ", regions, count);

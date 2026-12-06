@@ -17,11 +17,24 @@ nodes under /cpus, and the interrupt of the console. Those parsers are checked
 on trees that have the nodes, as the firmware tree of the Pi 5 and the virt
 machine of QEMU have them, and on trees that lack them or carry them broken.
 
+Q37 widens the window for a kernel that withholds what the firmware kept
+(``fdt_withheld``): the upper bank of the Pi 5, the ranges withheld inside
+the window, the refusal of one too close to the image, and a model of all of
+it that random trees are checked against.
+
+The kernel's end of Q37 is run here too (``tests/kernel_ranges_host.c``): the
+reader and the predicate of the patch that adds them to XNU (``patches/0039``),
+copied from the patch as they stand, read the tree the packer builds
+(``tools/adt/adt.py``) after the loader's walker (``bootloader/src/adt.c``) has
+written in it the ranges the reader above named.
+
 ``DTV_LOADER_FDT_DRIVER`` names a prebuilt driver to test instead of the one
 compiled here, for example one linked with another revision of ``fdt.c``.
 """
 
+import itertools
 import os
+import random
 import re
 import shutil
 import struct
@@ -33,11 +46,15 @@ from typing import NamedTuple
 
 import pytest
 
+from tools.adt.adt import PI5, build_adt, reserved_ranges
+
 ROOT = Path(__file__).resolve().parents[1]
 DRIVER_SOURCE = ROOT / "tests" / "loader_fdt_host.c"
 READER_SOURCE = ROOT / "bootloader" / "src" / "fdt.c"
 INCLUDES = ROOT / "bootloader" / "include"
 DRIVER_OVERRIDE = "DTV_LOADER_FDT_DRIVER"
+KERNEL_DRIVER_SOURCE = ROOT / "tests" / "kernel_ranges_host.c"
+WRITER_SOURCE = ROOT / "bootloader" / "src" / "adt.c"
 
 FDT_MAGIC = 0xD00DFEED
 FDT_BEGIN_NODE = 1
@@ -68,6 +85,12 @@ LOGGED_RESERVED_REGIONS: tuple[Region, ...] = (
 # The same child where it would matter: inside the bank, above the kernel, its
 # ADT and boot_args (the log ends them at 0x3a5c000).
 IN_BANK_RESERVED = 0x3C000000
+# The end of boot_args in logs/uart_20261206-092252.log: the first byte XNU
+# allocates from (Q37).
+BENCH_IMAGE_END = 0x3A5C000
+# The /memory banks of the two boot modes of the bench (Q37).
+NETWORK_BANKS: tuple[Region, ...] = ((0x0, 0x3F400000), (0x40000000, 0xC0000000))
+CARD_BANKS: tuple[Region, ...] = BENCH_BANKS
 IN_BANK_RESERVED_REGIONS: tuple[Region, ...] = (
     (0x0, 0x80000),
     (IN_BANK_RESERVED, 0x37),
@@ -221,6 +244,16 @@ def bench_tree(
     return root
 
 
+class Withheld(NamedTuple):
+    """What fdt_withheld answers: the end of the window, the status
+    (FDT_WITHHELD_*), the ranges, and the lines the loader prints."""
+
+    end: int
+    status: int
+    ranges: list[Region]
+    lines: list[str]
+
+
 class Header(NamedTuple):
     magic: int
     total: int
@@ -323,6 +356,28 @@ class Driver:
         value = int(found[1])
         return None if value == NO_CELLS else value
 
+    def withheld(
+        self,
+        tree: bytes,
+        base: int = BENCH_BASE,
+        window: int = BENCH_WINDOW,
+        image_end: int = BENCH_IMAGE_END,
+        readable: bool = True,
+    ) -> "Withheld":
+        """The window and the ranges of fdt_withheld for (base, window, image-end)."""
+        command = "withheld" if readable else "withheld-unreadable"
+        text = self.run(tree, command, hex(base), hex(window), hex(image_end))
+        end = re.search(r"^withheld end: (0x[0-9a-f]+)$", text, re.M)
+        status = re.search(r"^withheld status: (\d+)$", text, re.M)
+        assert end is not None and status is not None, text
+        lines = [line for line in text.splitlines() if line.startswith("fdt:     withheld")]
+        ranges = [
+            (int(found[2], 16), int(found[3], 16))
+            for found in map(REGION_LINE.fullmatch, lines)
+            if found is not None and found[1] == "withheld"
+        ]
+        return Withheld(int(end[1], 16), int(status[1]), ranges, lines)
+
 
 @pytest.fixture(scope="session")
 def driver(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Driver]:
@@ -333,6 +388,134 @@ def driver(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Driver]:
         compile_driver(path, directory)
         binary = str(path)
     yield Driver(Path(binary), directory)
+
+
+READER_TEXTS = ("pmap_reserved_ranges_init(void)", "pmap_is_bad_ram(ppnum_t ppn)")
+
+
+def kernel_text_of(patch: bytes) -> str:
+    """The kernel's reader of /chosen/reserved-ranges and its predicate as one
+    patch carries them: the lines its two hunks of osfmk/arm/pmap/pmap.c add or
+    keep, in the order of the patch. Empty when the patch has neither."""
+    kept: list[str] = []
+    hunk: list[str] | None = None
+
+    def keep() -> None:
+        if hunk is not None and any(text in "".join(hunk) for text in READER_TEXTS):
+            kept.extend(hunk)
+
+    # latin-1: a patch of the series is not valid UTF-8.
+    in_pmap = False
+    for line in patch.decode("latin-1").splitlines(keepends=True):
+        if line.startswith("diff --git "):
+            keep()
+            hunk, in_pmap = None, line.endswith(" b/osfmk/arm/pmap/pmap.c\n")
+        elif in_pmap and line.startswith("@@"):
+            keep()
+            hunk = []
+        elif hunk is not None and line[0] in " +":
+            hunk.append(line[1:])
+    keep()
+    return "".join(kept)
+
+
+def kernel_ranges_text(directory: Path) -> bool:
+    """Copies into ``directory`` the kernel's reader of /chosen/reserved-ranges
+    and its predicate, as the patch that adds them to XNU carries them, for
+    tests/kernel_ranges_host.c to build with. False when no patch carries them
+    (the reader was renamed, or the series moved out of patches/)."""
+    for patch in sorted((ROOT / "patches").glob("*.patch")):
+        text = kernel_text_of(patch.read_bytes())
+        if text:
+            (directory / "kernel_ranges.inc").write_text(text, encoding="latin-1")
+            return True
+    return False
+
+
+def compile_kernel_driver(binary: Path, directory: Path) -> None:
+    cc = compiler()
+    subprocess.run(
+        [
+            cc,
+            "-std=c11",
+            "-O1",
+            "-g",
+            "-Wall",
+            "-Wextra",
+            "-Werror",
+            *sanitizer_flags(cc, directory),
+            f"-I{INCLUDES}",
+            f"-I{directory}",
+            str(KERNEL_DRIVER_SOURCE),
+            str(WRITER_SOURCE),
+            "-o",
+            str(binary),
+        ],
+        check=True,
+    )
+
+
+class Kernel(NamedTuple):
+    """What tests/kernel_ranges_host.c made of a tree: the handoff's test
+    (``has``) and the pairs it wrote, then what the kernel's reader kept, the
+    pages its predicate withholds in the window, how many of them are not
+    exactly the pages of the pairs written, and the tree as it was left."""
+
+    has: int
+    wrote: int
+    ranges: list[Region]
+    pages: int
+    differ: int
+    tree: bytes
+
+
+class KernelDriver:
+    """tests/kernel_ranges_host.c: the end of the handoff and the start of the
+    kernel, on the tree the packer builds."""
+
+    def __init__(self, binary: Path, directory: Path) -> None:
+        self.binary = binary
+        self.directory = directory
+
+    def run(self, adt: bytes, base: int, end: int, *pairs: Region) -> Kernel:
+        """The handoff's test is made on ``adt`` and the pairs are written in it
+        as the handoff writes them; the kernel's reader then reads ``adt`` over
+        the window base..end."""
+        path = self.directory / "chosen.adt"
+        path.write_bytes(adt)
+        words = [hex(word) for pair in pairs for word in pair]
+        ran = subprocess.run(
+            [str(self.binary), str(path), hex(base), hex(end), *words],
+            capture_output=True,
+            check=True,
+        )
+        report, separator, tree = ran.stdout.partition(b"tree:\n")
+        assert separator, ran.stdout
+        text = report.decode()
+        has = int(re.search(r"^adt:     has (\d)$", text, re.M)[1])
+        wrote = int(re.search(r"^adt:     wrote (\d)$", text, re.M)[1])
+        ranges = [
+            (int(first, 16), int(size, 16))
+            for first, size in re.findall(
+                r"^kernel:  range (0x[0-9a-f]+)\+(0x[0-9a-f]+)$", text, re.M
+            )
+        ]
+        count, pages = map(
+            int, re.search(r"^kernel:  (\d+) ranges, (\d+) pages withheld$", text, re.M).groups()
+        )
+        differ = int(re.search(r"^kernel:  (\d+) pages differ$", text, re.M)[1])
+        assert count == len(ranges), text
+        return Kernel(has, wrote, ranges, pages, differ, tree)
+
+
+@pytest.fixture(scope="session")
+def kernel(tmp_path_factory: pytest.TempPathFactory) -> Iterator[KernelDriver]:
+    directory = tmp_path_factory.mktemp("kernel-ranges")
+    if not kernel_ranges_text(directory):
+        pytest.skip("no patch of patches/ carries the kernel's reader of /chosen/reserved-ranges")
+    path = directory / "kernel_ranges_host"
+    compile_kernel_driver(path, directory)
+    yield KernelDriver(path, directory)
 
 
 REGION_LINE = re.compile(r"^(?:fdt: {5}(\w+) | {9})(0x[0-9a-f]+)\+(0x[0-9a-f]+)$")
@@ -992,9 +1175,664 @@ def test_a_malformed_tree_terminates_and_stays_inside_the_blob(
     driver.limit(tree)
     driver.cells(tree, "/reserved-memory", "#size-cells")
     driver.run(tree, "initrd")
+    driver.withheld(tree, BENCH_BASE, BENCH_WINDOW, BENCH_IMAGE_END)
+    driver.withheld(tree, BENCH_BASE, BENCH_WINDOW, BENCH_IMAGE_END, readable=False)
 
 
 def test_a_tree_that_is_no_tree_gives_the_window(driver: Driver) -> None:
     for tree in (b"", b"\0" * 40, b"not a device tree at all" * 100, build(bench_tree())[:39]):
         assert driver.report(tree) == "no tree\n"
         assert driver.limit(tree) == BENCH_BASE + BENCH_WINDOW
+
+
+# --- Q37: the upper bank, and the RAM the kernel withholds inside it ---
+#
+# XNU manages one range without a hole. For a payload whose ADT carries
+# /chosen/reserved-ranges the window goes to the top of the highest /memory
+# bank instead of ending with the bank of the kernel, and the ranges of the
+# window that are no RAM or the firmware's are published for the kernel to
+# withhold (bootloader/src/fdt.c, fdt_withheld). What the kernel withholds is
+# never given to it in today's window, which ends at the first of those
+# ranges: the tests read the two answers off the same report.
+
+WITHHELD_NONE = 0
+WITHHELD_WIDENED = 1
+WITHHELD_NEAR_IMAGE = 2
+WITHHELD_TOO_MANY = 3
+PAGE_16K = 0x4000
+# fdt.h: no withheld range may start within this distance above the image.
+CLEARANCE = 0x4000000
+# One bank from 0 to 4 GiB, with the base of the bench and the image in it.
+ONE_BANK = ((0x0, 0x140000000),)
+# Where the first /reserved-memory child of those tests lies.
+FIRST_RESERVED = 0x70000000
+# The window of the bench, capped by the payload: 0x3000000 + 0xFE000000.
+BENCH_TOP = BENCH_BASE + BENCH_WINDOW
+
+
+def withheld_line(region: Region) -> str:
+    return f"fdt:     withheld 0x{region[0]:016x}+0x{region[1]:016x}"
+
+
+def withheld_count(count: int, pages: int) -> str:
+    plural = "ranges" if count != 1 else "range"
+    return f"fdt:     withheld {count} {plural}, {pages} pages"
+
+
+def withheld_refused(region: Region) -> str:
+    return (
+        f"fdt:     withheld refused 0x{region[0]:016x}+0x{region[1]:016x}: "
+        f"within 0x{CLEARANCE:016x} of the image"
+    )
+
+
+def pages_of(ranges: Sequence[Region]) -> int:
+    return sum(size // PAGE_16K for _, size in ranges)
+
+
+def lines_of(ranges: Sequence[Region]) -> list[str]:
+    return [withheld_line(region) for region in ranges] + [
+        withheld_count(len(ranges), pages_of(ranges))
+    ]
+
+
+def bench_with(banks: Sequence[Region], reserved: Sequence[Region] = ()) -> bytes:
+    return build(bench_tree(banks=tuple(banks), reserved=tuple(reserved)))
+
+
+@pytest.mark.parametrize(
+    ("banks", "reserved", "hole"),
+    [
+        pytest.param(
+            NETWORK_BANKS,
+            ((0x0, 0x80000), (0x3FD23240, 0x37), (0x0, 0x0)),
+            (0x3F400000, 0xC00000),
+            id="over-the-network",
+        ),
+        pytest.param(
+            CARD_BANKS,
+            ((0x0, 0x80000), (0x3FD233A0, 0x37), (0x0, 0x0)),
+            (0x3F800000, 0x800000),
+            id="from-the-card",
+        ),
+    ],
+)
+def test_the_upper_bank_of_the_pi_5(
+    driver: Driver, banks: tuple[Region, ...], reserved: tuple[Region, ...], hole: Region
+) -> None:
+    """The bench as its two boot modes describe it: two banks and a gap above
+    the payload, with the firmware's 55 bytes in the gap.
+
+    Today the kernel gets the first bank alone. With the property the window
+    goes to the top of the second, 0xfd000000 from the base, and the gap is
+    the one range withheld: 12 MiB over the network, 8 MiB from the card. The
+    55 bytes lie inside it and the reservation at 0 below the base.
+    """
+    tree = build(bench_tree(banks=banks, reserved=reserved))
+    got = driver.withheld(tree)
+    assert got.status == WITHHELD_WIDENED
+    assert got.end == 0x100000000
+    assert got.end - BENCH_BASE == 0xFD000000
+    assert got.ranges == [hole]
+    assert got.lines == lines_of([hole])
+    assert pages_of([hole]) == (768, 512)[(banks is CARD_BANKS)]
+    # What the kernel gets today, and still would without the property.
+    assert driver.limit(tree) == banks[0][0] + banks[0][1]
+
+
+def test_the_banks_may_come_in_any_order_and_the_gap_may_be_anywhere(driver: Driver) -> None:
+    """The upper node first, then a gap above 4 GiB: the window is the top of
+    the highest bank whatever the order, and the gap is where the banks are
+    not. The bank of the kernel alone is today's window, without a line."""
+    tree = bench_with((NETWORK_BANKS[1], NETWORK_BANKS[0]))
+    got = driver.withheld(tree)
+    assert (got.status, got.end, got.ranges) == (
+        WITHHELD_WIDENED,
+        0x100000000,
+        [(0x3F400000, 0xC00000)],
+    )
+    tree = bench_with(((0x0, 0x100000000), (0x104000000, 0x40000000)))
+    got = driver.withheld(tree, BENCH_BASE, 0x13D000000)
+    assert (got.status, got.end, got.ranges) == (
+        WITHHELD_WIDENED,
+        0x140000000,
+        [(0x100000000, 0x4000000)],
+    )
+    got = driver.withheld(bench_with(((0x0, 0x100000000),)), BENCH_BASE, 0x13D000000)
+    assert (got.status, got.end, got.ranges, got.lines) == (
+        WITHHELD_NONE,
+        0x100000000,
+        [],
+        [],
+    )
+
+
+def test_reserved_regions_inside_the_window_are_withheld(driver: Driver) -> None:
+    """A /reserved-memory child aligned (0x70000000+0x1234), one unaligned
+    (0x70008001+0x37), one below the base, one of length 0, and a memreserve
+    entry.
+
+    Today the first child ends the window at 0x70000000. The window now runs
+    on to the cap of the payload, and the three regions inside it are
+    withheld, each rounded out to a whole 16 KiB page."""
+    tree = build(
+        bench_tree(
+            banks=ONE_BANK,
+            reserved=(
+                (0x70000000, 0x1234),
+                (0x70008001, 0x37),
+                (0x1000000, 0x1000),
+                (0x71000000, 0x0),
+            ),
+        ),
+        reservations=((0x90001000, 0x1000),),
+    )
+    got = driver.withheld(tree)
+    expected = [(0x70000000, 0x4000), (0x70008000, 0x4000), (0x90000000, 0x4000)]
+    assert (got.status, got.end, got.ranges) == (WITHHELD_WIDENED, BENCH_TOP, expected)
+    assert got.lines == lines_of(expected)
+    assert got.lines[-1] == "fdt:     withheld 3 ranges, 3 pages"
+    assert driver.limit(tree) == FIRST_RESERVED
+
+
+def test_more_ranges_than_the_property_holds_are_refused(driver: Driver) -> None:
+    """/chosen/reserved-ranges has eight pairs: a ninth range keeps today's
+    window whole, rather than widen it past a hole the kernel is not told of."""
+    places = [FIRST_RESERVED + 0x1000000 * n for n in range(9)]
+
+    def tree(regions: Sequence[Region]) -> bytes:
+        return bench_with(ONE_BANK, regions)
+
+    nine = [(place, 0x37) for place in places]
+    got = driver.withheld(tree(nine))
+    assert (got.status, got.end, got.ranges, got.lines) == (
+        WITHHELD_TOO_MANY,
+        FIRST_RESERVED,
+        [],
+        ["fdt:     withheld refused: more than 8 ranges"],
+    )
+    assert driver.limit(tree(nine)) == FIRST_RESERVED
+    # Eight are published.
+    got = driver.withheld(tree(nine[:8]))
+    assert (got.status, got.ranges, got.lines) == (
+        WITHHELD_WIDENED,
+        [(place, PAGE_16K) for place in places[:8]],
+        lines_of([(place, PAGE_16K) for place in places[:8]]),
+    )
+    # Nine regions of which two share a page: eight ranges.
+    shared = [(places[0], 0x1000), (places[0] + PAGE_16K, 0x1000)]
+    got = driver.withheld(tree(shared + nine[2:]))
+    assert (got.status, got.ranges) == (
+        WITHHELD_WIDENED,
+        [(places[0], 2 * PAGE_16K)] + [(place, PAGE_16K) for place in places[2:]],
+    )
+
+
+@pytest.mark.parametrize("where", ["reserved", "memreserve"])
+def test_a_range_within_64_mib_above_the_image_is_refused(driver: Driver, where: str) -> None:
+    """XNU's first allocations come up from the end of boot_args in one piece:
+    a withheld range that starts less than the clearance of fdt.h above it
+    would be among them. The window is then today's, and the line names the
+    range. One that starts at the clearance, or a byte into its first page,
+    is taken: a range starts where its page does."""
+    edge = BENCH_IMAGE_END + CLEARANCE
+
+    def tree(start: int) -> bytes:
+        if where == "reserved":
+            return bench_with(ONE_BANK, ((start, 0x37),))
+        return build(bench_tree(banks=ONE_BANK, reserved=()), reservations=((start, 0x37),))
+
+    got = driver.withheld(tree(edge - PAGE_16K))
+    assert (got.status, got.ranges, got.lines) == (
+        WITHHELD_NEAR_IMAGE,
+        [],
+        [withheld_refused((edge - PAGE_16K, PAGE_16K))],
+    )
+    assert got.end == driver.limit(tree(edge - PAGE_16K)) == edge - PAGE_16K
+    for start in (edge, edge + 1):
+        got = driver.withheld(tree(start))
+        assert (got.status, got.end, got.ranges) == (
+            WITHHELD_WIDENED,
+            BENCH_TOP,
+            [(edge, PAGE_16K)],
+        )
+    assert driver.withheld(tree(edge - 1)).status == WITHHELD_NEAR_IMAGE
+
+
+def test_a_gap_between_banks_within_the_clearance_is_refused(driver: Driver) -> None:
+    """The same for what is no RAM: the first bank ends 34 MiB above the
+    image, the second begins one page later."""
+    low = BENCH_IMAGE_END + CLEARANCE - PAGE_16K
+    banks = ((0x0, low), (low + PAGE_16K, 0x140000000 - low - PAGE_16K))
+    got = driver.withheld(bench_with(banks))
+    assert (got.status, got.lines) == (WITHHELD_NEAR_IMAGE, [withheld_refused((low, PAGE_16K))])
+    assert got.end == driver.limit(bench_with(banks)) == low
+    # The first bank ending exactly at the clearance: the gap is withheld.
+    low += PAGE_16K
+    banks = ((0x0, low), (low + PAGE_16K, 0x140000000 - low - PAGE_16K))
+    got = driver.withheld(bench_with(banks))
+    assert (got.status, got.end, got.ranges) == (
+        WITHHELD_WIDENED,
+        BENCH_TOP,
+        [(low, PAGE_16K)],
+    )
+
+
+def test_the_window_is_capped_by_the_payload(driver: Driver) -> None:
+    """The payload's own window ends inside the upper bank: the kernel gets up
+    to there, and what the banks leave between them is still withheld."""
+    tree = bench_with(NETWORK_BANKS)
+    got = driver.withheld(tree, BENCH_BASE, 0x7D000000)
+    assert (got.status, got.end, got.ranges) == (
+        WITHHELD_WIDENED,
+        0x80000000,
+        [(0x3F400000, 0xC00000)],
+    )
+    # Two banks that touch: the same window, and no range at all.
+    tree = bench_with(((0x0, 0x3F400000), (0x3F400000, 0xC0C00000)))
+    got = driver.withheld(tree, BENCH_BASE, 0x7D000000)
+    assert (got.status, got.end, got.lines) == (
+        WITHHELD_WIDENED,
+        0x80000000,
+        [withheld_count(0, 0)],
+    )
+    # A window that ends before the hole, or one byte short of the top of the
+    # first bank: today's window already reaches its end.
+    for window, end in ((0x3C400000, 0x3F400000), (0x3C3FFFFF, 0x3F3FFFFF)):
+        got = driver.withheld(bench_with(NETWORK_BANKS), BENCH_BASE, window)
+        assert (got.status, got.end, got.lines) == (WITHHELD_NONE, end, [])
+
+
+def test_what_crosses_the_edges_of_the_window_is_cut_to_them(driver: Driver) -> None:
+    """A region that covers the base is cut to it, and refused with the image;
+    one that runs past the top of the window ends there; one that ends below
+    the base, or starts above the window, is not a range."""
+    tree = bench_with(ONE_BANK, ((0x0, 0x90000000), (0xC0000000, 0x1000)))
+    got = driver.withheld(tree)
+    assert (got.status, got.lines) == (
+        WITHHELD_NEAR_IMAGE,
+        [withheld_refused((BENCH_BASE, 0x90000000 - BENCH_BASE))],
+    )
+    # It covers the base, so it never cut today's window: alone, with one bank,
+    # it widens nothing and the window stays what it is today.
+    tree = bench_with(ONE_BANK, ((0x0, 0x90000000),))
+    got = driver.withheld(tree)
+    assert (got.status, got.end, got.lines) == (WITHHELD_NONE, BENCH_TOP, [])
+    tree = build(
+        bench_tree(banks=ONE_BANK, reserved=()),
+        reservations=(
+            (0xC0000000, 0x80000000),
+            (0x2000000, 0x800000),
+            (0x120000000, 0x1000),
+        ),
+    )
+    got = driver.withheld(tree)
+    assert (got.status, got.end, got.ranges) == (
+        WITHHELD_WIDENED,
+        BENCH_TOP,
+        [(0xC0000000, BENCH_TOP - 0xC0000000)],
+    )
+
+
+def test_ranges_are_rounded_out_merged_and_sorted(driver: Driver) -> None:
+    """The 55 bytes in the hole, a child that straddles the hole's lower edge,
+    two neighbours that make one range, and an unaligned one above: one range
+    per cluster, lowest first."""
+    tree = build(
+        bench_tree(
+            banks=NETWORK_BANKS,
+            reserved=((0x3F3FF123, 0x24680), (0x70080001, 0x37), (0x70000000, 0x4000)),
+        ),
+        reservations=((0x3FD23240, 0x37), (0x70004000, 0x40)),
+    )
+    got = driver.withheld(tree)
+    expected = [(0x3F3FC000, 0xC04000), (0x70000000, 0x8000), (0x70080000, 0x4000)]
+    assert (got.status, got.ranges, got.lines) == (
+        WITHHELD_WIDENED,
+        expected,
+        lines_of(expected),
+    )
+    assert got.lines[-1] == "fdt:     withheld 3 ranges, 772 pages"
+
+
+def test_a_list_that_is_cut_short_gets_todays_window(driver: Driver) -> None:
+    """The reader keeps sixteen banks, sixteen reserved regions and sixteen
+    reservations. A full list may hold more: a bank that was not read would be
+    taken for a hole, a reservation that was not read handed to the kernel. So
+    a full list keeps today's window, where fifteen entries are read in full."""
+    step = 0x10000000
+    banks = tuple((n * step, step - (0x400000 if n else 0)) for n in range(16))
+    window = 0x13D000000
+    got = driver.withheld(bench_with(banks), BENCH_BASE, window)
+    assert (got.status, got.lines) == (WITHHELD_NONE, [])
+    assert got.end == driver.limit(bench_with(banks), BENCH_BASE, window)
+    # Eight pages apart above the clearance, two regions in each: sixteen
+    # regions are too many to be sure of, fifteen make the same eight ranges.
+    pages = [BENCH_IMAGE_END + CLEARANCE + 2 * PAGE_16K * n for n in range(8)]
+    pairs = [(page + offset, 0x37) for page in pages for offset in (1, 0x2001)]
+    regions = pairs[:15]
+    assert driver.withheld(bench_with(ONE_BANK, pairs)).status == WITHHELD_NONE
+    got = driver.withheld(bench_with(ONE_BANK, regions))
+    assert (got.status, got.ranges) == (WITHHELD_WIDENED, [(page, PAGE_16K) for page in pages])
+    tree = build(bench_tree(banks=ONE_BANK, reserved=()), reservations=tuple(pairs))
+    assert driver.withheld(tree).status == WITHHELD_NONE
+    tree = build(bench_tree(banks=ONE_BANK, reserved=()), reservations=tuple(regions))
+    assert (driver.withheld(tree).status, driver.withheld(tree).ranges) == (
+        WITHHELD_WIDENED,
+        [(page, PAGE_16K) for page in pages],
+    )
+    # Fifteen banks are read in full: the holes between them are more than eight.
+    got = driver.withheld(bench_with(banks[:15]), BENCH_BASE, window)
+    assert (got.status, got.lines) == (
+        WITHHELD_TOO_MANY,
+        ["fdt:     withheld refused: more than 8 ranges"],
+    )
+
+
+def test_without_a_tree_the_window_is_the_payload_s(driver: Driver) -> None:
+    """No tree: no bank is known, so the payload's window is all there is."""
+    for tree in (b"", b"\0" * 40, b"not a device tree at all" * 100, build(bench_tree())[:39]):
+        got = driver.withheld(tree)
+        assert (got.status, got.end, got.lines) == (WITHHELD_NONE, BENCH_TOP, [])
+
+
+def test_a_tree_at_address_0(driver: Driver) -> None:
+    """The loader may be handed a tree at address 0 (fdt.h): the blob's
+    address reaches the reader as an integer, never as a C pointer.
+
+    The host cannot map page zero (mmap answers ENOMEM), so no valid tree can
+    be put there for a test. The driver hands the reader a tree whose blob is
+    at 0 and has nothing to read there: the answer is today's window, as with
+    no tree, and nothing is read at address 0, which the sanitizers report.
+    """
+    got = driver.withheld(b"", readable=False)
+    assert (got.status, got.end, got.ranges, got.lines) == (WITHHELD_NONE, BENCH_TOP, [], [])
+
+
+# --- The model: what the lines of a report imply, on any tree ---
+
+
+def model_withheld(
+    banks: Sequence[Region],
+    reserved: Sequence[Region],
+    memreserve: Sequence[Region],
+    base: int,
+    window: int,
+    image_end: int,
+) -> tuple[int, int, list[Region]]:
+    """(end, status, ranges) as one reads them off a report: today's limit is
+    the one of the bench logs; above it, the top of the highest bank capped by
+    the window; inside it, what is between the banks and what is reserved,
+    each rounded out to a page."""
+    regions = {"memory": list(banks), "reserved": list(reserved), "memreserve": list(memreserve)}
+    today = limit_of_regions(regions, base, window)
+    ends = [start + size for start, size in banks if start + size > base]
+    if not ends:
+        return today, WITHHELD_NONE, []
+    end = min(max(ends), base + window)
+    if end <= today:
+        return today, WITHHELD_NONE, []
+
+    def clip(region: Region) -> Region | None:
+        start, stop = max(region[0], base), min(region[0] + region[1], end)
+        return (start, stop - start) if start < stop else None
+
+    kept: list[Region] = []
+    for interval in sorted(filter(None, map(clip, banks))):
+        if kept and kept[-1][0] + kept[-1][1] >= interval[0]:
+            kept[-1] = (
+                kept[-1][0],
+                max(kept[-1][0] + kept[-1][1], interval[0] + interval[1]) - kept[-1][0],
+            )
+        else:
+            kept.append(interval)
+    raw: list[Region] = []
+    cursor = base
+    for start, size in [*kept, (end, 0)]:
+        if cursor < start:
+            raw.append((cursor, start - cursor))
+        cursor = max(cursor, start + size)
+    raw += list(filter(None, map(clip, [*reserved, *memreserve])))
+    out: list[Region] = []
+    for start, stop in sorted((s & -PAGE_16K, (s + n + PAGE_16K - 1) & -PAGE_16K) for s, n in raw):
+        if out and out[-1][0] + out[-1][1] >= start:
+            out[-1] = (out[-1][0], max(out[-1][0] + out[-1][1], stop) - out[-1][0])
+        else:
+            out.append((start, stop - start))
+    if len(out) > 8:
+        return today, WITHHELD_TOO_MANY, []
+    if any(start < image_end + CLEARANCE for start, _ in out):
+        return today, WITHHELD_NEAR_IMAGE, [next(r for r in out if r[0] < image_end + CLEARANCE)]
+    return end, WITHHELD_WIDENED, out
+
+
+BENCH_RANDOM_SEED = 37
+
+
+RandomTree = tuple[bytes, list[Region], list[Region], list[Region], int]
+
+
+def random_bench_trees(rng: random.Random) -> Iterator[RandomTree]:
+    """(tree, banks, reserved regions, reservations, window): banks, regions
+    and reservations drawn at random around the edges that matter (the base,
+    the image, the clearance, the top of the window, whole pages), on the shape
+    of the bench tree."""
+    marks = [
+        0x0,
+        0x1000000,
+        BENCH_BASE,
+        BENCH_IMAGE_END,
+        BENCH_IMAGE_END + CLEARANCE,
+        FIRST_RESERVED,
+        0xC0000000,
+        0x100000000,
+        BENCH_TOP,
+    ]
+
+    def address() -> int:
+        return max(0, rng.choice(marks) + PAGE_16K * rng.randint(-3, 400))
+
+    def size() -> int:
+        return rng.choice([0, rng.randint(1, 3 * PAGE_16K), PAGE_16K * rng.randint(1, 300)])
+
+    while True:
+        banks = [(address(), size()) for _ in range(rng.randint(1, 4))]
+        reserved = [(address(), size()) for _ in range(rng.randint(0, 6))]
+        memreserve = [(address(), size()) for _ in range(rng.randint(0, 4))]
+        window = rng.choice([0x7D000000, BENCH_WINDOW, 0x13D000000])
+        yield (
+            build(
+                bench_tree(banks=tuple(banks), reserved=tuple(reserved), memory_cells=(2, 2)),
+                reservations=tuple(memreserve),
+            ),
+            banks,
+            reserved,
+            memreserve,
+            window,
+        )
+
+
+def test_random_trees_match_the_model(driver: Driver) -> None:
+    """The reader answers what the model does, line for line."""
+    for tree, banks, reserved, memreserve, window in itertools.islice(
+        random_bench_trees(random.Random(BENCH_RANDOM_SEED)), 300
+    ):
+        end, status, ranges = model_withheld(
+            banks, reserved, memreserve, BENCH_BASE, window, BENCH_IMAGE_END
+        )
+        got = driver.withheld(tree, BENCH_BASE, window)
+        assert (got.end, got.status) == (end, status), (banks, reserved, memreserve, window)
+        if status == WITHHELD_WIDENED:
+            assert got.ranges == ranges
+            assert got.lines == lines_of(ranges)
+        elif status == WITHHELD_NEAR_IMAGE:
+            assert got.lines == [withheld_refused(ranges[0])]
+        elif status == WITHHELD_TOO_MANY:
+            assert got.lines == ["fdt:     withheld refused: more than 8 ranges"]
+        else:
+            assert got.lines == []
+        # Never less than today's window, never past the payload's.
+        assert driver.limit(tree, BENCH_BASE, window) <= end <= BENCH_BASE + window
+
+
+# --- Q37: what the kernel reads of what the loader wrote ---
+#
+# The packer builds the tree of the payload with /chosen/reserved-ranges, empty
+# (tools.payload pack --upper-bank). The loader's walker (bootloader/src/adt.c)
+# does with it what the handoff does; the kernel's reader, as the patch that
+# adds it carries it, reads it back. The kernel must withhold exactly the pages
+# the loader named, and the packer must find them again (tools.payload info).
+
+# The QEMU proof: the kernel at 0x43000000 on a virt machine of 4 GiB, the end
+# of boot_args as its serial log prints it (topOfKernelData).
+QEMU_BASE = 0x43000000
+QEMU_WINDOW = 0xFE000000
+QEMU_IMAGE_END = 0x44A5C000
+
+
+def upper_adt(base: int, end: int) -> bytes:
+    """The packer's tree for the window base..end, as --upper-bank packs it."""
+    return build_adt(PI5, dram_base=base, dram_size=end - base, reserved_ranges=True)
+
+
+def through_the_kernel(
+    kernel: KernelDriver, got: Withheld, base: int, status: int, ranges: Sequence[Region]
+) -> None:
+    """The loader answered ``got`` for a tree. With the property in the tree,
+    the kernel withholds exactly the ranges of a widened window, and nothing
+    when the window stayed today's or was refused; the packer reads the tree
+    back as the loader left it."""
+    pairs = tuple(got.ranges) if status == WITHHELD_WIDENED else ()
+    read = kernel.run(upper_adt(base, got.end), base, got.end, *pairs)
+    assert read.has == 1
+    assert reserved_ranges(read.tree) == list(pairs), (
+        "the packer does not read what the loader wrote"
+    )
+    if status == WITHHELD_WIDENED:
+        assert (read.wrote, read.ranges, read.pages, read.differ) == (
+            len(pairs),
+            ranges,
+            pages_of(ranges),
+            0,
+        ), "the kernel does not withhold the pages the loader named"
+    else:
+        assert (read.wrote, read.ranges, read.pages, read.differ) == (0, [], 0, 0)
+
+
+@pytest.mark.parametrize(
+    ("banks", "reserved", "hole"),
+    [
+        pytest.param(
+            NETWORK_BANKS,
+            ((0x0, 0x80000), (0x3FD23240, 0x37), (0x0, 0x0)),
+            (0x3F400000, 0xC00000),
+            id="over-the-network",
+        ),
+        pytest.param(
+            CARD_BANKS,
+            ((0x0, 0x80000), (0x3FD233A0, 0x37), (0x0, 0x0)),
+            (0x3F800000, 0x800000),
+            id="from-the-card",
+        ),
+    ],
+)
+def test_on_the_bench_the_kernel_withholds_the_gap_the_loader_named(
+    driver: Driver,
+    kernel: KernelDriver,
+    banks: tuple[Region, ...],
+    reserved: tuple[Region, ...],
+    hole: Region,
+) -> None:
+    """The Pi 5 as its two boot modes describe it. The gap between the banks is
+    the one range withheld: 768 pages over the network, 512 from the card."""
+    got = driver.withheld(build(bench_tree(banks=banks, reserved=reserved)))
+    assert (got.status, got.end, got.ranges) == (WITHHELD_WIDENED, 0x100000000, [hole])
+    through_the_kernel(kernel, got, BENCH_BASE, WITHHELD_WIDENED, [hole])
+
+
+def test_without_the_opt_in_the_kernel_withholds_nothing(
+    driver: Driver, kernel: KernelDriver
+) -> None:
+    """A payload packed without --upper-bank: the handoff does not widen the
+    window, writes nothing, and the kernel withholds nothing, whatever the
+    firmware's tree holds above the bank of the kernel."""
+    tree = bench_with(NETWORK_BANKS, ((0x3FD23240, 0x37),))
+    today = driver.limit(tree)
+    assert today == NETWORK_BANKS[0][0] + NETWORK_BANKS[0][1] == 0x3F400000
+    plain = build_adt(PI5, dram_base=BENCH_BASE, dram_size=today - BENCH_BASE)
+    assert b"reserved-ranges" not in plain
+    read = kernel.run(plain, BENCH_BASE, today, (0x3F400000, 0xC00000))
+    assert (read.has, read.wrote, read.ranges, read.pages, read.differ) == (0, 0, [], 0, 0)
+    assert read.tree == plain
+    assert reserved_ranges(read.tree) is None
+
+
+def test_under_qemu_the_kernel_withheld_what_the_loader_published(
+    driver: Driver, kernel: KernelDriver
+) -> None:
+    """The regions of the QEMU proof (the serial log of 2026-12-06): one bank of
+    4 GiB; a /reserved-memory child aligned, one unaligned, one below the base,
+    one of length 0, a hole of 4 MiB with 55 bytes of the firmware inside it,
+    and a memreserve entry. The loader published "4 ranges, 259 pages" and the
+    kernel printed "reserved ranges: 4, 259 pages withheld"."""
+    tree = build(
+        bench_tree(
+            banks=((0x40000000, 0x100000000),),
+            reserved=(
+                (0x70000000, 0x1234),
+                (0x70008001, 0x37),
+                (0x1000000, 0x1000),
+                (0x7100000, 0x0),
+                (0x80000000, 0x400000),
+                (0x80012340, 0x37),
+            ),
+        ),
+        reservations=((0x90001000, 0x1000),),
+    )
+    ranges = [
+        (0x70000000, PAGE_16K),
+        (0x70008000, PAGE_16K),
+        (0x80000000, 0x400000),
+        (0x90000000, PAGE_16K),
+    ]
+    got = driver.withheld(tree, QEMU_BASE, QEMU_WINDOW, image_end=QEMU_IMAGE_END)
+    assert (got.status, got.end, got.ranges) == (WITHHELD_WIDENED, 0x140000000, ranges)
+    assert (
+        got.lines == lines_of(ranges) and got.lines[-1] == "fdt:     withheld 4 ranges, 259 pages"
+    )
+    through_the_kernel(kernel, got, QEMU_BASE, WITHHELD_WIDENED, ranges)
+    # Today the window stops at the first of those children.
+    assert driver.limit(tree, QEMU_BASE, QEMU_WINDOW) == 0x70000000
+
+
+def test_a_gap_above_4_gib_is_withheld_by_its_pages(driver: Driver, kernel: KernelDriver) -> None:
+    """RAM to 5 GiB in two banks: the gap at 4 GiB is named by addresses the
+    kernel's reader handles whole, first page and last page included."""
+    tree = bench_with(((0x0, 0x100000000), (0x104000000, 0x40000000)))
+    got = driver.withheld(tree, BENCH_BASE, 0x13D000000)
+    assert (got.status, got.end, got.ranges) == (
+        WITHHELD_WIDENED,
+        0x140000000,
+        [(0x100000000, 0x4000000)],
+    )
+    through_the_kernel(kernel, got, BENCH_BASE, WITHHELD_WIDENED, [(0x100000000, 0x4000000)])
+
+
+def test_on_random_trees_the_kernel_withholds_exactly_what_the_loader_named(
+    driver: Driver, kernel: KernelDriver
+) -> None:
+    """The random trees of the model, one in ten through the kernel's end:
+    widened, refused or left as today's, the kernel withholds the ranges the
+    loader published and no other page."""
+    trees = random_bench_trees(random.Random(BENCH_RANDOM_SEED))
+    for index, (tree, banks, reserved, memreserve, window) in enumerate(
+        itertools.islice(trees, 300)
+    ):
+        if index % 10:
+            continue
+        end, status, ranges = model_withheld(
+            banks, reserved, memreserve, BENCH_BASE, window, BENCH_IMAGE_END
+        )
+        got = driver.withheld(tree, BENCH_BASE, window)
+        assert (got.end, got.status) == (end, status)
+        through_the_kernel(kernel, got, BENCH_BASE, status, ranges)

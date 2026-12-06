@@ -23,6 +23,14 @@
  *
  * The loader stays below phys_base. Everything is checked before anything is
  * written; the kernel image must not reach into the payload it is copied from.
+ *
+ * The window the kernel is given (boot_args.memSize) is the /memory bank it is
+ * loaded in, cut at the first region the firmware reserved above it
+ * (fdt_ram_limit). A payload whose ADT carries /chosen/reserved-ranges asks
+ * for more (Q37): its kernel withholds the RAM it must not use, so the window
+ * goes to the top of the highest bank and the property names what is no RAM
+ * or the firmware's inside it. The image, the ADT and boot_args stay where the
+ * first rule put them, below the first reservation.
  */
 
 #include "adt.h"
@@ -43,6 +51,8 @@
 #define BOOT_ARGS_REVISION 2u
 #define BOOT_ARGS_VERSION 2u
 #define RANDOM_SEED_SIZE 256u
+/* /chosen/reserved-ranges: FDT_MAX_WITHHELD pairs of u64, (start, length). */
+#define RESERVED_RANGES_SIZE (FDT_MAX_WITHHELD * 16u)
 
 static void report(const char *label, uint64_t value)
 {
@@ -149,8 +159,10 @@ void boot_handoff(const struct fdt *fdt, uint64_t dtb, const struct payload_info
 	uint64_t args_pa;
 	uint64_t entry_pa;
 	uint64_t cntfrq;
+	uint64_t top_of_kernel_data;
 	uint8_t *adt;
 	struct boot_args *args;
+	struct fdt_withheld withheld;
 	int len;
 	uint32_t i;
 
@@ -194,6 +206,21 @@ void boot_handoff(const struct fdt *fdt, uint64_t dtb, const struct payload_info
 	if (args_pa + sizeof(struct boot_args) > (uint64_t)(uintptr_t)payload) {
 		fail("kernel image would overwrite the payload");
 	}
+	top_of_kernel_data = align_up(args_pa + sizeof(struct boot_args), PAGE_16K);
+
+	/* The RAM above the bank of the kernel (Q37), for a payload whose ADT
+	 * carries the property: its kernel withholds what the firmware kept, where
+	 * an older one would be handed the hole between two banks. The checks
+	 * above were made against the window of today; the wider one begins where
+	 * it ends, so they hold for it too. A tree that puts a withheld range
+	 * within reach of the kernel's first allocations is refused (fdt_withheld). */
+	withheld.status = FDT_WITHHELD_NONE;
+	if (adt_has_prop(info->adt, "/chosen", "reserved-ranges", RESERVED_RANGES_SIZE)) {
+		fdt_withheld(fdt, phys_base, header->mem_size, top_of_kernel_data, &withheld);
+		if (withheld.status == FDT_WITHHELD_WIDENED) {
+			ram_end = withheld.end;
+		}
+	}
 	mem_size = ram_end - phys_base;
 
 	/* 2. The segments, then zero what the file does not provide. */
@@ -222,6 +249,23 @@ void boot_handoff(const struct fdt *fdt, uint64_t dtb, const struct payload_info
 		}
 		random_seed(seed, dtb);
 	}
+	{
+		/* Empty, so that the kernel withholds nothing, unless the window was
+		 * widened: then one pair (start, length) per range, the rest zero. */
+		uint8_t *ranges = adt_prop(adt, "/chosen", "reserved-ranges", &len);
+
+		if (ranges != 0 && len >= (int)RESERVED_RANGES_SIZE) {
+			zero_block(ranges, (uint64_t)len);
+			for (i = 0; i < (uint32_t)withheld.count; i++) {
+				if (adt_put_u64_at(adt, "/chosen", "reserved-ranges", 2u * i,
+						   withheld.ranges[i].start) == 0 ||
+				    adt_put_u64_at(adt, "/chosen", "reserved-ranges", 2u * i + 1u,
+						   withheld.ranges[i].size) == 0) {
+					fail("ADT reserved-ranges is too short");
+				}
+			}
+		}
+	}
 
 	/* 4. boot_args, right behind the ADT. */
 	if (info->cmdline_size == 0 || info->cmdline_size > BOOT_LINE_LENGTH ||
@@ -236,7 +280,7 @@ void boot_handoff(const struct fdt *fdt, uint64_t dtb, const struct payload_info
 	args->virtBase = header->virt_base - KERNEL_HEADER_OFFSET;
 	args->physBase = phys_base;
 	args->memSize = mem_size;
-	args->topOfKernelData = align_up(args_pa + sizeof(struct boot_args), PAGE_16K);
+	args->topOfKernelData = top_of_kernel_data;
 	/* The kernel address of the tree (see the top of this file).  XNU moves both
 	 * bases to the header before it maps anything, which leaves this sum unchanged. */
 	args->deviceTreeP = adt_pa + args->virtBase - args->physBase;
@@ -251,6 +295,7 @@ void boot_handoff(const struct fdt *fdt, uint64_t dtb, const struct payload_info
 	report("entry:   ", entry_pa);
 	report("mem:     ", mem_size);
 	report("ram end: ", ram_end);
+	fdt_withheld_report(&withheld);
 	report("adt:     ", adt_pa);
 	report("args:    ", args_pa);
 

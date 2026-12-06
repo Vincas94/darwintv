@@ -74,7 +74,7 @@ static uint32_t child_node(const uint8_t *adt, uint32_t parent, const char *name
 	return 0;
 }
 
-static uint8_t *find(uint8_t *adt, const char *path, const char *name, int *len)
+static const uint8_t *find(const uint8_t *adt, const char *path, const char *name, int *len)
 {
 	const char *component = path;
 	uint32_t props;
@@ -127,40 +127,51 @@ static uint8_t *find(uint8_t *adt, const char *path, const char *name, int *len)
 uint8_t *adt_prop(uint8_t *adt, const char *path, const char *name, int *len)
 {
 	int length = 0;
-	uint8_t *value = find(adt, path, name, &length);
+	const uint8_t *value = find(adt, path, name, &length);
 
 	if (value != 0 && len != 0) {
 		*len = length;
 	}
-	return value;
+	return (uint8_t *)value;
+}
+
+int adt_has_prop(const uint8_t *adt, const char *path, const char *name, int min_len)
+{
+	int length = 0;
+	const uint8_t *value = find(adt, path, name, &length);
+
+	return value != 0 && length >= min_len;
+}
+
+/* Writes value as width little-endian bytes at offset of a property. */
+static int put_le(uint8_t *adt, const char *path, const char *name, uint64_t offset, uint64_t value,
+		  unsigned int width)
+{
+	int len;
+	const uint8_t *p = find(adt, path, name, &len);
+	unsigned int i;
+
+	if (p == 0 || offset > (uint64_t)len || (uint64_t)len - offset < (uint64_t)width) {
+		return 0;
+	}
+	for (i = 0; i < width; i++) {
+		((uint8_t *)p)[offset + i] = (uint8_t)(value >> (8 * i));
+	}
+	return 1;
 }
 
 int adt_put_u64(uint8_t *adt, const char *path, const char *name, uint64_t value)
 {
-	int len;
-	uint8_t *p = adt_prop(adt, path, name, &len);
-	unsigned int i;
+	return put_le(adt, path, name, 0, value, 8u);
+}
 
-	if (p == 0 || len < 8) {
-		return 0;
-	}
-	for (i = 0; i < 8; i++) {
-		p[i] = (uint8_t)(value >> (8 * i));
-	}
-	return 1;
+int adt_put_u64_at(uint8_t *adt, const char *path, const char *name, unsigned int index,
+		   uint64_t value)
+{
+	return put_le(adt, path, name, 8u * (uint64_t)index, value, 8u);
 }
 
 int adt_put_u32(uint8_t *adt, const char *path, const char *name, uint32_t value)
 {
-	int len;
-	uint8_t *p = adt_prop(adt, path, name, &len);
-	unsigned int i;
-
-	if (p == 0 || len < 4) {
-		return 0;
-	}
-	for (i = 0; i < 4; i++) {
-		p[i] = (uint8_t)(value >> (8 * i));
-	}
-	return 1;
+	return put_le(adt, path, name, 0, value, 4u);
 }

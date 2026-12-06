@@ -10,6 +10,14 @@
  *   loader_fdt_host <tree.dtb> limit <base> <window>     hexadecimal, as 0x...
  *   loader_fdt_host <tree.dtb> cells <path> <property>   effective cells, or 99
  *   loader_fdt_host <tree.dtb> initrd
+ *   loader_fdt_host <tree.dtb> withheld <base> <window> <image-end>
+ *   loader_fdt_host <tree.dtb> withheld-unreadable <base> <window> <image-end>
+ *
+ * withheld computes the window of the upper bank and the ranges the kernel
+ * withholds (fdt_withheld), prints the end and the status, then the lines
+ * the loader prints. withheld-unreadable hands the reader a struct fdt with
+ * the blob at address 0 and nothing to read there: the host cannot map page
+ * zero, so this is as close as a test comes to a tree at that address.
  *
  * The tree is read into a buffer of exactly its size, so a sanitizer build
  * reports any read past the blob.
@@ -125,10 +133,24 @@ static void report_limit(const struct fdt *fdt, const char *base, const char *wi
 	pl011_puts(0, "\n");
 }
 
+static void report_withheld(const struct fdt *fdt, char **args)
+{
+	struct fdt_withheld withheld;
+
+	fdt_withheld(fdt, hex(args[0]), hex(args[1]), hex(args[2]), &withheld);
+	pl011_puts(0, "withheld end: ");
+	pl011_put_hex(0, (uintptr_t)withheld.end);
+	pl011_puts(0, "\nwithheld status: ");
+	put_number((uint32_t)withheld.status);
+	pl011_putc(0, '\n');
+	fdt_withheld_report(&withheld);
+}
+
 int main(int argc, char **argv)
 {
 	struct fdt_region region;
 	struct fdt fdt;
+	struct fdt unreadable = {0, 0, 0, 0};
 	uint32_t size = 0;
 	uint8_t *blob;
 	int ok;
@@ -164,6 +186,10 @@ int main(int argc, char **argv)
 		} else {
 			pl011_puts(0, "initrd: none\n");
 		}
+	} else if (argc == 6 && string_is(argv[2], "withheld")) {
+		report_withheld(ok ? &fdt : 0, argv + 3);
+	} else if (argc == 6 && string_is(argv[2], "withheld-unreadable")) {
+		report_withheld(&unreadable, argv + 3);
 	} else {
 		return 2;
 	}
