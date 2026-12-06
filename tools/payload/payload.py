@@ -34,7 +34,7 @@ import zlib
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from tools.adt.adt import BOARDS, build_adt
+from tools.adt.adt import BOARDS, build_adt, reserved_ranges_text
 
 MAGIC = b"DTVPLD01"
 VERSION = 1
@@ -233,6 +233,7 @@ def build_payload(
     timebase: int | None = None,
     board: str | None = None,
     ramdisk_image: bytes | None = None,
+    upper_bank: bool = False,
 ) -> tuple[bytes, PayloadHeader]:
     """Pack a kernel Mach-O, an ADT and a command line into payload.bin.
 
@@ -264,6 +265,13 @@ def build_payload(
     the kernel, and the ADT names its address: this needs the ADT to be built
     here and ``rd=md0`` in ``cmdline``, the boot-arg under which XNU mounts it
     as root. ``ramdisk`` names an image placed by other means.
+
+    ``upper_bank`` asks the ADT built here for ``/chosen/reserved-ranges``,
+    empty: the bootloader then widens the kernel's window to the top of the
+    highest ``/memory`` bank of the firmware's tree, capped by ``phys_base +
+    mem_size``, and fills the property with the RAM it withholds there, which
+    the kernel never releases (patches/0039). Without the property the window
+    is the bank of ``phys_base``, as before.
     """
     macho = parse_macho(kernel)
     if virt_base is None:
@@ -290,6 +298,11 @@ def build_payload(
         # Where the bootloader will have copied the image when the kernel runs.
         ramdisk = (phys_base + KERNEL_HEADER_OFFSET + (vmaddr - virt_base), size)
 
+    if upper_bank and adt is not None:
+        raise ValueError(
+            "--upper-bank needs the ADT built here, which carries /chosen/reserved-ranges"
+        )
+
     if adt is None:
         adt = build_adt(
             BOARDS[board or "pi5"],
@@ -298,6 +311,7 @@ def build_payload(
             cmdline=cmdline,
             timebase=timebase,
             ramdisk=ramdisk,
+            reserved_ranges=upper_bank,
         )
     cmdline_bytes = cmdline.encode() + b"\0"
 
@@ -453,6 +467,7 @@ def info_text(data: bytes) -> str:
         f"cmdline:    {cmdline.decode(errors='replace')!r}",
         f"segments:   {header.nsegs}",
     ]
+    lines.append(reserved_ranges_text(adt))
     header_va = macho_header_vmaddr(data, segments)
     if header_va is not None:
         below = sum(seg.vmaddr < header_va for seg in segments)
@@ -515,6 +530,14 @@ def main(argv: list[str] | None = None) -> int:
         type=lambda x: int(x, 0),
         help="timer frequency of the ADT (default: the board's)",
     )
+    pack.add_argument(
+        "--upper-bank",
+        action="store_true",
+        help=(
+            "carry /chosen/reserved-ranges in the ADT, empty: the bootloader widens the "
+            "kernel's window to the top of the highest /memory bank, capped by --mem-size"
+        ),
+    )
 
     info = sub.add_parser("info", help="validate and print a payload")
     info.add_argument("payload", type=Path)
@@ -545,6 +568,7 @@ def main(argv: list[str] | None = None) -> int:
             timebase=args.timebase,
             board=args.board,
             ramdisk_image=args.ramdisk.read_bytes() if args.ramdisk else None,
+            upper_bank=args.upper_bank,
         )
     except ValueError as exc:
         print(f"error: {exc}", file=sys.stderr)
