@@ -59,6 +59,12 @@ Branch `hil/pi5-bringup`, 2026-12-05:
   the ADT as the root device; `--board virt|pi5` chooses the addresses and the timebase.
 - `tools/init/dtv-init`: a static arm64 program (`make -C tools/init`) that opens the console and
   ticks; the first userland process of the port.
+- `docs/research/2026-12-06-pi5-storage-pcie-rp1.md`: the microSD slot, the PCIe root complexes
+  and RP1 read from the firmware's device tree and from the Linux sources at the commit that
+  built it (`raspberrypi/linux` `c9052a63`). The slot is the SoC's own SDHCI controller on SPI
+  273 (`sdhci-brcmstb.c`), so the microSD driver does not wait for PCIe; RP1 is `1de4:0001` on
+  `pcie2`, its interrupts MSI-X through `mip0` on SPIs 128 to 191. Rows added to `docs/facts.md`
+  and `docs/hardware/pi5.md`; Q16 and Q23 are partly answered.
 
 ### Changed
 
@@ -80,6 +86,10 @@ Branch `hil/pi5-bringup`, 2026-12-05:
 
 ### Fixed
 
+- The row "Firmware base DTB" of `docs/facts.md` said the pinned device tree has no `/chosen` and
+  no `/reserved-memory`. The file of `d38af811` has both: `/chosen` with `bootargs` and
+  `stdout-path`, `/reserved-memory` with the 512 KiB reserved for TF-A and a 64 MiB CMA pool. It
+  has no `/memreserve/` entry.
 - The loader gave XNU a `virtBase` one page above the page below the kernel image, and the
   packer took a fixed `virt_base` (`0xfffffff006000000`) instead of the kernel's own header
   address. XNU maps its image as `VA = virtBase + (PA - physBase)`, so a real kernel would have

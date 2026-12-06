@@ -139,6 +139,11 @@ completes on this board: two waits of 30 s come back empty although the platform
 This plan changes with what each boot shows; the dependency order is the part to keep. What a
 boot shows about the core itself (no PPL on this core, for instance) is fixed as it appears.
 
+The microSD slot is on the SoC, not behind RP1: `sdio1` at `0x10_00fff000` on SPI 273, bound in
+Linux by `sdhci-brcmstb.c`. So 0037 needs driver interrupts and nothing from PCIe. RP1 (USB,
+Ethernet, the 40-pin header) is a device of the third PCIe root complex and is not in the table;
+its map is [the research note of 2026-12-06](research/2026-12-06-pi5-storage-pcie-rp1.md).
+
 ## Backport reference
 
 The newer `tansanrao/xnu` branch **`xnu-on-pi`** (head `0c7ff382`) has a BCM2712 port. Its 23

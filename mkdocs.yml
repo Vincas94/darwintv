@@ -71,6 +71,7 @@ nav:
       - Review addendum (2026-11-08): research/2026-11-08-review-addendum.md
       - XNU 8796 boot contract (2026-12-05): research/2026-12-05-xnu-8796-boot-contract.md
       - xnu-on-pi reference (2026-12-05): research/2026-12-05-xnu-on-pi-reference.md
+      - Pi 5 storage, PCIe and RP1 (2026-12-06): research/2026-12-06-pi5-storage-pcie-rp1.md
   - Decisions:
       - Index: decisions/README.md
       - "0001 — Fresh repository": decisions/0001-fresh-repo.md
