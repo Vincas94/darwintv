@@ -46,6 +46,9 @@ Branch `hil/pi5-bringup`, 2026-12-05:
 - `tools/adt/adt.py` takes a board: `--board pi5` (the default) or `--board virt`; the tests
   parse the tree and check what XNU reads before its first panic.
 - The loader prints `CTR_EL0` (`ctr:`), the cache line sizes the kernel assumes for the board.
+- The loader prints `ID_AA64MMFR1_EL1`, `ID_AA64ISAR0_EL1` and `ID_AA64PFR0_EL1` (`mmfr1:`,
+  `isar0:`, `pfr0:`): PAN, the architected random number generator and the exception levels the
+  core reports.
 - BCM2712 port, third step (`patches/0022`–`0030`): the kernel half of libpthread linked into the
   kernel image (`scripts/xnu/deps.sh` builds it from Apple's published libpthread), mockfs built,
   a RAM disk as root, a static executable as the first process, and the fixes the boot needed on

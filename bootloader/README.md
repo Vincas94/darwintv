@@ -25,7 +25,9 @@ On a board with a firmware device tree, the loader:
 
 1. checks its runtime address against `LOAD_ADDR` and prints a clear EEPROM error on mismatch,
 2. saves the firmware DTB pointer (`x0`), prints it plus `CNTFRQ_EL0` and `CTR_EL0` (the cache
-   line sizes the kernel assumes for the board), and reports what the device tree says about
+   line sizes the kernel assumes for the board), `ID_AA64MMFR1_EL1`, `ID_AA64ISAR0_EL1` and
+   `ID_AA64PFR0_EL1` (`mmfr1:`, `isar0:`, `pfr0:`: PAN, the architected random number generator
+   and the exception levels the core reports), and reports what the device tree says about
    memory (`fdt:` lines),
 3. installs EL1/EL2 exception vectors that print `ESR`/`ELR`/`FAR`/`SPSR`,
 4. copies `MIDR_EL1`/`MPIDR_EL1` to `VPIDR_EL2`/`VMPIDR_EL2` before the EL drop,

@@ -102,7 +102,7 @@ What these change, beyond making the kernel boot:
   with any entitlement is refused; the trust-cache and CoreEntitlements entry points stay NULL, so
   a path that needs one panics.
 - **0030.** PAN stays enforced; the kernel reaches a process's memory only from `copyio()`. The
-  Cortex-A76 has it, and QEMU's model enforces it; the Pi 5's own `ID_AA64MMFR1_EL0.PAN` has not
+  Cortex-A76 has it, and QEMU's model enforces it; the Pi 5's own `ID_AA64MMFR1_EL1.PAN` has not
   been read.
 
 Left alone on purpose: the `start.s` block that routes the Pi 3's timer. It is Pi 3 hardware
