@@ -77,6 +77,11 @@ and captures the UART and the HDMI, and one smart plug. `hil_tools/README.md` is
   `--wait-sd 0` when a DarwinTV image is running.
 - `./hil_tools/hil-deploy` with no argument deploys `build/netboot/darwintv`: always name the
   set (`./hil_tools/hil-deploy --help`).
+- Two cards exist. The NAS card (NasPi) must keep working: never run `rpi-eeprom-update` on that
+  board. The DarwinTV card (prepared 2026-12-06: `configs/pi5/config-sdcard.txt`,
+  `configs/pi5/SD_CARD_README.txt`) boots the loader and a known-good payload from its FAT32
+  volume when the network boot fails, and has an empty HFS+ volume for the root. Read the UART at
+  the start of a session to know which one is in the board.
 - The loader is built at `0x80000` for the stock path of the firmware
   (`make -C bootloader BOARD=pi5 LOAD_ADDR=0x00080000 BUILD_NAME=pi5-0x80000`).
 

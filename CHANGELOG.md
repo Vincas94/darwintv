@@ -26,6 +26,11 @@ Branch `hil/pi5-bringup`, 2026-12-06:
 - [The survey of the other ports of XNU](docs/research/2026-12-06-comparable-projects.md) and
   three notes (ios-sweet; xnu-on-pi on the Pi 5; HakiOS, UniXNU and the Pi 4 ports): what each
   solved, under which licence, and what DarwinTV takes.
+- A card of its own for the bench (2026-12-06, 08:10): a 16 GB microSD card partitioned as
+  `docs/updates.md` plans, with a FAT32 boot volume that holds the loader, a known-good
+  payload and the device tree, and an empty HFS+ volume for the root. Its configuration and
+  its readme are `configs/pi5/config-sdcard.txt` and `configs/pi5/SD_CARD_README.txt`;
+  `configs/pi5/README.md` now describes the stock path of the firmware (loader at `0x80000`).
 - `NEXT_TASK.md`: the prompt that resumes the work in a new task, with the state of the
   board, the rules of the bench and the order of the steps.
 - `make refs` (`scripts/fetch-refs.sh`): clones the seven reference repositories into

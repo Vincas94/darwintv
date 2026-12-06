@@ -60,10 +60,14 @@ from what is assumed, and lists what is blocked on hardware.
 
 ## The bench
 
-The Pi 5's SD card holds a NAS OS (NasPi, Debian 13). Its owner took the card out during the
-afternoon of 2026-12-05, put it back in the evening and delegated the following night to
-autonomous testing: power cycles, the `BOOT_ORDER` write, and risks on the card were accepted.
+The Pi 5's SD card held a NAS OS (NasPi, Debian 13) until 2026-12-06. Its owner took the card out
+during the afternoon of 2026-12-05, put it back in the evening and delegated the following night
+to autonomous testing: power cycles, the `BOOT_ORDER` write, and risks on the card were accepted.
 What ran and where the bench was left is in `HIL_JOURNAL.md`.
+On 2026-12-06 a card of its own was prepared for DarwinTV (a 16 GB card: a FAT32 boot volume
+with the loader and a known-good payload, an empty HFS+ volume for the root; `HIL_JOURNAL.md`,
+the entry of 08:10), to replace the NAS card in the board; which card is in the Pi 5 is read on
+the UART at the start of a session (`DarwinTV loader` against the lines of the NAS OS).
 
 What the night settled, and what stays:
 

@@ -48,6 +48,13 @@ Tu me parles en français ; le code, les commits et la documentation du dépôt 
 - Artefacts figés dans `build/xnu-pi5/` (noyaux `kernel.release.bcm2712.step1` à `step4`,
   `payload.step4b.bin`, `loader8.step2c-0x80000.img`, `stub-payload.bin`, `probe-payload.bin`) et
   captures UART dans `logs/` (gitignorés).
+- Une carte microSD à nous est prête depuis le 2026-12-06 (16 Go, `HIL_JOURNAL.md`, entrée de
+  08:10) : `p1` FAT32 « BOOT » avec le chargeur à `0x80000`, le payload du premier boot XNU, le
+  DTB, `config.txt` (`configs/pi5/config-sdcard.txt`), quatre payloads en réserve et le
+  VideoCore dans un sous-dossier ; `p2` HFS+ « TVOS », vide, pour la racine. Je la mets
+  moi-même dans le Pi 5 à la place de la carte NasPi (le matériel, c'est moi) : lis l'UART au
+  début pour savoir quelle carte est en place. Pendant qu'elle y est, `hil-power off` prend
+  `--wait-sd 0`, et la règle « jamais `rpi-eeprom-update` » reste.
 - Banc au départ (vérifié le 2026-12-06 à 07:40) : prise coupée (alias et MAC vérifiés), PiKVM
   allumé, service DHCP + TFTP désinstallé, OS du NAS non joignable (Pi 5 éteint). La racine TFTP
   du PiKVM contient encore quatre fichiers périmés du 2026-12-06 01:17 (`bcm2712-rpi-5-b.dtb`,

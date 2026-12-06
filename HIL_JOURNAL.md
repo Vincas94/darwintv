@@ -465,6 +465,40 @@ the UART, so the next boot of the NAS OS should show `journalctl -b -1`.
 **Not measured on the board:** `cpacr:` (the stub was rebuilt with that line after its boot),
 the probe payload (`make testpayload VARIANT=probe`), and serial input from the PiKVM (Q38).
 
+### 2026-12-06, 08:10 — the card for DarwinTV
+
+Anthony put a 16 GB microSD card into the Mac's reader and asked for it to be prepared for the
+bench; he puts it in the Pi 5 himself.
+On the Mac it was the only Secure Digital device (`/dev/disk9`: removable, 15,636,889,600 bytes,
+an SDHC card of class 10), with no partition map and no volume.
+
+The layout is the one `docs/updates.md` plans, made with `diskutil partitionDisk` and an MBR
+label: `p1`, FAT32, `BOOT`, 1 GiB; `p2`, case-sensitive journaled HFS+, `TVOS`, 14.6 GB, empty.
+
+What `p1` holds, each file checked by its SHA-256 against its source:
+
+| File | Bytes | Source |
+|---|---|---|
+| `kernel8.img` | 20,440 | the loader rebuilt from the committed source for `0x80000`: the same bytes as the image that booted XNU at 04:46 (`c4f66d4e…`) |
+| `payload.bin` | 10,269,552 | `build/xnu-pi5/payload.step4b.bin`, the payload of that boot |
+| `bcm2712-rpi-5-b.dtb` | 79,532 | `make fetch-dtb` (blob `8a2e69fd…`) |
+| `config.txt` | 675 | `configs/pi5/config-sdcard.txt`: the network-boot configuration without `kernel_address` |
+| `cmdline.txt`, `README.txt` | 204, 2,129 | `configs/pi5/cmdline.txt`, `configs/pi5/SD_CARD_README.txt` |
+| `payloads/` | 4 files | `step4`, `step4b`, the stub (`35c0f23a…`), the probe |
+| `vc-firmware/` | `start4.elf`, `fixup4.dat` | `raspberrypi/firmware` `d38af811`: not at the root, so not loaded |
+
+The file system check of `p1` passed and the card was ejected.
+Nothing has run from it yet: the first boot from this card is to be recorded here.
+
+What changes for the bench once the card is in the Pi 5:
+
+- The NAS card is out of the board, and its rules (a proper shutdown before the plug is cut,
+  the NAS OS seen to boot) no longer apply to the board while it is away.
+  They still apply to the EEPROM: never `rpi-eeprom-update` on that board.
+- `hil-power off` has no SD OS to shut down: it needs `--wait-sd 0`.
+- With the DHCP + TFTP service uninstalled, the bootloader fails on the network and boots this
+  card: the loader banner, then the kernel, then the panic `initproc failed to start` (Q36).
+
 ## Dead ends (do not retry)
 
 | Idea | Why not |
