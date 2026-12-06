@@ -14,6 +14,13 @@ one (``pack --ramdisk``): the bootloader copies it behind the kernel and the
 ADT names that address as ``/chosen/memory-map/RAMDisk``, which XNU picks up
 as ``/dev/md0`` (``IOFindBSDRoot``).
 
+The base, ``virt_base``, is the address of the lowest segment: the bootloader
+puts it at ``phys_base + 16 KiB``, and no segment may sit below it. In a kernel
+without kexts that is the segment of the Mach-O header. A kernel with kexts
+prelinked below its header (XnuPrelink, with a negative slide) has segments
+below that one: the base is the lowest of them, and the header lands at
+``phys_base + 16 KiB + (its vmaddr - virt_base)``.
+
 The header's CRC32 covers the whole file with the CRC field zeroed. The
 bootloader can compute it without allocating a second copy.
 """
@@ -41,6 +48,10 @@ PAGE_16K = 0x4000
 # (bootloader/src/boot.c); the bytes of a segment at vmaddr V follow at
 # phys_base + KERNEL_HEADER_OFFSET + (V - virt_base).
 KERNEL_HEADER_OFFSET = PAGE_16K
+# The loader maps the image with blocks of this size, whose index comes from the
+# virtual address (bootloader/src/boot.c, L2_BLOCK_32M). The page below the image
+# must sit at the same place in a block as its link address does, or the loader stops.
+L2_BLOCK_32M = 0x2000000
 # The boot-arg that makes the RAM disk of the ADT the root device.
 RAMDISK_ROOT = "rd=md0"
 
@@ -48,6 +59,9 @@ LC_SEGMENT_64 = 0x19
 LC_UNIXTHREAD = 0x5
 LC_MAIN = 0x80000028
 MH_MAGIC_64 = 0xFEEDFACF
+# How the kernel begins: magic, CPU type arm64, CPU subtype 0, MH_EXECUTE. A prelinked
+# kext begins with MH_KEXT_BUNDLE (11), which this does not match.
+KERNEL_HEADER_PREFIX = struct.pack("<IIII", MH_MAGIC_64, 0x0100000C, 0, 2)
 
 
 def align_up(value: int, alignment: int = ALIGN) -> int:
@@ -128,12 +142,15 @@ class MachOSegment:
     file_size: int
     vmaddr: int
     vmsize: int
+    name: str = ""
 
 
 @dataclass(frozen=True)
 class MachO:
     entry: int
     segments: tuple[MachOSegment, ...]
+    # The vmaddr of the segment that holds the Mach-O header, the first byte of the file.
+    header_vmaddr: int
 
 
 def compute_crc(data: bytes) -> int:
@@ -160,6 +177,7 @@ def parse_macho(data: bytes) -> MachO:
     segments: list[MachOSegment] = []
     entry = 0
     text_vmaddr = 0
+    header_vmaddr = 0
     offset = 32
     for _ in range(ncmds):
         if offset + 8 > len(data):
@@ -177,7 +195,11 @@ def parse_macho(data: bytes) -> MachO:
             if filesize:
                 if fileoff + filesize > len(data):
                     raise ValueError(f"segment {name} extends past the file")
-                segments.append(MachOSegment(fileoff, filesize, vmaddr, vmsize))
+                segments.append(MachOSegment(fileoff, filesize, vmaddr, vmsize, name))
+                # The header is the first byte of the file: it lies in the segment that has
+                # bytes there, which is the lowest one only when no kext is prelinked below it.
+                if fileoff == 0:
+                    header_vmaddr = vmaddr
         elif cmd == LC_UNIXTHREAD:
             if cmdsize < 288:
                 raise ValueError("LC_UNIXTHREAD is too small")
@@ -193,7 +215,10 @@ def parse_macho(data: bytes) -> MachO:
         raise ValueError("Mach-O has no loadable segments")
     if entry == 0:
         raise ValueError("Mach-O has no entry point (LC_UNIXTHREAD or LC_MAIN)")
-    return MachO(entry=entry, segments=tuple(segments))
+    if not header_vmaddr:
+        # No segment has its bytes at the first byte of the file: take the lowest one.
+        header_vmaddr = min(seg.vmaddr for seg in segments)
+    return MachO(entry=entry, segments=tuple(segments), header_vmaddr=header_vmaddr)
 
 
 def build_payload(
@@ -211,13 +236,26 @@ def build_payload(
 ) -> tuple[bytes, PayloadHeader]:
     """Pack a kernel Mach-O, an ADT and a command line into payload.bin.
 
-    ``virt_base`` is the link address of the Mach-O header, the first bytes of
-    the lowest segment: the bootloader places segment bytes at
-    ``phys_base + 16 KiB + (vmaddr - virt_base)`` and reports
-    ``virt_base - 16 KiB`` to XNU as ``boot_args.virtBase``. It defaults to the
-    kernel's own value rather than to a constant, because XNU maps its image
-    as ``VA = virtBase + (PA - physBase)``: a ``virt_base`` that is not the
-    header's address would run the kernel shifted.
+    ``virt_base`` is the address of the lowest segment: the bootloader places
+    the bytes of a segment at vmaddr V at ``phys_base + 16 KiB + (V -
+    virt_base)`` and reports ``virt_base - 16 KiB`` to XNU as
+    ``boot_args.virtBase``. It defaults to the kernel's own value rather than
+    to a constant, because XNU maps its image as ``VA = virtBase + (PA -
+    physBase)``: a ``virt_base`` that is not the kernel's own would run the
+    kernel shifted.
+
+    The Mach-O header is the first byte of the file, so it is in the lowest
+    segment of a kernel without kexts, and ``virt_base`` is its link address.
+    A kernel with kexts prelinked below its header has segments below it: the
+    base is the lowest of those, and the header lands at ``phys_base + 16 KiB +
+    (its vmaddr - virt_base)``. The header's address cannot be the base then,
+    since no segment may sit below the base.
+
+    ``phys_base`` has to sit in its 32 MiB block as ``virt_base - 16 KiB`` sits
+    in its own: the loader maps the image with 32 MiB blocks and stops on a
+    base that does not ("kernel base is not aligned like its link address").
+    A kernel whose lowest segment is not the one of its header needs a
+    ``--phys-base`` chosen for it.
 
     ``board`` selects the ADT built here (the Raspberry Pi 5 by default);
     ``adt`` gives one built elsewhere instead.
@@ -263,13 +301,28 @@ def build_payload(
         )
     cmdline_bytes = cmdline.encode() + b"\0"
 
+    if virt_base < KERNEL_HEADER_OFFSET:
+        raise ValueError("virt_base is below the page the loader keeps under the image")
+    lowest = min(seg.vmaddr for seg in segments)
     for seg in segments:
         if seg.vmaddr < virt_base:
-            raise ValueError(f"segment 0x{seg.vmaddr:x} is below virt_base 0x{virt_base:x}")
+            raise ValueError(
+                f"segment 0x{seg.vmaddr:x} is below virt_base 0x{virt_base:x}: the base is the "
+                f"address of the lowest segment, 0x{lowest:x} here; the Mach-O header is at "
+                f"0x{macho.header_vmaddr:x}"
+            )
         if seg.vmaddr - virt_base + seg.vmsize > mem_size:
             raise ValueError("segment does not fit in the kernel memory window")
     if macho.entry < virt_base:
         raise ValueError("entry point is below virt_base")
+    # The rule the loader applies before it writes anything (bootloader/src/boot.c,
+    # boot_handoff: "kernel base is not aligned like its link address").
+    if (phys_base ^ (virt_base - KERNEL_HEADER_OFFSET)) & (L2_BLOCK_32M - 1):
+        raise ValueError(
+            f"phys_base 0x{phys_base:x} does not sit in its 32 MiB block as the image's link "
+            f"address 0x{virt_base - KERNEL_HEADER_OFFSET:x} does in its own: the loader would "
+            'stop with "kernel base is not aligned like its link address"'
+        )
 
     nsegs = len(segments)
     table_end = HEADER_SIZE + nsegs * SEGMENT_SIZE
@@ -378,6 +431,15 @@ def parse_payload(data: bytes) -> tuple[PayloadHeader, tuple[Segment, ...], byte
     return header, segments, adt, cmdline
 
 
+def macho_header_vmaddr(data: bytes, segments: tuple[Segment, ...]) -> int | None:
+    """The vmaddr of the segment whose bytes begin with the kernel's Mach-O header, if one does."""
+    end = len(KERNEL_HEADER_PREFIX)
+    for seg in segments:
+        if data[seg.file_offset : seg.file_offset + end] == KERNEL_HEADER_PREFIX:
+            return seg.vmaddr
+    return None
+
+
 def info_text(data: bytes) -> str:
     header, segments, adt, cmdline = parse_payload(data)
     lines = [
@@ -391,6 +453,15 @@ def info_text(data: bytes) -> str:
         f"cmdline:    {cmdline.decode(errors='replace')!r}",
         f"segments:   {header.nsegs}",
     ]
+    header_va = macho_header_vmaddr(data, segments)
+    if header_va is not None:
+        below = sum(seg.vmaddr < header_va for seg in segments)
+        if below:
+            plural = "s" if below != 1 else ""
+            place = f"{below} segment{plural} below it"
+        else:
+            place = "in the lowest segment"
+        lines.append(f"header:     0x{header_va:016x}, {place}")
     for i, seg in enumerate(segments):
         lines.append(
             f"  [{i}] file 0x{seg.file_offset:08x}+0x{seg.file_size:x} "
@@ -425,7 +496,10 @@ def main(argv: list[str] | None = None) -> int:
     pack.add_argument(
         "--virt-base",
         type=lambda x: int(x, 0),
-        help="link address of the Mach-O header (default: the lowest segment's vmaddr)",
+        help=(
+            "address of the lowest segment, the one the loader puts at phys_base + 16 KiB "
+            "(default: the kernel's own; the Mach-O header's when no segment lies below it)"
+        ),
     )
     pack.add_argument(
         "--phys-base",

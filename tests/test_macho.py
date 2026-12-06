@@ -30,7 +30,8 @@ def test_wrap_flat_rejects_an_entry_outside_the_binary() -> None:
 
 def test_payload_takes_virt_base_from_the_kernel_header() -> None:
     # XNU maps its image as VA = virtBase + (PA - physBase), so virt_base has to
-    # be the header's own link address, whatever the kernel was linked at.
+    # be the kernel's own: the address of its lowest segment, which is the
+    # header's unless kexts are prelinked below it.
     vmaddr = 0xFFFFFFF007004000  # ARM64_LINK_ADDR of xnu-8796
     macho = wrap_flat(bytes(64), vmaddr=vmaddr, entry=vmaddr)
 

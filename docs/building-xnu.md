@@ -188,9 +188,11 @@ python -m tools.payload pack --kernel ... --out build/payload.bin
 python -m tools.payload info build/payload.bin
 ```
 
-The packer takes `virt_base` from the kernel's own Mach-O header and the entry from
-`LC_UNIXTHREAD`. The loader validates the magic/CRC, prints the payload, copies the segments to
-`phys_base + 16 KiB` (`0x03004000` with the default `--phys-base 0x03000000`), patches the ADT,
+The packer takes `virt_base` from the kernel itself, the address of its lowest segment (the one
+of the Mach-O header, unless kexts are prelinked below it), and the entry from `LC_UNIXTHREAD`.
+It refuses a `--phys-base` that does not sit in its 32 MiB block as `virt_base - 16 KiB` does in
+its own: the loader refuses that one too. The loader validates the magic/CRC, prints the payload,
+copies the segments to `phys_base + 16 KiB` (`0x03004000` with the default `--phys-base 0x03000000`), patches the ADT,
 builds `boot_args` behind it and jumps. Checked under QEMU with the test stub and with the real
 `BCM2712` kernel; not on a Pi 5.
 
