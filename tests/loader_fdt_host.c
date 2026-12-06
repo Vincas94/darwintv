@@ -12,6 +12,16 @@
  *   loader_fdt_host <tree.dtb> initrd
  *   loader_fdt_host <tree.dtb> withheld <base> <window> <image-end>
  *   loader_fdt_host <tree.dtb> withheld-unreadable <base> <window> <image-end>
+ *   loader_fdt_host <tree.dtb> log
+ *   loader_fdt_host <log> fb-log
+ *   loader_fdt_host <tree.dtb> framebuffer <log> <ram-end> [<base> <window> <image-end>]
+ *   loader_fdt_host - fb-placed <base> <width> <height> <stride> <ram-end> [<start> <size>...]
+ *
+ * log reads /chosen/log (fdt_bootloader_log); fb-log reads the framebuffer in
+ * a log (fdt_fb_from_log) and prints what the loader would print; framebuffer
+ * is fdt_framebuffer on a tree, with the log read from its file; fb-placed is
+ * fdt_framebuffer_placed alone. Each prints its result (-1 refused, 0 none,
+ * 1 handed over) and the "fb:" line.
  *
  * withheld computes the window of the upper bank and the ranges the kernel
  * withholds (fdt_withheld), prints the end and the status, then the lines
@@ -133,6 +143,99 @@ static void report_limit(const struct fdt *fdt, const char *base, const char *wi
 	pl011_puts(0, "\n");
 }
 
+/* The address and the size the tree gives to the log, or why it cannot. */
+static void report_log(struct fdt *fdt)
+{
+	struct fdt_region log;
+	const char *why = "";
+
+	if (fdt_bootloader_log(fdt, &log, &why)) {
+		pl011_puts(0, "log: ");
+		pl011_put_hex(0, (uintptr_t)log.start);
+		pl011_puts(0, "+");
+		pl011_put_hex(0, (uintptr_t)log.size);
+		pl011_puts(0, "\n");
+	} else {
+		pl011_puts(0, "log: none: ");
+		pl011_puts(0, why);
+		pl011_puts(0, "\n");
+	}
+}
+
+static void report_framebuffer(const struct fdt_framebuffer *fb, int result)
+{
+	pl011_puts(0, "fb result: ");
+	if (result < 0) {
+		pl011_putc(0, '-');
+		result = -result;
+	}
+	put_number((uint32_t)result);
+	pl011_putc(0, '\n');
+	fdt_framebuffer_report(fb);
+}
+
+/* fdt_framebuffer on a tree, with the log read from its file where the tree
+ * says it is: /chosen/log is read from the tree, the framebuffer from the
+ * file, whose length bounds the scan on the host. args: <log> <ram-end>
+ * [<base> <window> <image-end>]; the last three widen the window
+ * (fdt_withheld). */
+static void report_framebuffer_of_tree(struct fdt *fdt, char **args)
+{
+	struct fdt_withheld withheld = {0, {{0, 0}}, 0, FDT_WITHHELD_NONE};
+	struct fdt_framebuffer fb;
+	struct fdt_region log;
+	const char *why = "";
+	uint32_t log_size = 0;
+	uint8_t *text;
+
+	text = load(args[0], &log_size);
+	if (text == 0) {
+		pl011_puts(0, "no log\n");
+		return;
+	}
+	if (!fdt_bootloader_log(fdt, &log, &why)) {
+		fb.status = FDT_FB_NONE;
+		fb.refusal = why;
+		report_framebuffer(&fb, 0);
+	} else {
+		if (args[2] != 0) {
+			fdt_withheld(fdt, hex(args[2]), hex(args[3]), hex(args[4]), &withheld);
+		}
+		fdt_framebuffer_in(text, log_size, hex(args[1]), &withheld, &fb);
+		report_framebuffer(&fb, fb.status == FDT_FB_OK	   ? 1
+					: fb.status == FDT_FB_NONE ? 0
+								   : -1);
+	}
+	free(text);
+}
+
+/* fdt_framebuffer_placed alone. args: <base> <width> <height> <stride>
+ * <ram-end> [<start> <size>...] */
+static void report_placed(char **args)
+{
+	struct fdt_withheld withheld = {0, {{0, 0}}, 0, FDT_WITHHELD_WIDENED};
+	struct fdt_framebuffer fb;
+	int i;
+
+	fb.base = hex(args[0]);
+	fb.width = (uint32_t)hex(args[1]);
+	fb.height = (uint32_t)hex(args[2]);
+	fb.stride = (uint32_t)hex(args[3]);
+	fb.depth = 0;
+	fb.refusal = "";
+	fb.statement[0] = 0;
+	fb.at = 0;
+	fb.status = FDT_FB_OK;
+	for (i = 0; i < FDT_MAX_WITHHELD && args[5 + 2 * i] != 0 && args[6 + 2 * i] != 0; i++) {
+		withheld.ranges[i].start = hex(args[5 + 2 * i]);
+		withheld.ranges[i].size = hex(args[6 + 2 * i]);
+		withheld.count++;
+	}
+	fb.status =
+	    fdt_framebuffer_placed(&fb, hex(args[4]), &withheld) != 0 ? FDT_FB_OK : FDT_FB_REFUSED;
+	report_framebuffer(&fb, fb.status == FDT_FB_OK ? 1 : 0);
+}
+
 static void report_withheld(const struct fdt *fdt, char **args)
 {
 	struct fdt_withheld withheld;
@@ -151,6 +254,7 @@ int main(int argc, char **argv)
 	struct fdt_region region;
 	struct fdt fdt;
 	struct fdt unreadable = {0, 0, 0, 0};
+	struct fdt_framebuffer fb;
 	uint32_t size = 0;
 	uint8_t *blob;
 	int ok;
@@ -190,6 +294,16 @@ int main(int argc, char **argv)
 		report_withheld(ok ? &fdt : 0, argv + 3);
 	} else if (argc == 6 && string_is(argv[2], "withheld-unreadable")) {
 		report_withheld(&unreadable, argv + 3);
+	} else if (ok && argc == 3 && string_is(argv[2], "log")) {
+		report_log(&fdt);
+	} else if (argc == 3 && string_is(argv[2], "fb-log") && blob != 0) {
+		int result = fdt_fb_from_log(blob, size, &fb);
+
+		report_framebuffer(&fb, result);
+	} else if (ok && (argc == 5 || argc == 8) && string_is(argv[2], "framebuffer")) {
+		report_framebuffer_of_tree(&fdt, argv + 3);
+	} else if (argc >= 8 && string_is(argv[2], "fb-placed")) {
+		report_placed(argv + 3);
 	} else {
 		return 2;
 	}

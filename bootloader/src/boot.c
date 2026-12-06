@@ -163,6 +163,7 @@ void boot_handoff(const struct fdt *fdt, uint64_t dtb, const struct payload_info
 	uint8_t *adt;
 	struct boot_args *args;
 	struct fdt_withheld withheld;
+	struct fdt_framebuffer fb;
 	int len;
 	uint32_t i;
 
@@ -215,6 +216,7 @@ void boot_handoff(const struct fdt *fdt, uint64_t dtb, const struct payload_info
 	 * it ends, so they hold for it too. A tree that puts a withheld range
 	 * within reach of the kernel's first allocations is refused (fdt_withheld). */
 	withheld.status = FDT_WITHHELD_NONE;
+	withheld.count = 0;
 	if (adt_has_prop(info->adt, "/chosen", "reserved-ranges", RESERVED_RANGES_SIZE)) {
 		fdt_withheld(fdt, phys_base, header->mem_size, top_of_kernel_data, &withheld);
 		if (withheld.status == FDT_WITHHELD_WIDENED) {
@@ -222,6 +224,9 @@ void boot_handoff(const struct fdt *fdt, uint64_t dtb, const struct payload_info
 		}
 	}
 	mem_size = ram_end - phys_base;
+	/* The framebuffer the bootloader set, read before anything is copied: the
+	 * kernel's console will draw in it if the tree says where it is. */
+	fdt_framebuffer(fdt, ram_end, &withheld, &fb);
 
 	/* 2. The segments, then zero what the file does not provide. */
 	for (i = 0; i < header->nsegs; i++) {
@@ -289,6 +294,19 @@ void boot_handoff(const struct fdt *fdt, uint64_t dtb, const struct payload_info
 		args->CommandLine[i] = info->cmdline[i];
 	}
 	args->memSizeActual = mem_size;
+	/* The framebuffer of the bootloader, when the loader knows where it is. Its
+	 * address is physical: bit 0 tells XNU so, whatever the state of its VM
+	 * when it reads the field (initialize_screen, video_console.c), and XNU
+	 * maps the memory itself. No display: that selects the console of text
+	 * over the progress display. XNU sends its console to the screen only when
+	 * the boot line's serial= does not ask for the serial port. */
+	if (fb.status == FDT_FB_OK) {
+		args->Video.v_baseAddr = fb.base | 1u;
+		args->Video.v_rowBytes = fb.stride;
+		args->Video.v_width = fb.width;
+		args->Video.v_height = fb.height;
+		args->Video.v_depth = fb.depth;
+	}
 
 	entry_pa = phys_base + KERNEL_HEADER_OFFSET + (header->entry_va - header->virt_base);
 	report("kernel:  ", phys_base);
@@ -296,6 +314,7 @@ void boot_handoff(const struct fdt *fdt, uint64_t dtb, const struct payload_info
 	report("mem:     ", mem_size);
 	report("ram end: ", ram_end);
 	fdt_withheld_report(&withheld);
+	fdt_framebuffer_report(&fb);
 	report("adt:     ", adt_pa);
 	report("args:    ", args_pa);
 

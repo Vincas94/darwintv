@@ -44,6 +44,35 @@ struct fdt_withheld {
 	int status;
 };
 
+/* What became of the framebuffer the bootloader set (fdt_framebuffer). */
+#define FDT_FB_NONE 0	 /* nothing handed over: no log, or no framebuffer in it */
+#define FDT_FB_OK 1	 /* boot_args.Video describes it */
+#define FDT_FB_REFUSED 2 /* a line the loader cannot read, or RAM the kernel would use */
+/* The most log of a bootloader the reader scans. */
+#define FDT_LOG_MAX 0x00400000u
+/* The most of a statement "FB0 ..." the loader keeps, to print a refusal. */
+#define FDT_FB_STATEMENT_MAX 96u
+/* The bytes that open a record of the log (fdt_fb_from_log). */
+#define FDT_LOG_RECORD 12u
+
+struct fdt_framebuffer {
+	/* The first byte, a physical address; what the kernel is given. */
+	uint64_t base;
+	uint32_t width;	 /* pixels */
+	uint32_t height; /* pixels */
+	uint32_t stride; /* bytes in a row */
+	uint32_t depth;	 /* bits in a pixel: eight times the stride over the width */
+	/* Why nothing is handed over, when status is not FDT_FB_OK. */
+	const char *refusal;
+	/* The statement "FB0 ..." as the log holds it, to the end of its line,
+	 * up to FDT_FB_STATEMENT_MAX bytes; empty when the log states none, and
+	 * where it was, from the start of the log. */
+	uint8_t statement[FDT_FB_STATEMENT_MAX + 8];
+
+	uint32_t at;
+	int status;
+};
+
 struct fdt {
 	/* The address of the blob, as an integer: the tree may sit at address 0
 	 * (QEMU puts it there with an ELF kernel), and C has no arithmetic on a
@@ -111,5 +140,48 @@ void fdt_withheld_report(const struct fdt_withheld *withheld);
  * /psci, the cpu nodes and the interrupt of the console. A node or a property
  * the tree lacks is printed as "absent". */
 void fdt_report(const struct fdt *fdt);
+/*
+ * The log of the bootloader: /chosen/log, two 32-bit numbers, the address and
+ * the size of a buffer of text. The buffer must lie within the RAM of the
+ * tree, from the start of its first bank to the end of its highest, and be at
+ * most FDT_LOG_MAX. 1 if found, else 0 and *refusal says why. No output.
+ */
+int fdt_bootloader_log(const struct fdt *fdt, struct fdt_region *out, const char **refusal);
+/*
+ * The framebuffer in a log of the bootloader. No node of the firmware's tree
+ * describes the framebuffer the EEPROM bootloader sets; its own record does:
+ * "FB0 disp 1 max-fb 1 1920x1080 stride 7680 base 0x3f400000" (docs/facts.md,
+ * "The framebuffer the bootloader sets"). The log is a sequence of records:
+ * 12 bytes of header (the time in microseconds, flags, 0x00010000, each
+ * little-endian) then the text, with nothing between the text and the next
+ * header. A record that starts "FB0" is read with the fields in that order;
+ * the first one that reads is the framebuffer, since the records of the boot
+ * in progress start from the start of the log, and what lies beyond its end
+ * is not known to be erased. A depth other than 16 or 32 is refused. 1 if
+ * read, 0 if the log states none, -1 if it states one the loader cannot read
+ * (*refusal says why). No output.
+ */
+int fdt_fb_from_log(const uint8_t *log, uint32_t size, struct fdt_framebuffer *out);
+/*
+ * Whether the kernel may draw in a framebuffer that fdt_fb_from_log read:
+ * it must lie whole outside the window the kernel is given (ram_end is its
+ * end), or inside one of the ranges the kernel withholds. 1 if so, else 0
+ * and *refusal says why. No output.
+ */
+int fdt_framebuffer_placed(struct fdt_framebuffer *fb, uint64_t ram_end,
+			   const struct fdt_withheld *withheld);
+/*
+ * The framebuffer as boot_args.Video will describe it, or why none: the one
+ * of the log, if the kernel may draw in it. The ranges are those of a widened
+ * window (fdt_withheld); with today's window the framebuffer only has to lie
+ * above it. No output.
+ */
+void fdt_framebuffer_in(const uint8_t *log, uint32_t size, uint64_t ram_end,
+			const struct fdt_withheld *withheld, struct fdt_framebuffer *out);
+/* The same, from the log the tree names (/chosen/log); fdt may be 0. */
+void fdt_framebuffer(const struct fdt *fdt, uint64_t ram_end, const struct fdt_withheld *withheld,
+		     struct fdt_framebuffer *out);
+/* Prints the framebuffer the kernel is given, or why none: one "fb:" line. */
+void fdt_framebuffer_report(const struct fdt_framebuffer *fb);
 
 #endif /* DARWINTV_FDT_H */

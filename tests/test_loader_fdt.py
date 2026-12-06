@@ -28,6 +28,12 @@ copied from the patch as they stand, read the tree the packer builds
 (``tools/adt/adt.py``) after the loader's walker (``bootloader/src/adt.c``) has
 written in it the ranges the reader above named.
 
+The framebuffer the bootloader sets is read here too (``fdt_fb_from_log``): no
+node of the firmware's tree describes it, its line in the log of the bootloader
+does (``/chosen/log``), as the UART shows it. The statement is read from lines
+of the two captures, and where the framebuffer may be is checked against the
+window the kernel is given and the ranges it withholds (``fdt_framebuffer``).
+
 ``DTV_LOADER_FDT_DRIVER`` names a prebuilt driver to test instead of the one
 compiled here, for example one linked with another revision of ``fdt.c``.
 """
@@ -1836,3 +1842,479 @@ def test_on_random_trees_the_kernel_withholds_exactly_what_the_loader_named(
         got = driver.withheld(tree, BENCH_BASE, window)
         assert (got.end, got.status) == (end, status)
         through_the_kernel(kernel, got, BENCH_BASE, status, ranges)
+
+
+# --- The framebuffer the bootloader sets (boot_args.Video) ---
+
+
+# /chosen/log of the firmware's tree at run time, as the test stub printed it
+# on 2026-12-06 at 11:20 (logs/uart_20261206-111941.log): the address and the
+# size of the log of the bootloader, 512 KiB in the hole above the first bank.
+BENCH_LOG: Region = (0x3FF23000, 0x80000)
+# The framebuffer of the bench: 32 bpp over the network (logs/
+# uart_20261206-124956.log), 16 bpp from the card (-092252.log) and over the
+# network (-140959.log).
+NETWORK_STATEMENT = "disp 1 max-fb 1 1920x1080 stride 7680 base 0x3f400000"
+CARD_STATEMENT = "disp 1 max-fb 1 1920x1080 stride 3840 base 0x3f800000"
+
+# The log of the bootloader as the loader dumped it on the Pi 5 on 2026-12-06
+# at 13:58 (logs/uart_20261206-135819.log): a file header that starts with
+# "GOLV", then records of 12 bytes of header, the time in microseconds, the
+# flags and 0x00010000, each little-endian, and the text; the next record's
+# header comes right after the text, with nothing between.
+LOG_HEAD = bytes.fromhex(
+    "474f4c56 00000000 c8000000 0030f2ff 18ba7e01 00000000"
+    " 00000000 03000000 02000000 3830f2ff 01000000 3870f2ff"
+    " 00000000 00000000 41535254"
+)
+LOG_TAG = 0x00010000
+
+
+def log_record(time_us: int, text: bytes, flags: int = 0x00450000) -> bytes:
+    """One record of the bootloader's log: its header, then its text."""
+    return struct.pack("<III", time_us, flags, LOG_TAG) + text
+
+
+def bootloader_log(*records: bytes, stale: bytes = b"") -> bytes:
+    """A log of the bootloader: its head, its records, then what an earlier
+    boot may have left beyond them."""
+    return LOG_HEAD + b"".join(records) + stale
+
+
+# The records of the boot of 13:58 around the framebuffer, their times from
+# the dump and from the UART: 16.19 s, then 24.10 s.
+BOOTLOADER_LOG = bootloader_log(
+    log_record(0x00F71100, b"FB framebuffer_swap 1"),
+    log_record(0x00F71A00, b"Select resolution HDMI1/2 hotplug 1 max_mode 2"),
+    log_record(0x00F71F7D, b"FB0 " + NETWORK_STATEMENT.encode()),
+    log_record(
+        0x016FB587, b"initramfs (payload.bin) loaded to 0x8000000 (size 0x19c3510)", 0x00480000
+    ),
+    log_record(0x016FB700, b"dtb_file 'bcm2712-rpi-5-b.dtb'", 0x00480000),
+)
+NETWORK_FB_LINE = "fb:      0x000000003f400000 1920x1080x32, stride 7680, from the bootloader's log"
+CARD_FB_LINE = "fb:      0x000000003f800000 1920x1080x16, stride 3840, from the bootloader's log"
+FB_OUTPUT = re.compile(r"fb result: (-?\d+)\n(fb:      [^\n]*)\n")
+
+
+def assert_refused(line: str, reason: str, statement: str | None = None) -> None:
+    """The "fb:" line of a refusal: its reason; with the statement of the log
+    that was read, what the log holds and where (the range it names too, when
+    it got to its address); the reason alone otherwise."""
+    assert line.startswith("fb:      refused"), line
+    assert f": {reason}" in line, line
+    if statement is None:
+        assert line.endswith(f": {reason}"), line
+        return
+    found = re.search(rf": {re.escape(reason)} at (0x[0-9a-f]+): (.*)$", line)
+    assert found is not None, line
+    assert found[2] == '"' + statement + '"', line
+
+
+def escaped(raw: bytes) -> str:
+    """What the loader prints for bytes of the log: a byte that is not text as
+    an escape, the others as they are."""
+    return "".join(chr(b) if 0x20 <= b < 0x7F else f"\\x{b:02x}" for b in raw)
+
+
+def framebuffer_of_log(driver: Driver, log: bytes) -> tuple[int, str]:
+    """What fdt_fb_from_log makes of a log: its result and the line the loader
+    prints."""
+    text = driver.run(log, "fb-log")
+    found = FB_OUTPUT.fullmatch(text)
+    assert found is not None, text
+    return int(found[1]), found[2]
+
+
+def tree_with_log(banks: Sequence[Region], log_size: int) -> bytes:
+    """The bench tree, without reserved children, and a /chosen/log of
+    log_size bytes where the capture of 11:20 has it."""
+    root = bench_tree(banks=banks, reserved=())
+    root.add(Node("chosen", {"log": cells(BENCH_LOG[0], log_size)}))
+    return build(root)
+
+
+def framebuffer_of_tree(
+    driver: Driver, tree: bytes, log: bytes, ram_end: int, *widened: int
+) -> tuple[int, str]:
+    """What fdt_framebuffer hands over: its result and the line the loader
+    prints. The log is the file the driver scans where the tree says the
+    bootloader's is; the last three arguments widen the window, as the loader
+    does for the upper bank."""
+    path = driver.tree.with_name("bootloader.log")
+    driver.tree.write_bytes(tree)
+    path.write_bytes(log)
+    result = subprocess.run(
+        [
+            str(driver.binary),
+            str(driver.tree),
+            "framebuffer",
+            str(path),
+            hex(ram_end),
+            *map(hex, widened),
+        ],
+        capture_output=True,
+        text=True,
+        timeout=10,
+        check=False,
+    )
+    assert result.returncode == 0, f"exit {result.returncode}: {result.stderr}"
+    text = result.stdout.replace("\r\n", "\n")
+    found = FB_OUTPUT.fullmatch(text)
+    assert found is not None, text
+    return int(found[1]), found[2]
+
+
+def test_the_log_of_the_bootloader(driver: Driver) -> None:
+    """/chosen/log: two 32-bit numbers, whatever the cells of the root, an
+    address and a size inside the RAM of the tree, from the start of its first
+    bank to the end of its highest."""
+
+    def logged(prop: bytes | None, banks: Sequence[Region] = NETWORK_BANKS) -> bytes:
+        root = bench_tree(banks=banks, root_cells=(1, 1))
+        if prop is not None:
+            root.add(Node("chosen", {"log": prop}))
+        return build(root)
+
+    found = f"log: 0x{BENCH_LOG[0]:016x}+0x{BENCH_LOG[1]:016x}\n"
+    assert driver.run(logged(cells(*BENCH_LOG)), "log") == found
+    top = 0x100000000  # the end of the upper bank
+    assert driver.run(logged(cells(top - 0x10000, 0x10000)), "log") == (
+        f"log: 0x{top - 0x10000:016x}+0x{0x10000:016x}\n"
+    )
+    assert driver.run(logged(None), "log") == "log: none: the tree has no /chosen/log\n"
+    not_two = "log: none: /chosen/log is not two 32-bit numbers\n"
+    assert driver.run(logged(cells(BENCH_LOG[0])), "log") == not_two
+    assert driver.run(logged(cells(*BENCH_LOG, 0)), "log") == not_two
+    bad_size = "log: none: /chosen/log is empty, longer than the reader scans, or wraps\n"
+    assert driver.run(logged(cells(BENCH_LOG[0], 0)), "log") == bad_size
+    assert driver.run(logged(cells(BENCH_LOG[0], 0x400001)), "log") == bad_size
+    outside = "log: none: /chosen/log is not within the RAM of the tree\n"
+    assert driver.run(logged(cells(top - 0x8000, 0x80000)), "log") == outside  # past the top
+    # Above the only bank of a tree that has no upper one.
+    assert driver.run(logged(cells(*BENCH_LOG), (NETWORK_BANKS[0],)), "log") == outside
+    assert driver.run(logged(cells(*BENCH_LOG), ()), "log") == outside  # no bank at all
+
+
+def test_the_framebuffer_of_the_bench_as_the_log_holds_it(driver: Driver) -> None:
+    """The records of the boot of 13:58: the framebuffer of the network boot,
+    32 bpp; blanks and tabs between the words come to the same."""
+    assert framebuffer_of_log(driver, BOOTLOADER_LOG) == (1, NETWORK_FB_LINE)
+    spaced = BOOTLOADER_LOG.replace(
+        b"FB0 " + NETWORK_STATEMENT.encode(),
+        b"FB0 \t disp  1   max-fb 1  1920x1080\tstride 7680 \t base 0x3f400000 ",
+    )
+    assert framebuffer_of_log(driver, spaced) == (1, NETWORK_FB_LINE)
+
+
+UNREADABLE = "a line FB0 the loader cannot read"
+STATEMENTS = [
+    pytest.param(CARD_STATEMENT, 1, "0x000000003f800000 1920x1080x16, stride 3840", id="card"),
+    pytest.param(
+        "disp 1 max-fb 1 1920x1080 stride 7680 base 0x3F400000",
+        1,
+        "0x000000003f400000 1920x1080x32, stride 7680",
+        id="upper-case digits",
+    ),
+    pytest.param(
+        "disp 1 max-fb 1 1920x1080 stride 7680 base 3f400000",
+        1,
+        "0x000000003f400000 1920x1080x32, stride 7680",
+        id="no 0x",
+    ),
+    pytest.param(
+        "disp 0 max-fb 1 1280x720 stride 2560 base 0x3f800000",
+        1,
+        "0x000000003f800000 1280x720x16, stride 2560",
+        id="nothing plugged",
+    ),
+    pytest.param("disp 1 max-fb 1 1920x1080 stride 7680", -1, UNREADABLE, id="no address"),
+    pytest.param(f"{NETWORK_STATEMENT} on HDMI1", -1, UNREADABLE, id="words after the address"),
+    pytest.param(
+        "disp 1 max-fb 1 1920x0 stride 7680 base 0x3f400000", -1, UNREADABLE, id="no height"
+    ),
+    pytest.param(
+        "disp 1 max-fb 1 1920x1080 stride 0 base 0x3f400000", -1, UNREADABLE, id="no stride"
+    ),
+    pytest.param(
+        "disp 1 max-fb 1 1920x1080 stride 7681 base 0x3f400000",
+        -1,
+        UNREADABLE,
+        id="stride not a multiple of the width",
+    ),
+    pytest.param(
+        "disp 1 max-fb 1 1920x1080 stride 7680 base 0x10000000000000000",
+        -1,
+        UNREADABLE,
+        id="address too wide",
+    ),
+    pytest.param(
+        "disp 1 max-fb 1 1920x1080 stride 99999999999 base 0x3f400000",
+        -1,
+        UNREADABLE,
+        id="number too wide",
+    ),
+    pytest.param(
+        "disp 1 max-fb 2 1920x1080 stride 7680 base 0x3f400000",
+        1,
+        "0x000000003f400000 1920x1080x32, stride 7680",
+        id="two framebuffers allowed",
+    ),
+    pytest.param("", -1, UNREADABLE, id="nothing after FB0"),
+    pytest.param(
+        "disp 1 max-fb 1 1920x1080 stride 5760 base 0x3f400000",
+        -1,
+        "a depth the loader does not hand to the kernel",
+        id="24 bpp",
+    ),
+    pytest.param(
+        "disp 1 max-fb 1 1920x1080 stride 1920 base 0x3f400000",
+        -1,
+        "a depth the loader does not hand to the kernel",
+        id="8 bpp",
+    ),
+]
+
+
+@pytest.mark.parametrize(("statement", "result", "rest"), STATEMENTS)
+def test_a_statement_of_the_log(driver: Driver, statement: str, result: int, rest: str) -> None:
+    """What the loader makes of one record "FB0 ...", read to the next one."""
+    log = bootloader_log(
+        log_record(0x00F71F7D, b"FB0 " + statement.encode()),
+        log_record(0x016FB587, b"after it", 0x00480000),
+    )
+    got, line = framebuffer_of_log(driver, log)
+    assert got == result, line
+    if result == 1:
+        assert line == f"fb:      {rest}, from the bootloader's log"
+    else:
+        assert_refused(line, rest, "FB0 " + statement)
+
+
+def test_the_first_statement_of_the_log_is_the_one_read(driver: Driver) -> None:
+    """The records of the boot in progress come from the start of the log: the
+    first record that states a framebuffer is the one read, and a first one the
+    loader cannot read is not replaced by a second."""
+    good = log_record(0x00F71F7D, f"FB0 {NETWORK_STATEMENT}".encode())
+    other = log_record(0x00F71F7D, f"FB0 {CARD_STATEMENT}".encode())
+    after = log_record(0x016FB587, b"after it", 0x00480000)
+    assert framebuffer_of_log(driver, bootloader_log(other, after, stale=good)) == (1, CARD_FB_LINE)
+    assert framebuffer_of_log(driver, bootloader_log(good, after, stale=other)) == (
+        1,
+        NETWORK_FB_LINE,
+    )
+    assert framebuffer_of_log(driver, bootloader_log(good, stale=other)) == (1, NETWORK_FB_LINE)
+    unreadable = log_record(0x00F71F7D, f"FB0 {NETWORK_STATEMENT} on HDMI1".encode())
+    got, line = framebuffer_of_log(driver, bootloader_log(unreadable, after, stale=good))
+    assert got == -1
+    assert_refused(line, UNREADABLE, "FB0 " + NETWORK_STATEMENT + " on HDMI1")
+    assert framebuffer_of_log(driver, bootloader_log(after)) == (
+        0,
+        "fb:      none: the log of the bootloader states no framebuffer",
+    )
+    assert framebuffer_of_log(driver, b"") == (
+        0,
+        "fb:      none: the log of the bootloader states no framebuffer",
+    )
+
+
+def test_a_statement_needs_the_record_that_follows(driver: Driver) -> None:
+    """The text of a record ends where the next record's header begins. With
+    no record after the statement, one cut short, one whose time goes back or
+    one whose flags are out of shape, nothing tells where the address ends:
+    refused, and the refusal shows the bytes that followed."""
+    stated = "FB0 " + NETWORK_STATEMENT
+    statement = log_record(0x00F71F7D, stated.encode())
+    later = log_record(0x016FB587, b"after it", 0x00480000)
+    unreadable = "no record of the log follows the statement"
+    # The four bytes of the time of the header that is not a record.
+    time = escaped(later[:4])
+    cases = [
+        (bootloader_log(statement), stated),
+        (bootloader_log(statement, later[:4]), stated + time),
+        (bootloader_log(statement, log_record(0x00F00000, b"after it", 0x00480000)), stated),
+        (
+            bootloader_log(statement, log_record(0x016FB587, b"after it", 0x00450100)),
+            stated + time,  # the byte 0 of its flags ends the line
+        ),
+        # Up to the 96 bytes the loader keeps of a statement.
+        (bootloader_log(statement, b"x" * 200), stated + "x" * (96 - len(stated))),
+    ]
+    for log, shown in cases:
+        got, line = framebuffer_of_log(driver, log)
+        assert got == -1, line
+        assert_refused(line, unreadable, shown)
+
+
+def test_only_a_record_that_starts_with_it_states_a_framebuffer(driver: Driver) -> None:
+    """ "FB0" inside the text of a record, the statement of another framebuffer,
+    a text that starts "FB0" with no header before it: nothing."""
+    statement = f"FB0 {NETWORK_STATEMENT}".encode()
+    after = log_record(0x016FB587, b"after it", 0x00480000)
+    none = (0, "fb:      none: the log of the bootloader states no framebuffer")
+    for log in (
+        bootloader_log(log_record(0x00F71F7D, b"xF" + statement), after),
+        bootloader_log(log_record(0x00F71F7D, b"about " + statement), after),
+        bootloader_log(log_record(0x00F71F7D, statement.replace(b"FB0 ", b"FB1 ")), after),
+        bootloader_log(log_record(0x00F71F7D, b"FB framebuffer_swap 1"), after),
+        statement + after,  # no file header, no header before it
+    ):
+        assert framebuffer_of_log(driver, log) == none
+
+
+def test_the_framebuffer_of_the_network_boot(driver: Driver) -> None:
+    """The bench over the network: the framebuffer is at the end of the first
+    bank, the start of the hole, 8 MiB of the 12 the hole holds."""
+    tree = tree_with_log(NETWORK_BANKS, len(BOOTLOADER_LOG))
+    # The window of the upper bank: the hole is withheld, and the framebuffer
+    # is inside it.
+    got = driver.withheld(tree, BENCH_BASE, BENCH_WINDOW)
+    assert (got.status, got.ranges) == (WITHHELD_WIDENED, [(0x3F400000, 0xC00000)])
+    assert framebuffer_of_tree(
+        driver, tree, BOOTLOADER_LOG, 0x100000000, BENCH_BASE, BENCH_WINDOW, BENCH_IMAGE_END
+    ) == (1, NETWORK_FB_LINE)
+    # Today's window: the framebuffer is above it.
+    assert framebuffer_of_tree(driver, tree, BOOTLOADER_LOG, 0x3F400000) == (1, NETWORK_FB_LINE)
+
+
+def test_the_framebuffer_of_the_card_boot(driver: Driver) -> None:
+    """From the card, where the first bank ends at 0x3f800000 and the hole
+    holds 8 MiB: 16 bpp, 4 MiB."""
+    log = BOOTLOADER_LOG.replace(NETWORK_STATEMENT.encode(), CARD_STATEMENT.encode())
+    tree = tree_with_log(CARD_BANKS, len(log))
+    got = driver.withheld(tree, BENCH_BASE, BENCH_WINDOW)
+    assert (got.status, got.ranges) == (WITHHELD_WIDENED, [(0x3F800000, 0x800000)])
+    assert framebuffer_of_tree(
+        driver, tree, log, 0x100000000, BENCH_BASE, BENCH_WINDOW, BENCH_IMAGE_END
+    ) == (1, CARD_FB_LINE)
+    assert framebuffer_of_tree(driver, tree, log, CARD_BANKS[0][1]) == (1, CARD_FB_LINE)
+
+
+def test_a_framebuffer_the_kernel_would_allocate_is_refused(driver: Driver) -> None:
+    """A framebuffer in RAM the kernel is given is refused: at 2 GiB of a
+    single bank of 4 GiB, where nothing is withheld, and in the upper bank of
+    the bench, where only the hole is. A window that stops below it takes it."""
+    log = BOOTLOADER_LOG.replace(b"base 0x3f400000", b"base 0x80000000")
+    taken = "fb:      0x0000000080000000 1920x1080x32, stride 7680, from the bootloader's log"
+    stated = "FB0 " + NETWORK_STATEMENT.replace("0x3f400000", "0x80000000")
+
+    one_bank = tree_with_log(((0x0, 0x100000000),), len(log))
+    # One bank: today's window already reaches the top, and withholds nothing.
+    assert driver.withheld(one_bank, BENCH_BASE, BENCH_WINDOW).status == WITHHELD_NONE
+    got, line = framebuffer_of_tree(driver, one_bank, log, 0x100000000)
+    assert got == -1
+    assert_refused(line, "memory the kernel would allocate", stated)
+    assert framebuffer_of_tree(driver, one_bank, log, 0x7D000000) == (1, taken)
+
+    two_banks = tree_with_log(NETWORK_BANKS, len(log))
+    got = driver.withheld(two_banks, BENCH_BASE, BENCH_WINDOW)
+    assert (got.status, got.ranges) == (WITHHELD_WIDENED, [(0x3F400000, 0xC00000)])
+    got, line = framebuffer_of_tree(
+        driver, two_banks, log, 0x100000000, BENCH_BASE, BENCH_WINDOW, BENCH_IMAGE_END
+    )
+    assert got == -1
+    assert_refused(line, "memory the kernel would allocate", stated)
+    # Today's window stops at the end of the first bank: the framebuffer is above it.
+    assert framebuffer_of_tree(driver, two_banks, log, 0x3F400000) == (1, taken)
+
+
+def test_without_a_log_or_a_framebuffer_nothing_is_handed_over(driver: Driver) -> None:
+    no_statement = BOOTLOADER_LOG.replace(
+        log_record(0x00F71F7D, f"FB0 {NETWORK_STATEMENT}".encode()), b""
+    )
+    tree = tree_with_log(NETWORK_BANKS, len(no_statement))
+    assert framebuffer_of_tree(driver, tree, no_statement, 0x100000000) == (
+        0,
+        "fb:      none: the log of the bootloader states no framebuffer",
+    )
+    assert framebuffer_of_tree(driver, bench_with(NETWORK_BANKS), BOOTLOADER_LOG, 0x100000000) == (
+        0,
+        "fb:      none: the tree has no /chosen/log",
+    )
+
+
+PLACEMENTS = [
+    # (base, height, stride, ram-end, withheld ranges, accepted, why not); the width is 1920
+    pytest.param(
+        0x3F400000, 1080, 7680, 0x100000000, [(0x3F400000, 0xC00000)], 1, "", id="in the hole"
+    ),
+    pytest.param(0x3F400000, 1080, 7680, 0x3F400000, [], 1, "", id="above the window"),
+    pytest.param(
+        0x3F400000, 1080, 7680, 0x100000000, [(0x3F400000, 0x7E9000)], 1, "", id="exactly the range"
+    ),
+    pytest.param(
+        0x3F400000,
+        2000,
+        7680,
+        0x100000000,
+        [(0x3F400000, 0xC00000)],
+        0,
+        "memory the kernel would allocate",
+        id="past the range",
+    ),
+    pytest.param(
+        0x3F3FF000,
+        1080,
+        7680,
+        0x100000000,
+        [(0x3F400000, 0xC00000)],
+        0,
+        "memory the kernel would allocate",
+        id="below the range",
+    ),
+    pytest.param(
+        0x3F400002,
+        1080,
+        7680,
+        0x100000000,
+        [(0x3F400000, 0xC00000)],
+        0,
+        "its address is not a multiple of four",
+        id="unaligned",
+    ),
+    pytest.param(
+        0xFFFFFFFFFFFFFF00,
+        1080,
+        7680,
+        0x100000000,
+        [(0x3F400000, 0xC00000)],
+        0,
+        "its size does not fit in memory",
+        id="wraps",
+    ),
+]
+
+
+@pytest.mark.parametrize(
+    ("base", "height", "stride", "ram_end", "ranges", "accepted", "why"), PLACEMENTS
+)
+def test_where_the_framebuffer_may_be(
+    driver: Driver,
+    base: int,
+    height: int,
+    stride: int,
+    ram_end: int,
+    ranges: Sequence[Region],
+    accepted: int,
+    why: str,
+) -> None:
+    """fdt_framebuffer_placed: whole outside the window, or inside a range the
+    kernel withholds; never past the end of memory."""
+    args = [hex(value) for pair in ranges for value in pair]
+    text = driver.run(
+        build(Node("", {})),
+        "fb-placed",
+        hex(base),
+        "0x780",
+        hex(height),
+        hex(stride),
+        hex(ram_end),
+        *args,
+    )
+    found = FB_OUTPUT.fullmatch(text)
+    assert found is not None, text
+    assert int(found[1]) == accepted, text
+    if accepted:
+        assert found[2].startswith(f"fb:      0x{base:016x} 1920x{height}x"), text
+    else:
+        assert_refused(found[2], why)

@@ -969,6 +969,438 @@ void fdt_withheld_report(const struct fdt_withheld *withheld)
 }
 
 /* Effective cells of a node as "address/size" in decimal, or "absent". */
+/* ---- The framebuffer the bootloader sets ---- */
+
+static int is_blank(uint8_t c)
+{
+	return c == ' ' || c == '\t';
+}
+
+/* The text of a log, from where a scan is to the end of its line. */
+struct fdt_scan {
+	const uint8_t *p;
+	const uint8_t *end;
+};
+
+/* The next token of the line: from the first byte that is not a blank to the
+ * next one. */
+static int scan_token(struct fdt_scan *s, const uint8_t **text, uint32_t *length)
+{
+	while (s->p < s->end && is_blank(*s->p)) {
+		s->p++;
+	}
+	if (s->p == s->end) {
+		return 0;
+	}
+	*text = s->p;
+	while (s->p < s->end && !is_blank(*s->p)) {
+		s->p++;
+	}
+	*length = (uint32_t)(s->p - *text);
+	return 1;
+}
+
+static int token_is(const uint8_t *text, uint32_t length, const char *word)
+{
+	uint32_t i;
+
+	for (i = 0; i < length && word[i] != '\0'; i++) {
+		if (text[i] != (uint8_t)word[i]) {
+			return 0;
+		}
+	}
+	return i == length && word[i] == '\0';
+}
+
+static int scan_word(struct fdt_scan *s, const char *word)
+{
+	const uint8_t *text;
+	uint32_t length;
+
+	return scan_token(s, &text, &length) && token_is(text, length, word);
+}
+
+/* A decimal number of 32 bits. */
+static int parse_decimal(const uint8_t *text, uint32_t length, uint32_t *out)
+{
+	uint32_t value = 0;
+	uint32_t i;
+
+	if (length == 0u || length > 10u) {
+		return 0;
+	}
+	for (i = 0; i < length; i++) {
+		uint32_t digit = (uint32_t)(text[i] - '0');
+
+		if (text[i] < '0' || text[i] > '9' || value > (UINT32_MAX - digit) / 10u) {
+			return 0;
+		}
+		value = value * 10u + digit;
+	}
+	*out = value;
+	return 1;
+}
+
+/* A decimal number, the whole of a token. */
+static int scan_decimal(struct fdt_scan *s, uint32_t *out)
+{
+	const uint8_t *text;
+	uint32_t length;
+
+	return scan_token(s, &text, &length) && parse_decimal(text, length, out);
+}
+
+/* An address in hexadecimal, with or without "0x": 64 bits at most. */
+static int scan_hex(struct fdt_scan *s, uint64_t *out)
+{
+	const uint8_t *text;
+	uint64_t value = 0;
+	uint32_t length;
+	uint32_t i;
+
+	if (!scan_token(s, &text, &length)) {
+		return 0;
+	}
+	i = length >= 2u && text[0] == '0' && text[1] == 'x' ? 2u : 0u;
+	if (length == i || length - i > 16u) {
+		return 0;
+	}
+	for (; i < length; i++) {
+		uint8_t c = text[i];
+		uint32_t digit;
+
+		if (c >= '0' && c <= '9') {
+			digit = (uint32_t)(c - '0');
+		} else if (c >= 'a' && c <= 'f') {
+			digit = (uint32_t)(c - 'a') + 10u;
+		} else if (c >= 'A' && c <= 'F') {
+			digit = (uint32_t)(c - 'A') + 10u;
+		} else {
+			return 0;
+		}
+		value = (value << 4) | digit;
+	}
+	*out = value;
+	return 1;
+}
+
+/* "widthxheight", in decimal. */
+static int scan_size(struct fdt_scan *s, uint32_t *width, uint32_t *height)
+{
+	const uint8_t *text;
+	uint32_t length;
+	uint32_t i;
+
+	if (!scan_token(s, &text, &length)) {
+		return 0;
+	}
+	for (i = 0; i < length && text[i] != 'x'; i++) {
+		;
+	}
+	return i < length && parse_decimal(text, i, width) &&
+	       parse_decimal(text + i + 1u, length - i - 1u, height);
+}
+
+/*
+ * What follows "FB0", to the end of the text it is given:
+ * "disp <n> max-fb <n> <width>x<height> stride <n> base <address>".
+ * 1 if read, else -1 and fb->refusal says why.
+ */
+static int scan_statement(struct fdt_scan *s, struct fdt_framebuffer *fb)
+{
+	uint32_t number;
+	uint64_t depth;
+
+	if (!scan_word(s, "disp") || !scan_decimal(s, &number) || !scan_word(s, "max-fb") ||
+	    !scan_decimal(s, &number) || !scan_size(s, &fb->width, &fb->height) ||
+	    !scan_word(s, "stride") || !scan_decimal(s, &fb->stride) || !scan_word(s, "base") ||
+	    !scan_hex(s, &fb->base)) {
+		return -1;
+	}
+	while (s->p < s->end && is_blank(*s->p)) {
+		s->p++;
+	}
+	if (s->p != s->end || fb->width == 0u || fb->height == 0u || fb->stride == 0u ||
+	    fb->stride % fb->width != 0u) {
+		return -1;
+	}
+	depth = (uint64_t)fb->stride * 8u / fb->width;
+	if (depth != 16u && depth != 32u) {
+		fb->refusal = "a depth the loader does not hand to the kernel";
+		return -1;
+	}
+	fb->depth = (uint32_t)depth;
+	return 1;
+}
+
+/* A 32-bit little-endian number, as the headers of the log hold them. */
+static uint32_t read_le32(const uint8_t *p)
+{
+	return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
+}
+
+/*
+ * The 12 bytes that open a record of the log: the time in microseconds, the
+ * flags, then 0x00010000, each little-endian (docs/facts.md, "The log of the
+ * bootloader"). The text of the record follows, up to the next record's.
+ */
+static int log_record_header(const uint8_t *p, const uint8_t *end)
+{
+	if (end < p + FDT_LOG_RECORD || p[5] != 0u || p[7] != 0u || p[8] != 0u || p[9] != 0u ||
+	    p[10] != 1u || p[11] != 0u) {
+		return 0;
+	}
+	return 1;
+}
+
+/*
+ * What follows "FB0" in a record that starts with it, to the next record:
+ * "disp <n> max-fb <n> <width>x<height> stride <n> base <address>".
+ * The next record is looked for up to log_end: the line the scanner was
+ * given ends inside its header, which holds bytes 0. 1 if read, else -1 and
+ * fb->refusal says why. *next is the next record. statement is the record's
+ * first byte, so its header lies FDT_LOG_RECORD bytes before it; the next
+ * record's time cannot be less than its own.
+ */
+static int scan_record(struct fdt_scan *s, const uint8_t *statement, const uint8_t *log_end,
+		       struct fdt_framebuffer *fb, const uint8_t **next)
+{
+	/* The next record is looked for from where the scanner is, "FB0" read, to
+	 * the end of the line or FDT_FB_STATEMENT_MAX bytes on. */
+	const uint8_t *limit =
+	    s->end < s->p + FDT_FB_STATEMENT_MAX ? s->end : s->p + FDT_FB_STATEMENT_MAX;
+	const uint8_t *p;
+	uint32_t time = read_le32(statement - FDT_LOG_RECORD);
+
+	for (p = s->p; p < limit; p++) {
+		if (log_record_header(p, log_end) && read_le32(p) >= time) {
+			break;
+		}
+	}
+	if (p == limit) {
+		fb->refusal = "no record of the log follows the statement";
+		*next = limit; /* what was searched is left for the report */
+		return -1;
+	}
+	*next = p;
+	s->end = p;
+	return scan_statement(s, fb);
+}
+
+/* Keeps the statement for the report: its bytes from the first to the end of
+ * its line, as they are. */
+static void keep_statement(struct fdt_framebuffer *out, const uint8_t *statement,
+			   const uint8_t *end, uint32_t at)
+{
+	uint32_t i;
+
+	out->at = at;
+	for (i = 0; i < FDT_FB_STATEMENT_MAX && statement + i < end; i++) {
+		out->statement[i] = statement[i];
+	}
+	out->statement[i] = 0;
+}
+
+int fdt_fb_from_log(const uint8_t *log, uint32_t size, struct fdt_framebuffer *out)
+{
+	const uint8_t *log_end = log + size;
+	const uint8_t *p = log;
+	int result = 0;
+
+	out->status = FDT_FB_NONE;
+	out->refusal = "the log of the bootloader states no framebuffer";
+	out->base = 0;
+	out->width = out->height = out->stride = out->depth = 0;
+	out->statement[0] = 0;
+	out->at = 0;
+	while (p < log_end && result == 0) {
+		struct fdt_scan line;
+		const uint8_t *next;
+		const uint8_t *text;
+		const uint8_t *end = p;
+		uint32_t length;
+
+		/* A byte 0 or a newline ends a line: the headers hold zeros, so the
+		 * text of a record is a line of its own. */
+		while (end < log_end && *end != '\n' && *end != '\0') {
+			end++;
+		}
+		line.p = p;
+		line.end = end;
+		/* A carriage return before the end of the line is not part of it. */
+		while (line.end > line.p && line.end[-1] == '\r') {
+			line.end--;
+		}
+		while (result == 0 && scan_token(&line, &text, &length)) {
+			if (!token_is(text, length, "FB0") || text < log + FDT_LOG_RECORD ||
+			    !log_record_header(text - FDT_LOG_RECORD, log_end)) {
+				continue; /* not the start of a record */
+			}
+			/* What the statement says so far is left in *out when it cannot be
+			 * read to its end. */
+			out->refusal = "a line FB0 the loader cannot read";
+			out->base = 0;
+			out->width = out->height = out->stride = out->depth = 0;
+			result = scan_record(&line, text, log_end, out, &next);
+			out->status = result > 0 ? FDT_FB_OK : FDT_FB_REFUSED;
+			keep_statement(out, text, next, (uint32_t)(text - log));
+		}
+		p = end < log_end ? end + 1u : log_end;
+	}
+	return result;
+}
+
+int fdt_bootloader_log(const struct fdt *fdt, struct fdt_region *out, const char **refusal)
+{
+	struct fdt_region banks[FDT_MAX_BANKS];
+	struct fdt_prop log;
+	uint64_t first = 0;
+	uint64_t top = 0;
+	uint32_t offset;
+	int nbanks;
+	int node;
+	int i;
+
+	*refusal = "the tree has no /chosen/log";
+	if (fdt == 0 || (node = fdt_path(fdt, "/chosen")) < 0 ||
+	    fdt_prop(fdt, node, "log", &log) == 0) {
+		return 0;
+	}
+	*refusal = "/chosen/log is not two 32-bit numbers";
+	if (log.len != 8) {
+		return 0;
+	}
+	offset = prop_offset(fdt, &log);
+	out->start = read_cells(fdt, offset, 1u);
+	out->size = read_cells(fdt, offset + 4u, 1u);
+	*refusal = "/chosen/log is empty, longer than the reader scans, or wraps";
+	if (out->size == 0u || out->size > FDT_LOG_MAX || out->start + out->size < out->start) {
+		return 0;
+	}
+	*refusal = "/chosen/log is not within the RAM of the tree";
+	nbanks = fdt_memory_banks(fdt, banks, FDT_MAX_BANKS);
+	if (nbanks <= 0 || nbanks == FDT_MAX_BANKS) {
+		return 0;
+	}
+	first = top = banks[0].start + banks[0].size;
+	for (i = 0; i < nbanks; i++) {
+		if (banks[i].start < first) {
+			first = banks[i].start;
+		}
+		if (banks[i].start + banks[i].size > top) {
+			top = banks[i].start + banks[i].size;
+		}
+	}
+	return out->start >= first && out->start + out->size <= top;
+}
+
+int fdt_framebuffer_placed(struct fdt_framebuffer *fb, uint64_t ram_end,
+			   const struct fdt_withheld *withheld)
+{
+	uint64_t fb_end = fb->base + (uint64_t)fb->height * fb->stride;
+	int count =
+	    withheld->count > 0 && withheld->count <= FDT_MAX_WITHHELD ? withheld->count : 0;
+	int i;
+
+	fb->refusal = "its address is not a multiple of four";
+	if ((fb->base & 3u) != 0u) {
+		return 0;
+	}
+	fb->refusal = "its size does not fit in memory";
+	if (fb_end < fb->base) {
+		return 0;
+	}
+	/* Above the window the kernel is given: nothing of the kernel's goes there. */
+	if (fb->base >= ram_end) {
+		return 1;
+	}
+	for (i = 0; i < count; i++) {
+		const struct fdt_region *range = &withheld->ranges[i];
+
+		if (fb->base >= range->start && fb_end <= range->start + range->size) {
+			return 1;
+		}
+	}
+	fb->refusal = "memory the kernel would allocate";
+	return 0;
+}
+
+void fdt_framebuffer_in(const uint8_t *log, uint32_t size, uint64_t ram_end,
+			const struct fdt_withheld *withheld, struct fdt_framebuffer *out)
+{
+	if (fdt_fb_from_log(log, size, out) <= 0) {
+		return;
+	}
+	out->status =
+	    fdt_framebuffer_placed(out, ram_end, withheld) != 0 ? FDT_FB_OK : FDT_FB_REFUSED;
+}
+
+void fdt_framebuffer(const struct fdt *fdt, uint64_t ram_end, const struct fdt_withheld *withheld,
+		     struct fdt_framebuffer *out)
+{
+	struct fdt_region log;
+
+	out->status = FDT_FB_NONE;
+	out->refusal = "the tree has no /chosen/log";
+	if (!fdt_bootloader_log(fdt, &log, &out->refusal)) {
+		return;
+	}
+	fdt_framebuffer_in((const uint8_t *)(uintptr_t)log.start, (uint32_t)log.size, ram_end,
+			   withheld, out);
+}
+
+void fdt_framebuffer_report(const struct fdt_framebuffer *fb)
+{
+	uint32_t i;
+
+	pl011_puts(PL011_BASE, "fb:      ");
+	if (fb->status == FDT_FB_OK) {
+		pl011_put_hex(PL011_BASE, (uintptr_t)fb->base);
+		pl011_puts(PL011_BASE, " ");
+		report_decimal(fb->width);
+		pl011_putc(PL011_BASE, 'x');
+		report_decimal(fb->height);
+		pl011_putc(PL011_BASE, 'x');
+		report_decimal(fb->depth);
+		pl011_puts(PL011_BASE, ", stride ");
+		report_decimal(fb->stride);
+		pl011_puts(PL011_BASE, ", from the bootloader's log\n");
+		return;
+	}
+	if (fb->status == FDT_FB_REFUSED) {
+		pl011_puts(PL011_BASE, "refused");
+		if (fb->base != 0u) {
+			pl011_puts(PL011_BASE, " ");
+			report_range(
+			    &(struct fdt_region){fb->base, (uint64_t)fb->height * fb->stride});
+		}
+		pl011_puts(PL011_BASE, ": ");
+	} else {
+		pl011_puts(PL011_BASE, "none: ");
+	}
+	pl011_puts(PL011_BASE, fb->refusal);
+	if (fb->statement[0] != 0u) {
+		/* What the log holds, for the one who reads a refusal. */
+		pl011_puts(PL011_BASE, " at ");
+		pl011_put_hex(PL011_BASE, fb->at);
+		pl011_puts(PL011_BASE, ": \"");
+		for (i = 0; fb->statement[i] != 0u; i++) {
+			uint8_t c = fb->statement[i];
+
+			if (c >= 0x20u && c < 0x7fu) {
+				pl011_putc(PL011_BASE, (char)c);
+			} else {
+				/* A byte that is not text, as an escape. */
+				pl011_puts(PL011_BASE, "\\x");
+				pl011_putc(PL011_BASE, "0123456789abcdef"[c >> 4]);
+				pl011_putc(PL011_BASE, "0123456789abcdef"[c & 0xfu]);
+			}
+		}
+		pl011_putc(PL011_BASE, '"');
+	}
+	pl011_puts(PL011_BASE, "\n");
+}
+
 static void report_cells(const struct fdt *fdt, int node)
 {
 	if (node < 0) {
