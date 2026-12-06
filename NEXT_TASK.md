@@ -1,7 +1,9 @@
 # Mission DarwinTV, tâche 2 : de « XNU démarre sur le Pi 5 » à tvOS
 
-À coller telle quelle dans une nouvelle tâche Zcode, dans le dépôt `/Users/anthony/dev/darwinTV`.
-Écrit le 2026-12-06, après la première nuit sur le banc et l'enquête sur les autres portages.
+À faire lire à une nouvelle tâche Zcode dans le dépôt `/Users/anthony/dev/darwinTV` (« lis
+NEXT_TASK.md à la racine et exécute cette mission »), ou à coller tel quel.
+Écrit le 2026-12-06 après la première nuit sur le banc et l'enquête sur les autres portages ;
+mis à jour le même jour à 09:20 (la carte à nous dans le Pi 5, le Forgejo, l'entrée série).
 
 ---
 
@@ -19,7 +21,8 @@ Tu me parles en français ; le code, les commits et la documentation du dépôt 
 4. `docs/research/2026-12-06-comparable-projects.md`, puis les trois notes du même jour
    (`…-ios-sweet-notes.md`, `…-xnu-on-pi-pi5-notes.md`, `…-hakios-unixnu-notes.md`).
 5. `docs/decisions/0010-port-from-the-ecosystem.md` : la décision qui change la méthode.
-6. `docs/ipsw.md` et `HIL_JOURNAL.md` (l'entrée du 2026-12-05, 23:20).
+6. `docs/ipsw.md` et `HIL_JOURNAL.md` (les entrées du 2026-12-05 23:20 et du 2026-12-06 : la
+   nuit sur le banc, la carte à nous, son premier boot).
 7. `hil_tools/README.md` avant la première commande sur le banc.
 
 ## 2. Point de départ (vérifie-le avec `git log` et `make check`, ne le récite pas)
@@ -50,39 +53,44 @@ Tu me parles en français ; le code, les commits et la documentation du dépôt 
 - Artefacts figés dans `build/xnu-pi5/` (noyaux `kernel.release.bcm2712.step1` à `step4`,
   `payload.step4b.bin`, `loader8.step2c-0x80000.img`, `stub-payload.bin`, `probe-payload.bin`) et
   captures UART dans `logs/` (gitignorés).
-- Une carte microSD à nous est dans le Pi 5 depuis la matinée du 2026-12-06, à la place de la
-  carte NasPi (16 Go, `HIL_JOURNAL.md`, entrées de 08:10 et de 09:09) : `p1` FAT32 « BOOT » avec
-  le chargeur à `0x80000`, le payload du premier boot XNU, le DTB, `config.txt`
-  (`configs/pi5/config-sdcard.txt`), quatre payloads en réserve et le VideoCore dans un
-  sous-dossier ; `p2` HFS+ « TVOS », vide, pour la racine. Son premier boot est prouvé (09:09) :
-  le même que le boot réseau, 46 s plus tard, le temps que le réseau échoue. Lis l'UART au début
-  pour confirmer quelle carte est en place. `hil-power off` prend `--wait-sd 0`, et la règle
-  « jamais `rpi-eeprom-update` » reste.
-- Banc au départ (vérifié le 2026-12-06 à 07:40) : prise coupée (alias et MAC vérifiés), PiKVM
-  allumé, service DHCP + TFTP désinstallé, OS du NAS non joignable (Pi 5 éteint). La racine TFTP
-  du PiKVM contient encore quatre fichiers périmés du 2026-12-06 01:17 (`bcm2712-rpi-5-b.dtb`,
-  `config.txt`, `kernel8.img`, `payload.bin`) : inoffensifs tant que le service n'est pas
-  installé, et aucun outil ne vide cette racine (à écrire : `hil-deploy --empty`, avec un test).
-  Au boot précédent du NAS, l'arrêt propre n'a pas été confirmé sur l'UART : lire
-  `journalctl -b -1` sur le NAS à la première occasion (lecture seule).
+- **Deux cartes existent, et je les bouge moi-même.** Dans le Pi 5 depuis la matinée du
+  2026-12-06 : la nôtre (16 Go, `HIL_JOURNAL.md`, entrées de 08:10 et 09:09 ;
+  `configs/pi5/SD_CARD_README.txt`) : `p1` FAT32 « BOOT » avec le chargeur à `0x80000`, le
+  payload du premier boot XNU, le DTB, `config.txt` (`configs/pi5/config-sdcard.txt`), quatre
+  payloads en réserve et le VideoCore (`start4.elf`, `fixup4.dat`) dans un sous-dossier ;
+  `p2` HFS+ « TVOS », vide, pour la racine. Son premier boot est prouvé (09:09) : le même que le
+  boot réseau, 46 s plus tard. Elle ne se réécrit que lorsqu'elle est dans le lecteur du Mac :
+  pour itérer, passe par TFTP. Hors du Pi 5, rangée par moi : la carte NasPi, l'OS de mon NAS.
+  Lis l'UART au début pour savoir quelle carte est en place ; avec la nôtre, `hil-power off`
+  prend `--wait-sd 0`.
+- Banc au départ (vérifié le 2026-12-06 à 09:13) : prise coupée (alias et MAC vérifiés), PiKVM
+  allumé, service DHCP + TFTP désinstallé, Pi 5 éteint. La racine TFTP du PiKVM contient encore
+  quatre fichiers périmés du 2026-12-06 01:17 (`bcm2712-rpi-5-b.dtb`, `config.txt`,
+  `kernel8.img`, `payload.bin`) : inoffensifs tant que le service n'est pas installé, et aucun
+  outil ne vide cette racine (à écrire : `hil-deploy --empty`, avec un test).
+  Le fil d'entrée série du connecteur debug (TX de l'adaptateur vers RX du Pi 5) : je le branche,
+  ou il l'est déjà ; à vérifier en me demandant. Le mot de passe de l'API du PiKVM est faible et
+  je m'en fiche (banc local) : ne le signale plus.
 - Environnement : `./scripts/bootstrap.sh && source .venv/bin/activate && make check` doit passer
   avant que tu changes quoi que ce soit.
 
 ## 3. Le travail, par étapes (dans cet ordre ; ne saute pas une étape sans me le dire)
 
-**A0. Le chargeur, avant le noyau.** Deux défauts relevés dans les notes de xnu-on-pi :
-(1) Q39 : le chargeur affiche la réservation du firmware `0x3fd23240+0x37` et donne quand même au
-noyau une plage qui va jusqu'à `0x3f400000` ; `usable_ram_end()` (`bootloader/src/boot.c`) et
-`fdt_report()` (`fdt.c`) ne lisent pas les enfants de `/reserved-memory` avec les mêmes cellules
-par défaut. Reproduire sous QEMU avec un arbre synthétique, ajouter un test, corriger, un boot
-par TFTP.
+**A0. Le chargeur et le harnais, avant le noyau.** Trois travaux :
+(1) Q39 : le chargeur affiche une réservation du firmware (`0x3fd23240+0x37` par TFTP,
+`0x3fd233a0+0x37` depuis la carte : son adresse bouge avec le mode de boot) et donne quand même
+au noyau une plage qui va jusqu'au bout de la banque ; `usable_ram_end()`
+(`bootloader/src/boot.c`) et `fdt_report()` (`fdt.c`) ne lisent pas les enfants de
+`/reserved-memory` avec les mêmes cellules par défaut. Reproduire sous QEMU avec un arbre
+synthétique, ajouter un test, corriger, un boot sur le banc.
 (2) Préparer les CPU secondaires et les interruptions côté chargeur, comme la référence :
 tester le « park » par Affinity1, lire la méthode PSCI et le `reg` des CPU dans l'arbre du
 firmware, prendre l'INTID de l'UART dans cet arbre, additionner les banques de `/memory` et
 afficher le total. Dans le même temps, la racine TFTP se vide avec un `hil-deploy --empty`
 accompagné de son test.
-(3) L'entrée série (Q38), côté logiciel : Anthony branche le fil TX de l'adaptateur sur la
-broche RX du connecteur debug (UART10). La capture ouvre le port en exclusif sur le PiKVM
+(3) L'entrée série (Q38), côté logiciel : je branche le fil TX de l'adaptateur USB-TTL sur la
+broche RX du connecteur debug (UART10, pas le GPIO : notre noyau ne conduit que cette console).
+La capture ouvre le port en exclusif sur le PiKVM
 (`hilkit/uart.py`), c'est donc elle qui doit écrire : ajoute à `hil-uart` un `--send TEXT --at SEC`
 (écrit TEXT sur le port SEC secondes après le début de la capture, `\r` traduit), avec un test,
 et documente-le dans `hil_tools/README.md`. Vérifie d'abord l'adaptateur en boucle (son TX sur
@@ -94,8 +102,8 @@ ligne, sur la carte et pas sous QEMU ; ios-sweet a eu exactement ce symptôme et
 alignant `sp` sur 16 octets à l'entrée de son init (`tools/sweet-init.S`, « QEMU does not
 check ») ; notre `tools/init/dtv_start.S` appelle `main` avec le `sp` laissé par le noyau.
 Donc : les mêmes quatre instructions dans `dtv_start.S` (garder le `sp` d'origine dans un
-registre pour lire `argc`/`argv`), un boot QEMU de régression, puis un boot par TFTP. Si ça ne
-suffit pas : instrumenter le runtime de `tools/init` (une ligne de plus par boot), lire
+registre pour lire `argc`/`argv`), un boot QEMU de régression, puis un boot sur le banc par TFTP.
+Si ça ne suffit pas : instrumenter le runtime de `tools/init` (une ligne de plus par boot), lire
 `bsd/kern/kern_exit.c`. Critère : `dtv# ` sur le port série du Pi 5 ; `ls`/`fork` dès que
 l'entrée série existe (Q38).
 
@@ -134,10 +142,13 @@ le moindre état local.
 **D. La mémoire et le stockage.** Donner la banque haute de 3 Gio au noyau (Q37 : la référence
 xnu-on-pi ne la donne pas non plus, c'est à nous de la résoudre) ; SDHCI pour la
 microSD (SPI 273, `sdhci-brcmstb.c`, `docs/research/2026-12-06-pi5-storage-pcie-rp1.md`) ; la
-racine tvOS sur une carte à nous.
+racine tvOS sur `p2` (« TVOS ») de notre carte, remplie quand je l'ai mise dans le lecteur du Mac.
 
 **E. L'affichage, puis PineBoard.** Un tampon d'image par la mailbox du firmware, puis
 IOSurface/IOMobileFramebuffer en rendu logiciel ; les événements HID ; lancer `PineBoard.app`.
+La mailbox demande le VideoCore : `start4.elf` et `fixup4.dat` sont dans `vc-firmware/` de notre
+carte ; copiés à la racine ils sont chargés au boot (framebuffer disponible, moins de mémoire
+pour le noyau, boot non testé par nous).
 
 Critère de fin de mission : l'écran d'accueil de tvOS sur la sortie HDMI du Pi 5, capturé par le
 banc. Si tu n'y arrives pas, un état honnête, documenté et committé vaut mieux qu'un écran noir :
@@ -153,17 +164,19 @@ Pré-autorisé, sans me demander :
 - **Pi 4 PiKVM** : pose d'une clé SSH, outils, lecture du port série, captures HDMI,
   configuration statique de `eth0`, un service dnsmasq DHCP + TFTP lié à `eth0` uniquement.
 - **Prise Kasa « Piscine projecteur »** du Pi 5 (et aucune autre prise).
-- **Sur le Pi 5, par SSH** : lecture d'informations, `rpi-eeprom-config` en lecture, arrêt propre
-  (`poweroff`).
+- **Notre carte DarwinTV** (16 Go : « BOOT » et « TVOS ») : la réécrire quand je l'ai mise dans
+  le lecteur du Mac (la préparer, la formater, y mettre payloads et racine).
+- **Sur un OS du Pi 5, par SSH** (celui de la carte NasPi si elle est revenue) : lecture
+  d'informations, `rpi-eeprom-config` en lecture, arrêt propre (`poweroff`).
 - **Dépôt local** : branche dédiée, commits signés (`git commit -s`), `HIL_JOURNAL.md`, et
   pousse sur mon Forgejo privé (remote `forgejo`).
 
-Arrête-toi et demande-moi (obligatoire) : réécrire ou repartitionner la carte SD du Pi 5 (`dd`
-compris : elle contient l'OS NasPi et les services du NAS) ; toute écriture EEPROM, y compris
-`rpi-eeprom-update` et revenir à `0xf461` ; fuses OTP ; tensions PMIC ou overclocking ; modifier
-la box ou une autre machine du LAN ; toucher aux services du NAS ; piloter une autre prise ;
-brancher ou débrancher un câble, une carte (décisions physiques : c'est moi qui bouge le matériel) ;
-créer un compte en ligne ; pousser du code vers un dépôt qui n'est pas le mien.
+Arrête-toi et demande-moi (obligatoire) : toucher à la carte NasPi (la réécrire, la
+repartitionner, `dd` compris : c'est l'OS et les services de mon NAS) ; toucher aux services du
+NAS ; toute écriture EEPROM, y compris `rpi-eeprom-update` et revenir à `0xf461` ; fuses OTP ;
+tensions PMIC ou overclocking ; modifier la box ou une autre machine du LAN ; piloter une autre
+prise ; brancher ou débrancher un câble, une carte (décisions physiques : c'est moi qui bouge le
+matériel) ; créer un compte en ligne ; pousser du code vers un dépôt qui n'est pas le mien.
 
 Règles du harnais : quatre outils non interactifs dans `./hil_tools/` (`hil-power`, `hil-uart`,
 `hil-screen`, `hil-deploy`) ; aucun secret ni adresse dans un script commité (tout vient de
@@ -172,11 +185,13 @@ est lancé au moins 4 s avant d'agir sur la prise ; un cycle coupe au moins 3 s 
 vérifie l'alias et la MAC de la prise.
 
 État neutre du banc en fin de travail, chaque fois : le service DHCP + TFTP est désinstallé
-(`./hil_tools/hil setup --uninstall`), la racine TFTP ne sert plus aucun `kernel8.img` ni armstub,
-le dernier boot a montré le NAS OS démarrer (`NasPi login:`) ou le Pi 5 est éteint proprement, et
-la prise est coupée (`./hil_tools/hil-power off`). Ne lance jamais `rpi-eeprom-update -a` ni la
-mise à jour de firmware proposée par l'OS du NAS : le paquet installé est plus récent que le
-chargeur et flinguerait une nouvelle version.
+(`./hil_tools/hil setup --uninstall`), la racine TFTP ne contient plus aucun `kernel8.img` ni
+armstub, et la prise est coupée (`./hil_tools/hil-power off --wait-sd 0` avec notre carte dans
+le Pi 5). Si un jour la carte NasPi est revenue dans le Pi 5, l'ancienne règle s'applique de
+nouveau : un `poweroff` propre du NAS avant de couper, et un dernier boot qui montre
+`NasPi login:`. Ne lance jamais `rpi-eeprom-update -a` ni la mise à jour de firmware proposée
+par l'OS du NAS : le paquet installé est plus récent que le chargeur et flinguerait une nouvelle
+version.
 
 ## 5. Méthode
 
@@ -202,7 +217,8 @@ chargeur et flinguerait une nouvelle version.
   de committer, et ne confie le banc (une ressource exclusive) qu'à un seul agent à la fois, toi
   seul coordonnant. Les constructions complètes de XNU (1,5 min) et les boots ne se font pas en
   boucle sans raison.
-- **Fin de mission** : banc neutre (ci-dessus), `make check` vert, tout committé, Pi 5 éteint.
+- **Fin de mission** : banc neutre (ci-dessus), `make check` vert, tout committé et poussé sur
+  `forgejo`, Pi 5 éteint.
 
 ## 6. Rapport final
 
