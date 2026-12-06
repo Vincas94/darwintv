@@ -36,7 +36,7 @@ from what is assumed, and lists what is blocked on hardware.
 | tvOS root image | not built | `tools/rootfs/README.md` is the plan; `scripts/make-rootfs.sh` exits 2; the system volume of tvOS 16.6 is APFS, so its files are to be copied into an HFS+ root (`docs/ipsw.md`) |
 | Pi 5 network boot | **verified on hardware** | DHCP at +15.8 s with the PXE vendor option, then TFTP from the PiKVM: 10 MB in 2.94 s (`docs/network-boot.md`) |
 | TFTP DTB | fetched from a pinned firmware commit | `make fetch-dtb`; `raspberrypi/firmware` `d38af811`, blob `8a2e69fd…` |
-| Hardware facts | catalogued with confidence | `docs/facts.md`: the bench unit has its own table, filled on 2026-12-05 and 2026-12-06 |
+| Hardware facts | catalogued with confidence | `docs/facts.md`: the bench unit has its own table, filled on 2026-12-05 and 2026-12-06; the probe payload read the GIC, the SDHCI controller, the PCIe root complex and the AON GPIO on the board on 2026-12-06 at 10:16 (Q5 closed) |
 | Open research | listed | `docs/open-questions.md` |
 | The other ports of XNU | surveyed, cloned, decided | `docs/research/2026-12-06-comparable-projects.md` and three notes; `make refs` clones the references (ignored); ADR 0010 ports the patches of `ios-sweet` from `0035` |
 
@@ -48,8 +48,9 @@ from what is assumed, and lists what is blocked on hardware.
   runs over a reservation of the firmware: the loader prints `0x3fd23240+0x37` and still ends at
   `0x3f400000` (Q39).
 - No PRNG of the kernel, no interrupts for drivers, no secondary CPU, no entropy from the board.
-- The probe payload and the stub's `cpacr:` line have not run on the board.
-- No SDHCI, HFS+, framebuffer, HID or RP1 driver.
+- No SDHCI (the firmware leaves the slot powered, the SD clock disabled, nothing signalled:
+  `docs/facts.md`, "microSD controller as the firmware leaves it"), HFS+, framebuffer, HID or RP1
+  driver (the firmware leaves the PCIe link down: Q23).
 - No tvOS root image; `PineBoard` has never run.
 
 ## The bench

@@ -21,7 +21,7 @@ this journal.
 | EEPROM bootloader | `086b83e3`, 2026/05/26 16:01:25, `BUILD_TIMESTAMP=1779807685`; never to be updated (`rpi-eeprom-update` would flash a newer release) | factory/previous owner |
 | EEPROM config | `BOOT_UART=1`, `POWER_OFF_ON_HALT=0`, `BOOT_ORDER=0xf12` (upper slot; the lower one keeps `0xf461`): network first, then the SD card | 2026-12-05 23:33, the one EEPROM write |
 | SD card | the DarwinTV card (16 GB: FAT32 `BOOT` with the loader at `0x80000` and a known-good payload, empty HFS+ `TVOS`), put in the board by Anthony on 2026-12-06; the NAS card (NasPi) is out of the board | 2026-12-06 |
-| Power | off since 09:43:26, by the plug, `hil-power off --wait-sd 0` | 2026-12-06 |
+| Power | off since 10:16:37, by the plug, `hil-power off --wait-sd 0` | 2026-12-06 |
 
 ## Experiments
 
@@ -656,6 +656,72 @@ same change.
 **The bench as it was left (10:08).** Plug off (alias and MAC verified, 10:07:18); `/srv/tftp`
 empty (`hil-deploy --empty`); `darwintv-netboot.service` inactive, not found.
 
+### 2026-12-06, 10:15 — the probe of the firmware's state on the Pi 5 (Q5 closed)
+
+**The run (`logs/uart_20261206-101548.log`, power on at 10:15:56.1).** `build/netboot/pi5-probe`:
+the loader as it was before it enabled FP/SIMD (`c4f66d4e…`) and the test stub built with
+`bootloader/test/probe.c`, which reads registers and writes none. `hil run`, by TFTP:
+
+| Time since power on | Event | Line |
+|---|---|---|
+| +17.583 s | firmware | `Loading 'payload.bin' to 0x00000000 offset 0x8000000` |
+| +18.526 s | loader | `DarwinTV loader`; `ram end: 0x000000003f400000` |
+| +18.633 s | stub | `DarwinTV test payload`; `cpacr: 0x0000000000300000` |
+| +18.665 s | handoff | `xnu layout: ok` |
+| +21.4 s | stub | `payload done` |
+
+Every read answered: no address of the probe hangs the bus. The HDMI capture of the run shows
+no signal.
+
+**Processor.** `CurrentEL` `0x4` (EL2), `MPIDR_EL1` `0x81000000` (Affinity1 is 0 on the boot
+CPU), `SCTLR_EL1` `0x30d00800` (MMU and caches off; `SA0` and `SA` set), `CNTKCTL_EL1` 0,
+`CNTV_CTL_EL0` 0. The stub's `cpacr:` line reads `0x300000`: the loader's enable of FP/SIMD is
+in place at the handoff, as it has been since the first kernel boot. That is a measurement, not
+a deduction.
+
+**GIC (Q5).** `GICD_PIDR2` `0x2b`: GICv2. `GICD_TYPER` `0xfc69`: 320 interrupts, 4 CPU interfaces,
+the Security Extensions. `GICD_IIDR` `0x0200143b`, `GICC_IIDR` `0x0202143b`. The firmware leaves
+the distributor disabled (`GICD_CTLR` 0) with the 16 SGIs enabled (`GICD_ISENABLER[0]` `0xffff`),
+the CPU interface disabled too (`GICC_CTLR` `0x60`), and `GICD_ICFGR[2]` to `[19]` at
+`0x55555555`: SPIs 32 to 287 edge-triggered. The kernel's own line at boot ("up to 320 interrupts,
+4 CPU interfaces, security extensions 1") says the same numbers.
+
+**microSD controller (`0x10_00fff000`, Q16).** With the DarwinTV card in the slot:
+`SDHCI_CAPABILITIES` `0x55eec832`, `SDHCI_CAPABILITIES_1` `0x8000a527`, `SDHCI_PRESENT_STATE`
+`0x1fff0000`, `SDHCI_HOST_CONTROL` `0x2`, `SDHCI_POWER_CONTROL` `0xf`, `SDHCI_CLOCK_CONTROL`
+`0x207`, `SDHCI_INT_STATUS` `0x01008002`, `SDHCI_INT_ENABLE` `0x77ff003f`,
+`SDHCI_SIGNAL_ENABLE` 0, `SDHCI_HOST_CONTROL2` 0, `SDHCI_HOST_VERSION` `0x1002`;
+`SDIO_CFG_CTRL` `0x40003c03`, `SDIO_CFG_SD_PIN_SEL` 0, `SDIO_CFG_MAX_50MHZ_MODE` 0,
+`SDIO_CFG_CQ_CAPABILITY` 0. By the standard register map: the bus is powered (3.3 V selected),
+4-bit selected, the internal clock runs, the SD clock is off, and no interrupt leaves the host.
+The firmware has powered the slot and left the card's clock off: a driver does not inherit a
+card that is ready.
+
+**PCIe 2 (`0x10_00120000`, Q23).** `PCIE_MISC_PCIE_STATUS` `0x1e080`, `PCIE_MISC_REVISION`
+`0x500`, `PCIE_MISC_MISC_CTRL` `0xa8003000`, `PCIE_MISC_PCIE_CTRL` 0, `PCIE_HARD_DEBUG`
+`0x200080`, `RGR1_SW_INIT_1` `0xdeaddead`; rescal at `0x10_00119500`: START 0, STATUS 0; SW_INIT
+at `0x10_01504318`: STATUS of banks 0 and 1 zero. Windows: outbound 0 from PCIe `0x80000000` to
+CPU `0x1c_00000000`, 1 GiB; outbound 1 not usable; inbound BAR 1 open with no size, BAR 2 64 GiB
+from PCIe `0x0` to CPU `0x0`, BAR 3 closed. Read with Linux v6.12 `pcie-brcmstb.c`, fetched for
+this entry: the controller is in root complex mode, and the link is **down** (`DL_ACTIVE` and
+`PHYLINKUP` clear, `PERSTB` clear). The windows are not those Linux programs (the note gives
+them: PCIe `0x0` to CPU `0x1f_00000000`, PCIe `0x4_00000000` to CPU `0x1c_00000000`). So RP1 is
+not reachable until a driver brings it up, as `pcie-brcmstb.c` does; the USB, Ethernet and GPIO
+of the board wait for it.
+
+**AON GPIO (`0x10_7d517c00`).** Bank 0: `GIO_DATA` `0x6257`, `GIO_IODIR` `0x1fde3`, `GIO_EC`,
+`GIO_MASK` and `GIO_LEVEL` `0x1000`, `GIO_STAT` `0x2017`, `GIO_ODEN` and `GIO_EI` 0. Bank 1:
+`GIO_DATA`, `GIO_IODIR` and `GIO_STAT` `0x3f`, the rest 0. Raw values, for the day a driver
+touches them.
+
+**What it settles.** Q5 is closed. Q16 and Q23 have the state the firmware leaves: both
+drivers start from a controller at rest, not from one ready to use. The rows are in
+`docs/facts.md`, from "What the read-only probe read on the Pi 5" to "PCIe 2 as the firmware
+leaves it".
+
+**The bench as it was left (10:16).** Plug off (alias and MAC verified, 10:16:37); `/srv/tftp`
+empty (`hil-deploy --empty`); `darwintv-netboot.service` inactive, not found.
+
 ## Dead ends (do not retry)
 
 | Idea | Why not |
@@ -680,6 +746,11 @@ empty (`hil-deploy --empty`); `darwintv-netboot.service` inactive, not found.
 | Read a GIC Distributor register with the QEMU monitor (`xp`) | Crashes QEMU 11.1.0 in `gic_dist_readb`. |
 | End a wait on the bare word `FAULT` in the kernel's log | The kernel's own line `mapping deprecated VM_PAGER_FREEZER_DEFAULT to ...` contains it; the wait ended after 2 s, before the boot did. Anchor the pattern (`^FAULT`) or wait for a line of the result. |
 | A `BCM2712` kernel that does not declare `__ARM_PAN_AVAILABLE__` | On a core that enforces PAN (Cortex-A76; QEMU's model) the first syscall of process 1 never returns. Declared by patch 0030. |
+| Read a UART capture with a plain `grep` | The capture carries bytes that are not UTF-8, and the pattern answers nothing: `LC_ALL=C grep -a`. |
+| Commit with the pre-commit hook while other workers edit the tree | pre-commit puts every unstaged file aside for the time of its hooks, and a build or a test of another worker then sees HEAD: run `pre-commit run --files` on your own files, then `git commit --no-verify -s`. |
+| Wait for the prompt `dtv# ` to judge a boot | The prompt has no end of line: it reaches the capture with the next flush, 13 s later in a 60 s capture. Type a command and wait for its line. |
+| Read the `+rel` column of a capture as a time since power-on | It counts from the start of the capture, and power-on comes about 5 s later: the `boot +s` of the summary is the figure to quote. |
+| Judge a typed text by `--expect` alone | The console of the kernel echoes what was typed, so the text comes back even when no program answers: expect a line only the program prints (`argv[2] = on`, `5 children exited`). |
 
 ## Open questions raised on the bench
 
