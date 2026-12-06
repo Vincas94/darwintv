@@ -33,7 +33,6 @@ fact to `docs/facts.md` with a confidence level and close the item here.
 | Q17 | Does the firmware framebuffer mailbox path work under XNU? | The tvOS UI needs a framebuffer | Mailbox `FB_ALLOCATE`/`FB_GET_INFO`; test a solid color |
 | Q18 | What is the exact `/product` identity of `AppleTV5,3`? | `MobileGestalt`/`PineBoard` need it | Extract `DeviceTree.j42dap.im4p`, decompress the ADT, read `/product` **2026-12-06: the records of `DeviceTree.j42dap.im4p` are decoded (`docs/ipsw.md`): `target-type` `J42d`, `target-sub-type` `J42dAP`, `compatible` `J42dAP`, `AppleTV5,3`, `AppleARM`, `model` `AppleTV5,3`; `board-id` and `chip-id` are empty in the file (`0x34` and `0x7000` per `Restore.plist`). `/product` is not in the file: it is built at boot.** |
 | Q37 | How is the upper bank of the Pi 5 (`0x40000000+0xc0000000`) given to the kernel? | tvOS and its shared cache need more than the 964 MiB the kernel has now | Read how `xnu-on-pi` describes the memory of a 4 GB Pi 5 (the notes of 2026-12-06); then the memory properties of the ADT and a boot that prints two banks on the bench **2026-12-06:** xnu-on-pi does not solve it: its loader gives XNU one contiguous range too and only counts the upper bank in `memSizeActual` (`docs/research/2026-12-06-xnu-on-pi-pi5-notes.md`, section 2). This one is ours to solve. |
-| Q38 | Can the bench type into the Pi 5's console? | The shell needs serial input; the harness only listens, as far as its code shows | Check the wiring of the debug connector (the Pi's RX line), then send bytes through the PiKVM's serial port and read the echo on the Pi |
 | Q39 | Why does the loader print the reservation `0x3fd23240+0x37` and still hand XNU a range that ends at `0x3f400000`? | The kernel may allocate the 55 bytes the firmware reserved there (`ram end` should stop at `0x3fd23240`) | `usable_ram_end()` (`bootloader/src/boot.c`) and `fdt_report()` (`fdt.c`) do not parse the `/reserved-memory` children alike: one defaults to two size cells, the other to the root's. Reproduce under QEMU with a synthetic tree that has a child above the kernel base, add a test, then one boot over TFTP |
 | Q40 | Does tvOS 16.6 reach its home screen on a Pi without Apple's activation, and what does its first setup ask? | `AGENTS.md` forbids activation circumvention; ios-sweet marks its device activated locally and that is not ported | Boot the tvOS userland under QEMU with the logs of `Setup.app`, `mobileactivationd` and `PineBoard`; write down what they ask; decide with Anthony before any local state is written |
 
@@ -66,6 +65,11 @@ history; it is how the next agent knows what was already tried.
   2026-12-06 at 09:41 by the entry point of `tools/init` (`dtv_start.S`, shared by `init.c`
   since); the shell `dtv# ` on the board at 09:43. See `docs/facts.md`, "Stack alignment
   check" and "Initial stack of a process", and `HIL_JOURNAL.md`, entry of 09:20.
+- **Q38 — can the bench type into the Pi 5's console?** Yes: the wire from the adapter's TX to
+  the RX pin was already in place, and `hil-uart --send TEXT --at SEC` types through the
+  capture (which holds the port). Closed on 2026-12-06 at 10:07: `dtv-fork` and `dtv-echo`
+  typed at the prompt ran on the board, the DUT's line 200 ms after the write. See
+  `docs/facts.md`, "Serial input of the bench", and `HIL_JOURNAL.md`, entry of 09:45.
 
 - **Q3 — Pi 5 RAM/revision:** first recorded as 8 GB, board revision `d04171` (rev 1.1, Sony UK):
   another unit than the bench. The bench unit measured on 2026-12-05 is `c04171`, rev 1.1,

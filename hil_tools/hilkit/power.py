@@ -83,7 +83,7 @@ def _tail_until(path: Path, rx: re.Pattern[str], timeout: float) -> bool:
                     fh.seek(0)  # file was rewritten
                 time.sleep(0.2)
                 continue
-            if rx.search(line):
+            if uart.is_uart_line(line) and rx.search(line):
                 return True
     return False
 

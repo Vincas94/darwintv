@@ -28,8 +28,8 @@ kernel hands a static executable a stack pointer aligned to eight bytes and chec
 alignment to sixteen (Q36, closed: the entry point of `tools/init` aligns it). Under QEMU
 `virt` the same kernel runs the same image to the prompt at boot +0.55 s. The kernel has one
 CPU, the timer's interrupt alone, no PRNG, 964 MiB of the board's 4 GB, and no driver for the
-SD card, HFS+, the display, HID or RP1; nothing has been typed into the shell of the board
-(Q38). No tvOS root exists; the IPSW of tvOS 16.6 is on
+SD card, HFS+, the display, HID or RP1; the bench types into the shell of the board
+(`hil-uart --send`, Q38 closed on 2026-12-06). No tvOS root exists; the IPSW of tvOS 16.6 is on
 the bench Mac (outside the repository, never committed), verified and inventoried
 (`docs/ipsw.md`): its system
 volume is APFS, so its files are to be copied into an HFS+ root of our own. The kernel series
@@ -78,6 +78,10 @@ run. What an agent must know before the first command:
 - `hil-uart` is started at least 4 s before the plug is acted on; `hil-power cycle` keeps the
   plug off for at least 3 s; `hil-power off` shuts the NAS OS down over SSH first, and needs
   `--wait-sd 0` when a DarwinTV image is running.
+- To type into the board: `hil run --settle 4 --wait-sd 0 --send 'dtv-fork\r' --at 52`, the
+  delay counting from the start of the capture (the prompt of the FAT image is at boot +40.6 s
+  over the network). The text typed is recorded as `>> sent` lines; `--expect` reads the lines
+  of the DUT only.
 - `./hil_tools/hil-deploy` with no argument deploys `build/netboot/darwintv`: always name the
   set (`./hil_tools/hil-deploy --help`).
 - Two cards exist. The NAS card (NasPi) must keep working: never run `rpi-eeprom-update` on that

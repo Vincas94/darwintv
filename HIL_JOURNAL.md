@@ -607,6 +607,55 @@ still hands XNU the 55 bytes the firmware reserved (Q39).
   01:17, and the two of this entry).
 - `darwintv-netboot.service`: inactive, not found (uninstalled by `hil setup --uninstall`).
 
+### 2026-12-06, 09:45–10:08 — the harness types into the Pi 5 (Q38 closed)
+
+**The root emptied (09:45).** `hil-deploy --empty`, new, run for the first time on the bench
+through a copy of the committed harness with the new `deploy.py` beside it: `/srv/tftp` holds
+nothing after it, and `hil-deploy status` shows an empty directory. The four stale files of the
+first night are gone.
+
+**The first write (10:01, `logs/uart_20261206-100156.log`).** `hil-uart --timeout 8 --send
+'hello\r' --at 3`, the Pi 5 off: the capture's own script on the PiKVM (Python 3.14.7) writes
+on the port it holds exclusively, and the Mac records `>> sent +3.005 6 bytes hello\r`: 5 ms
+after its time. Nothing receives it: the board is off.
+
+**The wire is in place (`logs/uart_20261206-100251.log`, power on at 10:02:59.0).** The
+payload of the FAT root again (`974110b7…`), the prompt `dtv# ` at boot +40.6 s, then
+
+| Time since power on | Event | Line |
+|---|---|---|
+| +39.894 s | XNU | `Darwin Kernel Version 22.6.0` |
+| +42.66 s | typed | `echo dtv-input-ok\r`: 18 bytes at capture +50.012 s |
+| +42.86 s | the board | `dtv# echo dtv-input-ok`: the console echoes what it read |
+| +42.86 s | the shell | `dtv-sh: no program echo in /bin or /sbin` |
+
+So the adapter's TX reaches the RX pin of the Pi 5: no wire was added today. The text came
+back 200 ms after the write, and the shell ran the line: it has no program named `echo` (ours
+is `dtv-echo`), which is the right answer to that line.
+
+**Commands typed at the prompt (`logs/uart_20261206-100557.log`, power on at 10:06:05.3).**
+`hil run` with `--send 'dtv-fork\r' --at 52 --send 'dtv-echo typed on the Pi 5\r' --at 57`:
+
+| Time since power on | Event | Line |
+|---|---|---|
+| +39.973 s | XNU | `Darwin Kernel Version 22.6.0` |
+| +44.70 s | typed | `dtv-fork\r`, 9 bytes at capture +52.050 s |
+| +44.90 s | the board | `dtv# dtv-fork`; `dtv-fork: parent, pid 14`, `child 0: pid 15, ppid 14` to `child 4`, `5 children exited with their numbers` |
+| +49.66 s | typed | `dtv-echo typed on the Pi 5\r`, 27 bytes at capture +57.059 s |
+| +49.86 s | the board | `dtv-echo: pid 20, argc 6`; `argv[0] = /bin/dtv-echo`, `argv[1] = typed` to `argv[5] = 5`; `envp[0] = HOME=/`, `envp[1] = PATH=/bin:/sbin` |
+
+The shell of the board forks, execs and passes arguments and environment to commands that
+come from the Mac: Q38 is closed, and with it the step A of `NEXT_TASK.md`.
+
+**What the two runs showed of the tool.** A text typed is written at its time, within 50 ms;
+the line of the DUT follows 200 ms later. `--expect` counts the DUT's lines only (the echo of
+the console is one), never the `>> sent` lines: two scans that read the log whole, the
+`--expect` of `hil run` and the power-down watch of `hil-power`, were narrowed to them in the
+same change.
+
+**The bench as it was left (10:08).** Plug off (alias and MAC verified, 10:07:18); `/srv/tftp`
+empty (`hil-deploy --empty`); `darwintv-netboot.service` inactive, not found.
+
 ## Dead ends (do not retry)
 
 | Idea | Why not |

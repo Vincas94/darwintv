@@ -7,12 +7,18 @@ events written by hil-power (logs/events.jsonl).
 
 Run it in the background and start it before acting on the plug: the capture is
 live once it prints ``@ready``.
+
+``--send TEXT --at SEC`` makes that same script type TEXT on the console SEC
+seconds after the start of its capture: it holds the port exclusively, so it is
+the only one that can write. Each text typed comes back as a ``SENT`` line,
+kept apart from the UART lines (never a marker, never a stop).
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import math
 import queue
 import re
 import shlex
@@ -20,7 +26,7 @@ import signal
 import subprocess
 import threading
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from pathlib import Path
 from typing import IO
 
@@ -37,14 +43,28 @@ from .config import (
 
 BAUD = 115200
 POWER_DOWN = re.compile(r"reboot: Power down")
+# The two-character escapes --send translates; any other backslash is typed as is.
+ESCAPES = {"r": "\r", "n": "\n", "\\": "\\"}
 
-# Runs on the PiKVM: python3 -u - <dev> <timeout>. Refuses to share the port.
+# Runs on the PiKVM: python3 -u - <dev> <timeout> [--send SEC HEX]... Refuses to
+# share the port. The source travels on stdin, so a schedule goes through argv:
+# SEC is the delay since t0, HEX the text to type. Kept to Python 3.8.
 REMOTE_CAPTURE = r"""
 import os
 import sys
 import time
 
 dev, timeout = sys.argv[1], float(sys.argv[2])
+
+# Texts to type, as (seconds since t0, bytes), the shortest delay first.
+sends = []
+rest = sys.argv[3:]
+while rest:
+    if len(rest) < 3 or rest[0] != "--send":
+        sys.exit("usage: python3 - <dev> <timeout> [--send SEC HEX]...")
+    sends.append((float(rest[1]), bytes.fromhex(rest[2])))
+    rest = rest[3:]
+sends.sort(key=lambda send: send[0])
 
 
 def holders():
@@ -89,6 +109,11 @@ last = t0
 try:
     while True:
         now = time.monotonic()
+        # Typed from this loop, which wakes at least every 0.2 s (the read timeout).
+        while sends and now - t0 >= sends[0][0]:
+            data = sends.pop(0)[1]
+            written = port.write(data)
+            print("SENT\t%.3f\t%d" % (time.monotonic() - t0, written), flush=True)
         left = timeout - (now - t0)
         if left <= 0:
             break
@@ -133,13 +158,64 @@ DEFAULT_MARKERS: list[tuple[str, str]] = [
 # Capture ends early on these unless --stop-on replaces the list.
 DEFAULT_STOP = [r"\bpanic\b", r"login:", r"reboot: Power down", r"\bFAULT\b", r"payload done"]
 
+# How a control character of a --send text is shown in the log and the summary.
+_SHOWN = {"\r": r"\r", "\n": r"\n", "\t": r"\t"}
+
+# A line of the log that records a text --send typed: the DUT did not say it.
+_TYPED = re.compile(r"^\[[0-9:.]+\] >> sent \+[\d. ]+ +\d+ bytes")
+
+
+def is_uart_line(line: str) -> bool:
+    """False for the line of a text the bench typed: a wait reads what the DUT said."""
+    return _TYPED.match(line) is None
+
+
+def translate(text: str) -> str:
+    """The escapes ``--send`` understands: ``\\r``, ``\\n`` and ``\\\\``; nothing else is one."""
+    return re.sub(r"\\(.)", lambda m: ESCAPES.get(m.group(1), m.group(0)), text)
+
+
+def sent_line(raw: str) -> tuple[float, int] | None:
+    """(seconds since t0, bytes) of a ``SENT<TAB><rel><TAB><nbytes>`` line, else None.
+
+    A UART line always starts with its timestamp, so it can never read as one.
+    """
+    word, tab, rest = raw.partition("\t")
+    if word != "SENT" or not tab:
+        return None
+    fields = rest.split("\t")
+    if len(fields) != 2:
+        return None
+    try:
+        return float(fields[0]), int(fields[1])
+    except ValueError:
+        return None
+
+
+def _visible(text: str) -> str:
+    """The text on one log line: control characters appear as escapes."""
+    out = []
+    for ch in text:
+        if ch in _SHOWN:
+            out.append(_SHOWN[ch])
+        elif ch.isprintable():
+            out.append(ch)
+        else:
+            out.append(f"\\x{ord(ch):02x}" if ord(ch) < 256 else f"\\u{ord(ch):04x}")
+    return "".join(out)
+
 
 class Tap:
     """A live serial capture running on the PiKVM."""
 
-    def __init__(self, cfg: dict[str, str], timeout: float) -> None:
+    def __init__(
+        self, cfg: dict[str, str], timeout: float, sends: Sequence[tuple[float, str]] = ()
+    ) -> None:
         self.cfg = cfg
         self.timeout = timeout
+        # (seconds since the start of the capture, text), in order of time: the n-th
+        # SENT line of the PiKVM is the n-th of these.
+        self.sends = sorted(sends, key=lambda send: send[0])
         self.proc: subprocess.Popen[bytes] | None = None
         self._lines: queue.Queue[tuple[float, str] | None] = queue.Queue()
         self._reader: threading.Thread | None = None
@@ -147,6 +223,8 @@ class Tap:
     def start(self) -> None:
         dev = self.cfg.get("PIKVM_SERIAL_DEV", "/dev/ttyUSB0")
         cmd = f"python3 -u - {shlex.quote(dev)} {self.timeout + 5:.0f}"
+        for at, text in self.sends:
+            cmd += f" --send {shlex.quote(str(at))} {shlex.quote(translate(text).encode().hex())}"
         self.proc = subprocess.Popen(
             ssh.pikvm_args(self.cfg) + [cmd],
             stdin=subprocess.PIPE,
@@ -204,6 +282,8 @@ def summarize(
     found: dict[str, dict[str, object]],
     stop_hit: tuple[str, float] | None,
     abort: bool,
+    sent: Sequence[dict[str, float | int | str]] = (),
+    schedule: Sequence[tuple[float, str]] = (),
 ) -> str:
     out = ["\n== hil-uart summary ==\n", f"log:    {log_path}\n", f"lines:  {n_lines}\n"]
     if found:
@@ -217,6 +297,13 @@ def summarize(
             boot = f"boot +{t - on:7.3f}" if on is not None else "           "
             text = str(m["text"]).strip()[:72]
             out.append(f"  +{float(m['rel']):9.3f}  {boot}  {name:<11} {text}\n")
+    # The SENT lines come back in the order of the schedule: the first len(sent) are typed.
+    for i, (at, text) in enumerate(schedule):
+        if i < len(sent):
+            head = f"  sent: +{float(sent[i]['rel']):9.3f}  {int(sent[i]['bytes'])} bytes  "
+        else:
+            head = f"  sent: +{at:9.3f}  not typed: the capture ended first  "
+        out.append(head + _visible(text) + "\n")
     if stop_hit:
         out.append(f"stopped: /{stop_hit[0]}/ at +{stop_hit[1]:.3f}s\n")
     elif abort:
@@ -238,6 +325,14 @@ def cmd_uart(args: argparse.Namespace) -> int:
     abort = False
     published = False
     n_lines = 0
+    # (seconds since the start of the capture, text) in order of time: the SENT lines
+    # come back in that order too.
+    schedule = sorted(
+        ((at, text) for text, at in zip(args.send, args.at, strict=True)),
+        key=lambda send: send[0],
+    )
+    # One {rel, bytes, text} per SENT line of the PiKVM, in order.
+    sent: list[dict[str, float | int | str]] = []
 
     def on_signal(signum: int, frame: object) -> None:  # noqa: ANN001, ARG001
         nonlocal abort
@@ -251,12 +346,25 @@ def cmd_uart(args: argparse.Namespace) -> int:
         f"dev={cfg.get('PIKVM_SERIAL_DEV', '/dev/ttyUSB0')} baud={BAUD} timeout={args.timeout}s\n",
         encoding="utf-8",
     )
-    tap = Tap(cfg, args.timeout)
+    tap = Tap(cfg, args.timeout, schedule)
     try:
         tap.start()
         for recv_t, rel, text in tap.lines(lambda: abort):
             if rel < 0:
                 if text.startswith("PING "):
+                    continue
+                typed = sent_line(text)
+                if typed is not None and len(sent) < len(schedule):
+                    # Typed by the PiKVM, not said by the DUT: no marker, no stop.
+                    done = {"rel": typed[0], "bytes": typed[1], "text": schedule[len(sent)][1]}
+                    sent.append(done)
+                    line = (
+                        f"[{clock(recv_t)}] >> sent +{typed[0]:9.3f}  {typed[1]} bytes"
+                        f"  {_visible(str(done['text']))}"
+                    )
+                    with log_path.open("a", encoding="utf-8") as log:
+                        log.write(line + "\n")
+                    print(line, flush=True)
                     continue
                 if text == "READY":
                     # Published only once the port is really open and flushed.
@@ -293,7 +401,7 @@ def cmd_uart(args: argparse.Namespace) -> int:
         if published and LIVE_POINTER.read_text(encoding="utf-8") == str(log_path):
             LIVE_POINTER.unlink(missing_ok=True)
 
-    summary = summarize(log_path, start, n_lines, found, stop_hit, abort)
+    summary = summarize(log_path, start, n_lines, found, stop_hit, abort, sent, schedule)
     with log_path.open("a", encoding="utf-8") as log:
         log.write(summary)
     print(summary, end="", flush=True)
@@ -304,6 +412,7 @@ def cmd_uart(args: argparse.Namespace) -> int:
                 "start": start,
                 "lines": n_lines,
                 "markers": found,
+                "sent": sent,
                 "stop": stop_hit,
                 "aborted": abort,
             },
@@ -313,6 +422,22 @@ def cmd_uart(args: argparse.Namespace) -> int:
         encoding="utf-8",
     )
     return 0
+
+
+def _text(value: str) -> str:
+    if not value:
+        raise argparse.ArgumentTypeError("nothing to type")
+    return value
+
+
+def _seconds(value: str) -> float:
+    try:
+        sec = float(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"not a number of seconds: {value!r}") from None
+    if not math.isfinite(sec) or sec < 0:
+        raise argparse.ArgumentTypeError("seconds after the start of the capture, so not negative")
+    return sec
 
 
 def add_parser(sub: argparse._SubParsersAction) -> None:  # noqa: SLF001
@@ -325,4 +450,27 @@ def add_parser(sub: argparse._SubParsersAction) -> None:  # noqa: SLF001
         help="stop when a line matches (repeatable; replaces the default list)",
     )
     p.add_argument("--no-stop", action="store_true", help="never stop before the timeout")
-    p.set_defaults(func=cmd_uart)
+    p.add_argument(
+        "--send",
+        action="append",
+        type=_text,
+        default=[],
+        metavar="TEXT",
+        help="type TEXT on the DUT console --at seconds after the capture starts; "
+        "the escape \\r is Enter (the n-th --send goes with the n-th --at)",
+    )
+    p.add_argument(
+        "--at",
+        action="append",
+        type=_seconds,
+        default=[],
+        metavar="SEC",
+        help="seconds after the start of the capture for the matching --send",
+    )
+
+    def paired(args: argparse.Namespace) -> int:
+        if len(args.send) != len(args.at):
+            p.error("--send and --at come as a pair")
+        return cmd_uart(args)
+
+    p.set_defaults(func=paired)

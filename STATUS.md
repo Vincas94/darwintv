@@ -27,6 +27,7 @@ from what is assumed, and lists what is blocked on hardware.
 | M2 loader handoff | **verified under QEMU and on the Pi 5** | segments copied, ADT patched, `boot_args` built, jump at EL1 with `x0` = `boot_args`; the test stub ends in `payload done` on the board (+24.5 s), and the real `BCM2712` kernel boots through it |
 | Payload packer/validator | works | `tools/payload`; a real Mach-O round-trips, a flat binary can be wrapped as one |
 | HIL bench harness | works on the real bench | `hil_tools/`: `hil-power`, `hil-uart`, `hil-screen` and `hil-deploy` exercised on 2026-12-05 and 2026-12-06; `hil setup` installs the DHCP + TFTP service on the PiKVM (uninstalled at the end of a run); `hil eeprom apply` refuses on this bench, the change was made by hand |
+| Console input of the bench | **verified on hardware** | `hil-uart --send TEXT --at SEC` types through the capture, which holds the port: `dtv-fork` and `dtv-echo` typed at the prompt of the Pi 5 ran on the board on 2026-12-06 10:07 (Q38 closed); `hil-deploy --empty` leaves the TFTP root without a `kernel8.img` (09:45) |
 | XNU patches, build series | 0001–0013 applied | what makes the published tree compile and link; none of it is Pi 5 work (`docs/patches.md`) |
 | XNU build | **builds**, no KDK | `scripts/build-xnu.sh -j10 MACHINE_CONFIGS=BCM2712`: `xnu-8796.141.3` + `patches/` on the bench Mac with Xcode 27.2 (`docs/building-xnu.md`) |
 | XNU under QEMU | **root shell** | `RELEASE_ARM64_BCM2712` (10.2 MB, no undefined symbol) on the `virt` machine: the RAM disk `md0` mounted as root, `/sbin/launchd` of the image running four test programs (fork, exec, a pipe, threads), then a shell on the serial console at boot +0.55 s; input through the boot argument `serial=3` (`docs/building-xnu.md`) |
@@ -41,19 +42,15 @@ from what is assumed, and lists what is blocked on hardware.
 
 ## What is not done
 
-- The shell of the board is read and not typed into: the bench has never sent a byte to the
-  Pi 5's console (Q38), so `ls` and `fork` at the prompt wait for the wire of the serial input.
 - The kernel works around nothing itself: the `isb` after the FP/SIMD enable is still to be
   written in XNU (`patches/0035`); only the bench can validate it.
 - The kernel is given 964 MiB; the upper bank of 3 GiB is not handed over (Q37), and the range
   runs over a reservation of the firmware: the loader prints `0x3fd23240+0x37` and still ends at
   `0x3f400000` (Q39).
 - No PRNG of the kernel, no interrupts for drivers, no secondary CPU, no entropy from the board.
-- The bench has never sent a byte to the Pi 5's console (Q38); the probe payload and the stub's
-  `cpacr:` line have not run on the board.
+- The probe payload and the stub's `cpacr:` line have not run on the board.
 - No SDHCI, HFS+, framebuffer, HID or RP1 driver.
 - No tvOS root image; `PineBoard` has never run.
-- Serial input from the PiKVM to the Pi 5 is not wired, as far as the harness shows.
 
 ## The bench
 
@@ -82,8 +79,8 @@ What the night settled, and what stays:
 
 1. **The loader and the serial input, before the kernel series:** the `ram end` of the loader,
    which runs over a reservation of the firmware (Q39); what the loader reads of the firmware
-   tree for the cores, PSCI and the UART's interrupt (A0 of `NEXT_TASK.md`); the wire and the
-   typing into the shell (Q38). The stack alignment of process 1 (Q36) is closed.
+   tree for the cores, PSCI and the UART's interrupt (A0 of `NEXT_TASK.md`). The stack
+   alignment of process 1 (Q36) and the serial input (Q38) are closed.
 2. **Port from the ecosystem** (ADR 0010): the plan of `docs/patches.md` from `0035`, with the
    upstream number beside each patch: the `isb`, the PRNG, driver interrupts, secondary CPUs,
    HFS+, SHA-1 and SHA-384/512, AMFI with entitlements.

@@ -47,6 +47,10 @@ def start_capture(args: argparse.Namespace) -> tuple[subprocess.Popen, Path]:
         cmd += ["--stop-on", rx]
     if args.no_stop:
         cmd.append("--no-stop")
+    for text in args.send:
+        cmd += ["--send", text]
+    for at in args.at:
+        cmd += ["--at", str(at)]  # forwarded as given: hil-uart refuses a --send without --at
     env = {**os.environ, "PYTHONPATH": str(HIL_DIR)}
     proc = subprocess.Popen(
         cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=env
@@ -87,7 +91,13 @@ def report(log: Path, t_on: float, signal: bool, args: argparse.Namespace) -> bo
         if name == "loader":
             flag = f"  (goal < {GOAL_BANNER:.0f} s: {'ok' if boot < GOAL_BANNER else 'too slow'})"
         out.append(f"  boot +{boot:7.3f}  {name:<11} {str(m['text']).strip()[:64]}{flag}\n")
-    hit = bool(expect) and expect in log.read_text(encoding="utf-8", errors="replace")
+    # What the DUT said: a text the bench typed is recorded in the same log.
+    said = (
+        line
+        for line in log.read_text(encoding="utf-8", errors="replace").splitlines()
+        if uart.is_uart_line(line)
+    )
+    hit = bool(expect) and any(expect in line for line in said)
     out.append(f"hdmi: {'signal' if signal else 'pas de signal'}\n")
     out.append(f"log:  {log}\n")
     if expect:
@@ -157,4 +167,19 @@ def add_parser(sub: argparse._SubParsersAction) -> None:  # noqa: SLF001
     )
     p.add_argument("--expect", default="DarwinTV loader", help="text that makes the run exit 0")
     p.add_argument("--note", default="", help="what this run tests (journal)")
+    p.add_argument(
+        "--send",
+        action="append",
+        default=[],
+        metavar="TEXT",
+        help="type TEXT on the DUT console at --at seconds; \\r is Enter (repeat both)",
+    )
+    p.add_argument(
+        "--at",
+        action="append",
+        type=float,
+        default=[],
+        metavar="SEC",
+        help="seconds after the start of the capture for the matching --send",
+    )
     p.set_defaults(func=cmd_run)

@@ -38,7 +38,7 @@ for the PiKVM. Everything that identifies the bench lives in the gitignored `hil
 | Tool | Role |
 |---|---|
 | `hil-power <on\|off\|cycle\|status>` | The one plug that powers the Pi 5. Refuses to act unless the alias **and** the MAC match. `cycle`/`off` shut the SD-card OS down cleanly first (`sudo -n poweroff`, then waits for `reboot: Power down` on the UART), cut the power for at least 3 s (PMIC discharge), power on. |
-| `hil-uart --timeout <sec> [--stop-on REGEX]... [--no-stop]` | Capture of the Pi 5 UART through the PiKVM (`pyserial` there), one timestamped line per UART line, written live to `logs/uart_<ts>.log`. Prints `@ready <log>` once the port is open. **Run it in the background, before touching the plug.** |
+| `hil-uart --timeout <sec> [--stop-on REGEX]... [--no-stop] [--send TEXT --at SEC]...` | Capture of the Pi 5 UART through the PiKVM (`pyserial` there), one timestamped line per UART line, written live to `logs/uart_<ts>.log`. Prints `@ready <log>` once the port is open. `--send TEXT --at SEC` types TEXT on the Pi 5 console during the capture; each text typed is logged as a `>> sent` line and listed under `sent:` in the summary. **Run it in the background, before touching the plug.** |
 | `hil-screen [out.jpg]` | HDMI snapshot (`/api/streamer/snapshot`, ustreamer socket as fallback). Says *pas de signal* when the frame is all black: the capture stick keeps streaming black with the Pi 5 off. |
 | `hil-deploy <dir\|file>` | Publishes into the PiKVM TFTP root over SSH (`rw` → copy → `ro`, checksums verified). The only deploy path today. |
 | `hil run` | The whole loop in one command: deploy → `hil-uart` (background) → `hil-power cycle` → `hil-screen` → timings relative to power-on. |
@@ -68,6 +68,16 @@ Useful flags:
   summary are always the same (boot ROM, bootloader, boot mode, config, kernel
   load, Linux, loader banner, load error, test stub, the stub's `xnu layout`
   verdict, XNU banner, fault, panic, power down, login).
+* `hil run --send 'echo hello\r' --at 50` (also a `hil-uart` flag pair): type TEXT on the Pi 5 console 50 s after the start of the capture.
+  `\r` is typed as Enter; `\n` and `\\` are accepted too, and no other escape.
+  The delay counts from the start of the capture, so add the boot time: the plug is acted on
+  about 5 s after the capture starts (`--settle`, plus the 3 s cut), and a network boot reached
+  the shell 41 s after power-on on 2026-12-06 (a 27 MB payload).
+  This needs the TX wire of the serial adapter on the RX pin of the Pi 5 debug connector.
+  Repeat both flags to type several texts: the n-th `--send` goes with the n-th `--at`.
+  The default stop list ends the capture at `login:`: add `--no-stop` to type into a booted system.
+  Each text typed is recorded as a `>> sent` line; the markers, the stop list, `--expect` and
+  the wait for a power down read what the DUT said, never those lines.
 * `hil run --expect "xnu layout: ok"`: the first run with the test stub should end there.
 * `hil-deploy status --log N`: TFTP root, service state, last dnsmasq lines.
 * `hil-deploy --empty`: removes every entry of the TFTP root in one `rw` → delete → `ro`

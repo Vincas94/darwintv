@@ -11,6 +11,14 @@ Branch `hil/pi5-bringup`, 2026-12-06:
 
 ### Added
 
+- `hil-uart --send TEXT --at SEC` (and the same flags on `hil run`): the capture types TEXT on
+  the Pi 5's console, since it is what holds the serial port. First real write 10:01, Pi 5 off;
+  at 10:03 and 10:07 `echo`, `dtv-fork` and `dtv-echo` typed at the prompt of the board ran
+  there: the wire of the serial input was already in place (Q38 closed). Twenty-nine tests
+  offline.
+- `hil-deploy --empty`: removes every entry of the TFTP root of the PiKVM (`rw`, `find -delete`,
+  `ro`, and `ro` again from the `EXIT` trap if anything fails), and exits non-zero if anything
+  survived: what leaves the bench neutral. First real run 09:45. Fifteen tests offline.
 - XNU boots on a real Pi 5 (04:46 Atlantic time): through the loader over the network, the kernel
   prints its banner at boot +27 s, registers its platform expert, mounts a RAM disk as root and
   starts a first process, which exits with a reason that is not decoded (Q36).
