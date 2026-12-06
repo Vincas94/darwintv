@@ -7,6 +7,7 @@ copy and back to ro. Nothing is ever written to the Pi 5 SD card.
     hil-deploy build/netboot/darwintv            # whole tree
     hil-deploy build/netboot/darwintv/kernel8.img  # one file, replaced atomically
     hil-deploy --fetch-firmware build/netboot/darwintv   # DTB, from the Pi 5 SD card
+    hil-deploy --empty                     # wipe the TFTP root: leaves the bench neutral
     hil-deploy status [--log N]
 """
 
@@ -116,6 +117,31 @@ ro >/dev/null
     _verify(cfg, root, {name: hashlib.sha256(src.read_bytes()).hexdigest()}, say)
 
 
+def empty_root(cfg: dict[str, str], say: Say) -> int:
+    """Wipe the TFTP root, root excepted; return 1 if anything survived, 0 otherwise."""
+    root = _root(cfg)
+    # One script, like push_dir: rw before, ro after, and ro once more through the
+    # EXIT trap if anything fails in between, so the filesystem is never left rw.
+    # `find -delete` never follows symlinks and never lets a name through the
+    # shell: a hostile entry is unlinked as a link and cannot escape the root.
+    script = f"""set -e
+rw >/dev/null
+trap 'ro >/dev/null' EXIT
+find {root} -mindepth 1 -delete
+sync
+ro >/dev/null
+trap - EXIT
+find {root} -mindepth 1 -print | sort
+"""
+    cp = ssh.pikvm(cfg, "bash -c " + shlex.quote(script), timeout=120)
+    left = [line for line in cp.stdout.splitlines() if line.strip()]
+    if left:
+        say(f"TFTP root {root} is NOT empty after the wipe:\n" + "\n".join(left))
+        return 1
+    say(f"TFTP root {root} is empty: no kernel8.img left for the Pi 5 EEPROM to netboot")
+    return 0
+
+
 def fetch_firmware(cfg: dict[str, str], dest: Path, say: Say) -> None:
     """Copy the Raspberry Pi boot firmware from the Pi 5 SD card (read-only there)."""
     dest.mkdir(parents=True, exist_ok=True)
@@ -166,6 +192,8 @@ def cmd_deploy(args: argparse.Namespace) -> int:
     def say(msg: str) -> None:
         print(f"[hil-deploy] {msg}", flush=True)
 
+    if args.empty:
+        return empty_root(cfg, say)
     if args.artifact == "status":
         status(cfg, say, args.log)
         return 0
@@ -177,13 +205,19 @@ def cmd_deploy(args: argparse.Namespace) -> int:
 
 def add_parser(sub: argparse._SubParsersAction) -> None:  # noqa: SLF001
     p = sub.add_parser("deploy", help="publish files into the PiKVM TFTP root")
-    p.add_argument(
+    one_target = p.add_mutually_exclusive_group()
+    one_target.add_argument(
         "artifact",
         nargs="?",
         default=str(DEFAULT_SET),
         help="directory or file (default: the make netboot tree)",
     )
-    p.add_argument(
+    one_target.add_argument(
+        "--empty",
+        action="store_true",
+        help="remove every entry of the TFTP root; this is what leaves the bench neutral",
+    )
+    one_target.add_argument(
         "--fetch-firmware",
         type=Path,
         metavar="DIR",

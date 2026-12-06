@@ -70,6 +70,9 @@ Useful flags:
   verdict, XNU banner, fault, panic, power down, login).
 * `hil run --expect "xnu layout: ok"`: the first run with the test stub should end there.
 * `hil-deploy status --log N`: TFTP root, service state, last dnsmasq lines.
+* `hil-deploy --empty`: removes every entry of the TFTP root in one `rw` → delete → `ro`
+  remote script, and exits non-zero if anything survived; the command that leaves the bench
+  neutral at the end of a session (no `kernel8.img` left for the Pi 5 EEPROM to netboot).
 * `hil setup --check` / `--uninstall`: verify without changing; restore the
   original `eth0.network` and remove the service.
 
