@@ -26,8 +26,8 @@ from what is assumed, and lists what is blocked on hardware.
 | HIL bench harness | works on the real bench | `hil_tools/`: `hil-power`, `hil-uart` and `hil-screen` were exercised on the bench on 2026-12-05; `hil-deploy status` reads the PiKVM's TFTP root (still empty: no set pushed yet) |
 | XNU patches, build series | 0001–0013 applied | what makes the published tree compile and link; none of it is Pi 5 work (`docs/patches.md`) |
 | XNU build | **builds**, no KDK | `scripts/build-xnu.sh -j8 [MACHINE_CONFIGS=BCM2712]`: `xnu-8796.141.3` + `patches/` on the bench Mac with Xcode 27.2; about 1.5 min a configuration (`docs/building-xnu.md`) |
-| XNU banner under QEMU | **reached** | `RELEASE_ARM64_BCM2712` (10.1 MB, no undefined symbol) on the `virt` machine prints `Darwin Kernel Version`, gets through VM bootstrap, and stops at `Unable to find driver for this platform` (`docs/building-xnu.md`, "Boot it under QEMU") |
-| XNU patches, board series | 0014–0018 applied | PL011 console, `BCM2712` machine configuration, three fixes to reach the banner; `docs/patches.md` |
+| XNU under QEMU | **`bsd_init` reached** | `RELEASE_ARM64_BCM2712` (10.1 MB, no undefined symbol) on the `virt` machine: its GIC line, `Darwin Kernel Version`, a platform expert, the timer's interrupt taken (QEMU's own exception trace), `bsd_init`, then the pthread panic (`docs/building-xnu.md`, "Boot it under QEMU") |
+| XNU patches, board series | 0014–0021 applied | PL011 console, `BCM2712` machine configuration, platform expert, random numbers without the crypto module, GICv2 timer; `docs/patches.md` |
 | tvOS IPSW extraction | researched, not automated | `docs/ipsw.md`; `OS`/DeviceTree roles verified from the ZIP |
 | tvOS root image | not built | `tools/rootfs/README.md` is the plan; `scripts/make-rootfs.sh` exits 2 |
 | Pi 5 network boot | host and PiKVM ready, not hardware-tested | `docs/network-boot.md`; DHCP + TFTP provisioned on the PiKVM (`hil setup`), set pushed with `hil-deploy`; EEPROM `BOOT_ORDER=0xf12` not applied yet |
@@ -38,37 +38,38 @@ from what is assumed, and lists what is blocked on hardware.
 
 ## What is not done
 
-- The `BCM2712` kernel stops under QEMU at `Unable to find driver for this platform`: it has no
-  platform expert, no interrupt controller (GIC-400), no timer and no CPU driver. Nothing
-  delivers an interrupt yet (`patches/0019-*.patch` onward, `docs/patches.md`).
-- No XNU kernel has run on a Pi 5.
-- No crypto module: `read_random()` draws from the early generator, nothing can be code-signed.
+- The `BCM2712` kernel stops under QEMU in `bsd_init`, at the pthread panic: it has no pthread
+  kernel component. No interrupt reaches it but the timer's, and nothing starts a secondary CPU
+  (`patches/0022-*.patch` onward, `docs/patches.md`).
+- No XNU kernel has run on a Pi 5 yet.
+- No crypto module: `read_random()` draws from the early generator for good, seeded by the
+  loader; nothing can be code-signed.
 - The loader's handoff has never run on the Pi 5: it needs the first network boot.
 - No SDHCI, HFS+, framebuffer, HID or RP1 driver.
 - No tvOS root image or `PineBoard` run.
 
-## Blocked on the bench
+## The bench
 
-The Pi 5's SD card holds a NAS OS. Its owner took the card out during bring-up, so the board is
-off until it is back: changing `BOOT_ORDER` needs the board running.
+The Pi 5's SD card holds a NAS OS. Its owner took the card out during the afternoon of
+2026-12-05, put it back in the evening and delegated the following night to autonomous testing:
+power cycles, the `BOOT_ORDER` write, and risks on the card were accepted. What ran and where the
+bench was left is in `HIL_JOURNAL.md`.
 
 1. Boot the NasPi card under UART capture, read the EEPROM config and the bootloader release
    the installed `rpi-eeprom` package would flash.
 2. Apply `BOOT_ORDER=0xf12` (and nothing else) with an image of the **same** release.
 3. First network boot: DHCP and TFTP from the PiKVM, `DarwinTV loader` banner, then the handoff
-   stub (`build/netboot/darwintv/`).
+   stub (`build/netboot/darwintv/`), then the `BCM2712` kernel
+   (`build/xnu-pi5/payload.step2.bin`).
 4. From that boot: the firmware's `/memory` and `/reserved-memory` (Q4), `CNTFRQ_EL0` (Q29),
-   the TFTP file flow (Q7, Q8, Q30).
-5. Still later on hardware: `GICD_PIDR2`, `GICD_TYPER`, `GICC_IIDR` (Q5); UART clock and faster
-   baud rates (Q1, Q2).
+   `CTR_EL0` (Q32), the TFTP file flow (Q7, Q8, Q30, Q31), the GIC (Q5), how far XNU gets.
+5. Still later on hardware: UART clock and faster baud rates (Q1, Q2).
 
 ## Immediate task queue
 
-1. **First network boot** as soon as the card is back (sequence in `HIL_JOURNAL.md`): the test
-   stub first, then the `BCM2712` kernel, whose banner on the Pi 5's UART is M1b.
-2. **BCM2712, step 2:** a platform expert in the kernel, the GICv2 path and the timer (ADR 0009),
-   the boot CPU, up to `bsd_init` under QEMU. The reference branch is one kernel generation ahead
-   (note under that ADR).
+1. **First boot on the Pi 5:** the sequence above, delegated for the night of 2026-12-05.
+2. **BCM2712, step 3:** the pthread kernel component in the kernel, then a RAM-disk root and a
+   first userland process under QEMU (`patches/0022` onward).
 3. **Fact pass:** replace every `C` confidence row in `docs/facts.md` that the board can answer.
 4. **macOS build job in CI:** `.github/workflows/xnu.yml` only applies the series on Linux.
 

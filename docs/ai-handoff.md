@@ -23,13 +23,15 @@ the ADT, builds `boot_args` and jumps to the entry with `x0` = physical `boot_ar
 is checked under QEMU with a test stub; none of it has run on a Pi 5 yet. Apple's tag ships a
 BCM2837 port; the newer `xnu-on-pi` branch is a BCM2712 backport reference (ADR 0009, one
 kernel generation ahead of the pin).
-`xnu-8796.141.3` plus `patches/0001`–`0018` builds with Xcode alone, no KDK (`scripts/build-xnu.sh`,
+`xnu-8796.141.3` plus `patches/0001`–`0021` builds with Xcode alone, no KDK (`scripts/build-xnu.sh`,
 about 1.5 min), as the `BCM2712` configuration of the Raspberry Pi 5. Under QEMU `virt` that kernel
-boots through the loader and prints `Darwin Kernel Version`, then stops at `Unable to find driver
-for this platform`: it has no platform expert, interrupt controller, timer or CPU driver yet. No
-kernel has run on a Pi 5. `STATUS.md` and `HIL_JOURNAL.md` say where the bench and the port stand.
-The immediate work is step 2 of the port (`patches/0019` onward): platform expert, GICv2, timer,
-up to `bsd_init` under QEMU; the first network boot of the loader waits for the bench.
+boots through the loader, prints its banner, has a platform expert, takes its timer interrupt
+through a GICv2 driver, and reaches `bsd_init`, where it stops at a pthread panic: the pthread
+kernel component, interrupts for drivers and secondary CPUs are not done, and the kernel's random
+numbers come from the early generator for good. `STATUS.md` and `HIL_JOURNAL.md` say where the bench
+and the port stand. The immediate work is step 3 of the port (`patches/0022` onward): the pthread
+kernel component, a RAM-disk root and a first userland process under QEMU; the first boots on the
+Pi 5 are recorded in the journal.
 
 ## Hard rules (short version)
 

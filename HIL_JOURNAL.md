@@ -7,9 +7,10 @@ Every entry is: commit → symptom (UART) → diagnosis → result. Facts promot
 **Latest milestone reached:** none yet on hardware. Off the board, the loader's
 XNU handoff is done and checked under QEMU with the real kernel (commits
 `71ec6ec`, `b92eaaa`, `b864bd2`), the Pi 5 network-boot set with a test stub
-is built, and the `BCM2712` kernel builds without the KDK and prints its
-banner under QEMU (`6b711cd`). The bench is waiting for the NasPi card to be
-put back before the `BOOT_ORDER` change.
+is built, and the `BCM2712` kernel reaches `bsd_init` under QEMU: banner,
+platform expert and the timer's interrupt (`6b711cd`, `76ee13a`). The bench
+was handed to the night run on 2026-12-05: the NasPi card is back, the
+`BOOT_ORDER` change and the first boots are its E8.
 
 **Bench:** see `docs/hardware/test-rig.md`; tools in `hil_tools/` (`README.md`).
 
@@ -160,6 +161,32 @@ apply in order on a clean checkout of the tag and reproduce the working
 tree exactly. Not a hardware result: the Pi 5 is still off. Log:
 `build/e6/xnu.log`.
 
+**E7 — QEMU, "loader → BCM2712 kernel → platform, timer, `bsd_init`".**
+The kernel of `patches/0014`–`0021`, built with
+`scripts/build-xnu.sh -j10 MACHINE_CONFIGS=BCM2712` (10,133,008 bytes,
+**0 undefined symbol**), booted with the command of E6 plus
+`-d int -D build/e7/int.log` (QEMU's own exception trace). Result:
+
+    BCM2712: GICv2 distributor 0x8000000, CPU interface 0x8010000: up to
+    288 interrupts, 4 CPU interfaces, security extensions 0; timer interrupt
+    27 on the IRQ line
+    Darwin Kernel Version 22.6.0: Sat Dec  5 22:51:44 AST 2026; ...
+    MAC Framework successfully initialized
+    mcache: 1 CPU(s), 64 bytes CPU cache line size
+    mbinit: done [64 MB total pool size, (42/21) split]
+    panic(cpu 0 caller 0xfffffff007591130): pthread kernel extension not
+    loaded (function table is NULL). @pthread_shims.c:318
+
+and, in QEMU's trace, `Taking exception 5 [IRQ] on CPU 0` from
+`0xfffffff0072f07a0` to the vector at `+0x80`, then the exception return.
+Result: **BSD_INIT under QEMU**. Measured by me: an IRQ is taken before the
+panic. Measured by the step-2 sub-agent through the debugger, and read
+again by me in its logs (`/tmp/dtv-ref/bcm2712/step2/run/11-*`): that IRQ
+is the timer (`timer_irqs=1`, XNU's `timer_cnt 1`), and deadlines
+programmed at 10 and 20 ms fire 10.02 and 20.02 ms later through
+`rtclock_intr`. The panic is the next step, not a fault of this one: a
+kernel without kexts has no pthread component. Not a hardware result.
+
 **Findings of the afternoon:**
 
 - `make qemu BOARD=qemu-virt-dtb` ran the `raspi4b` machine: the runner
@@ -223,6 +250,24 @@ tree exactly. Not a hardware result: the Pi 5 is still off. Log:
   `BCM2837` defaults. Fixed in `7afee93`.
 - QEMU's `cortex-a76` answers `CTR_EL0 = 0x8444c004`: 64-byte lines, as the
   kernel assumes for `BCM2712`.
+- **Step 2 (0019–0021).** A platform expert has to live in the kernel
+  (Apple's are kexts), one class for `brcm,bcm2712` and `linux,dummy-virt`;
+  it has to call `ml_set_max_cpus()`, or the boot sleeps for good in
+  `kperf_init_early()` after "keepsyms boot arg specified".
+- `read_random()` called a NULL table as soon as the platform expert
+  started the power domain: nothing in the published tree installs a PRNG.
+  The early DRBG is the generator for good now (0020), seeded by the
+  loader's counter-mixed xorshift: a bring-up kernel's randomness, not a
+  product's.
+- The timer's interrupt is taken as an **IRQ**, through the handler
+  `ml_install_interrupt_handler` stores (0021); nothing changes in osfmk.
+  Only the boot CPU, only the timer.
+- With a `reg`-less timer node, `pe_arm_map_interrupt_controller` mapped
+  the Distributor twice (my brief to the sub-agent said "garbage": wrong,
+  `SecureDTGetProperty` leaves its outputs alone).
+- `printf()` in the IRQ handler panics: "Console I/O from interrupt-disabled
+  context".
+- An HMP `xp` of a GIC Distributor register crashes QEMU 11.1.0.
 
 **Commits on `hil/pi5-bringup` so far:** `cabec0e` harness, `e71bbcd`
 loader reads the firmware device tree, `71ec6ec` loader hands off to XNU,
@@ -236,16 +281,18 @@ XNU build without the KDK (E5), `527280f` its documentation, `6b711cd` the
 board patches 0014–0018 (E6), `b864bd2` the loader hands the device tree
 over at its kernel address, `22c29ec` the loader prints `CTR_EL0`,
 `5ac112e` the ADT writer takes a board, `7afee93` the build script takes
-its board as an argument.
+its board as an argument, `07200cf` the documentation of step 1, `76ee13a`
+the patches 0019–0021 (E7).
 
 **Ready for the board:** `build/netboot/darwintv/` = `kernel8.img` (loader,
-20,296 bytes), `config.txt` (`arm_64bit=1`, `kernel_address=0x200000`,
-`ramfsfile=payload.bin` at `0x08000000`), `bcm2712-rpi-5-b.dtb` (firmware
-`d38af811`, blob `8a2e69fd`), `payload.bin` (the stub at `phys_base
-0x03000000`, 6,332 bytes). For the boot after that, `build/xnu-pi5/
-payload.step1.bin`: the `BCM2712` kernel, 10,133,968 bytes, to be copied
-as `payload.bin`; its banner on the UART is M1b, and the platform panic
-follows it. The TFTP root of the PiKVM is `/srv/tftp` with
+20,296 bytes, kept as `build/xnu-pi5/loader8.step1.img`), `config.txt`
+(`arm_64bit=1`, `kernel_address=0x200000`, `ramfsfile=payload.bin` at
+`0x08000000`), `bcm2712-rpi-5-b.dtb` (firmware `d38af811`, blob
+`8a2e69fd`), `payload.bin` (the stub at `phys_base 0x03000000`, 6,332
+bytes). For the boot after that, `build/xnu-pi5/payload.step2.bin`: the
+`BCM2712` kernel of E7, 10,135,840 bytes, to be copied as `payload.bin`
+(`payload.step1.bin` is the one before it, if step 2 stops too early on
+the board). The TFTP root of the PiKVM is `/srv/tftp` with
 no prefix: only `BOOT_ORDER` is to change in the EEPROM, so nothing else
 from `configs/pi5/eeprom-netboot.conf` applies (no `TFTP_IP`, no
 `TFTP_PREFIX_STR`).
@@ -276,9 +323,9 @@ from `configs/pi5/eeprom-netboot.conf` applies (no `TFTP_IP`, no
 7. The stub does not touch the card. Power off from the plug, then tell
    Anthony the board is off and the card can come out.
 8. Card out: power on again from the plug, with `build/xnu-pi5/
-   payload.step1.bin` as `payload.bin`. About 10 MB over TFTP (Q31 gets
-   its first number), then `Darwin Kernel Version` on the UART (M1b) and
-   the platform panic right after it.
+   payload.step2.bin` as `payload.bin`. About 10 MB over TFTP (Q31 gets
+   its first number), then the GIC line and `Darwin Kernel Version` on the
+   UART (M1b), and however far the kernel gets on the board.
 
 ## Dead ends (do not retry)
 
@@ -299,6 +346,9 @@ from `configs/pi5/eeprom-netboot.conf` applies (no `TFTP_IP`, no
 | Hand XNU the ADT at its physical address (`deviceTreeP`) | XNU keeps that pointer as it is given and reads the tree after the identity map is gone: a silent kernel. It takes the kernel address `virtBase + (ADT − physBase)` (`b864bd2`). |
 | `MACHINE_CONFIGS=BCM2712` as an argument of `scripts/build-xnu.sh`, before `7afee93` | Reached make only: the summary and the firehose library kept the `BCM2837` defaults. |
 | Stack a patch on lines an earlier patch changed | `apply-patches.sh` detects an applied patch with `git apply --reverse --check`, which needs its exact post-image. Regenerate the earlier patch instead. |
+| A platform expert that does not call `ml_set_max_cpus()` | The boot sleeps for good in `kperf_init_early()`, after "keepsyms boot arg specified". |
+| `printf()` in the timer's interrupt handler | Panics: "Console I/O from interrupt-disabled context" (`osfmk/console/serial_console.c:168`). Count in a variable and read it through the debugger. |
+| Read a GIC Distributor register with the QEMU monitor (`xp`) | Crashes QEMU 11.1.0 in `gic_dist_readb`. |
 
 ## Open questions raised on the bench
 

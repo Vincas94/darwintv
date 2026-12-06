@@ -75,3 +75,12 @@ The older `xnu-on-pi5` branch is still the RPI4 port (`RPI4.h`, `pe_gicv2.c`,
   different userland or a page-size translation layer.
 - **IOKit GIC first:** deferred; more complete but a larger first step than the timer/console
   path. Revisit when SDHCI/display IRQs land.
+
+> **Note, 2026-12-05.** The pexpert GICv2 path of point 4 exists: `patches/0021`
+> (`pexpert/arm/pe_gicv2.c`) brings the timer's interrupt to `rtclock_intr()` for the boot CPU, and
+> nothing else is enabled. It takes that interrupt as an **IRQ**, not as a FIQ: the timer stays in
+> Group 0 with `FIQEn` 0, or is Group 1 in a Non-secure view, so it goes through `fleh_irq` and the
+> handler of `ml_install_interrupt_handler()`, and nothing changes in osfmk. A FIQ would need the
+> acknowledge and the end of interrupt written inside `sleh_fiq()`. The IOKit controller remains the
+> path for drivers: it attaches where patch 0021 does and publishes the SPIs. The decision is
+> unchanged.

@@ -34,11 +34,12 @@ Two of these change behaviour and are written down so that they are not forgotte
 - **0013.** A kext that needs one of the 35 removed symbols will not link against this kernel.
   The list is in the patch.
 
-## Applied series: board (0014–0018)
+## Applied series: board (0014–0021)
 
-The first step of the BCM2712 port: what it takes to go from a kernel that builds to a kernel
-that prints its banner. Each of 0016, 0017 and 0018 was a panic on the way, measured under QEMU
-through the gdb stub.
+The BCM2712 port as it stands, in two steps. The first (0014–0018) goes from a kernel that builds
+to one that prints its banner; the second (0019–0021) goes from the banner to `bsd_init`, with
+the timer's interrupt delivered by the GIC. Each of 0016 to 0021 answered a panic or a hang,
+measured under QEMU.
 
 | # | Patch | What it does |
 |---|---|---|
@@ -47,6 +48,9 @@ through the gdb stub.
 | 0016 | keep the zones of a size class within the array | `osfmk/kern/kalloc.c`: a size class gets at most 31 zones; the published code asserts it and writes past the array otherwise |
 | 0017 | corecrypto random without a crypto module | `libkern/crypto/corecrypto_rand.c`: the four random entry points fall back to `read_frandom()` when no table is registered |
 | 0018 | skip the trust cache runtime and the RTC wait | the two `BCM2837` guards of `osfmk/kern/startup.c` and `iokit/Kernel/IOStartIOKit.cpp` take `BCM2712` too |
+| 0019 | a platform expert in the kernel | `iokit/Kernel/arm/BCM2712PlatformExpert.cpp`, an `IODTPlatformExpert`, with its entry in `iokit/KernelConfigTables.cpp`: matched by the root `compatible`, `brcm,bcm2712` and `linux,dummy-virt`. Its `start()` announces the CPU count with `ml_set_max_cpus()` |
+| 0020 | the early DRBG stays the generator | `osfmk/prng/prng_random.c`: `read_random()` and `write_random()` use it when no PRNG was installed, with interrupts masked around it |
+| 0021 | GICv2 brings the timer's interrupt to `rtclock_intr()` | `pexpert/arm/pe_gicv2.c`, called from `pe_arm_init_interrupts()`: the controller and the interrupt come from the device tree; one handler for every IRQ of the boot CPU |
 
 What these change, beyond making the kernel boot:
 
@@ -57,32 +61,45 @@ What these change, beyond making the kernel boot:
   tree.
 - **0016.** The types of a size class beyond its 31 zones get no zone of their own: one hardening
   of kalloc types is weaker on this kernel than its policy asks.
-- **0017.** `read_random()` draws from the corecrypto HMAC DRBG behind `early_random()`, not from
-  the crypto module's generator, and `cc_rand_generate()` answers "no crypto".
+- **0017, 0020.** The kernel's random numbers come from the corecrypto HMAC DRBG behind
+  `early_random()`, never from the crypto module's generator, and `cc_rand_generate()` answers
+  "no crypto". That generator is never fed the entropy the kernel collects, except by callers of
+  `write_random()`; its seed is what the loader puts in `/chosen/random-seed`, and the loader
+  builds those bytes from the counter and an xorshift. Its only lock is interrupt masking, which
+  holds for one CPU. A kernel that needs more than that needs a PRNG of its own.
 - **0018.** No trust cache, so nothing can be code-signed; no wait for an RTC, so the calendar
   starts without one.
+- **0019.** One class for two machines, the Pi 5 and QEMU `virt`: nothing it does differs, the
+  addresses being in the tree. It announces as many CPUs as the tree has, so it is right only
+  with `cpus=1`.
+- **0021.** Only the boot CPU's interface is brought up and only the timer is enabled; every
+  interrupt a firmware left enabled is disabled, and its pending and active state cleared. The
+  timer is taken as an IRQ, not a FIQ (note of 2026-12-05 under ADR 0009). An interrupt the
+  handler does not expect is acknowledged and counted, not disabled.
 
 Left alone on purpose: the `start.s` block that routes the Pi 3's timer. It is Pi 3 hardware
 init, and the BCM2712 takes its timer as a GIC interrupt.
 
-Result under QEMU (`docs/building-xnu.md`): the banner, then `Unable to find driver for this
-platform`, because this kernel has no platform expert, interrupt controller or CPU driver.
+Result under QEMU (`docs/building-xnu.md`): the banner, then `bsd_init`, then
 
-## Board series (planned, from 0019)
+```text
+panic(cpu 0 caller 0xfffffff007591130): pthread kernel extension not loaded (function table is NULL). @pthread_shims.c:318
+```
+
+## Board series (planned, from 0022)
 
 | # | Patch | Files | Depends on | Purpose |
 |---|---|---|---|---|
-| 0019 | Platform expert | `iokit/Kernel/arm/BCM2712PlatformExpert.cpp`, `iokit/KernelConfigTables.cpp`, `iokit/conf/files.arm64` | 0018 | A kernel-resident expert for the platform node; Apple's are kexts. One kernel for the Pi 5 and for QEMU `virt` |
-| 0020 | Random numbers after the platform expert | `osfmk/prng/`, startup | 0019 | `read_random()` without the crypto module. Expected from the code, not yet measured |
-| 0021 | GICv2 | the pexpert interrupt path (`pe_arm_map_interrupt_controller`) | 0019 | GICD/GICC, timer **INTID 27 (DT PPI 11)**, SPI attach (ADR 0009) |
-| 0022 | Timer wiring | the IRQ path, `osfmk/arm/arm_timer.c` | 0021 | Architectural timer to rtclock |
-| 0023 | The boot CPU | an `IOCPU` provider | 0019 | As far as `bsd_init` needs; secondary CPUs and PSCI are deferred |
-| 0024 | mockfs + static userland | `bsd/miscfs/mockfs/*`, build config | 0019 | First `launchd`/shell from RAM |
-| 0025 | SDHCI | new `bsd/dev/arm64`/IOKit driver, ADT node | 0021 | microSD block device |
-| 0026 | HFS+ | config + Apple's open-source HFS+ | 0025 | tvOS root mount |
-| 0027 | Display | `MiniIOSurface`, `MiniIOMobileFramebuffer` (adapted) | 0019 | `backboardd`/`PineBoard` display |
-| 0028 | HID | `IOHIDFamily` + UART-injected events | 0027 | Input for bring-up |
-| 0029 | Security stubs | permissive AMFI/sandbox, `AppleKeyStore` stub | 0024 | Userland daemons start |
+| 0022 | pthread kernel component | `bsd/kern/pthread_shims.c`, a start-up hook; the kernel half of Apple's published libpthread | 0021 | `pthread_init()` panics without it, and process creation dereferences its table |
+| 0023 | Interrupts for drivers | an `IOInterruptController` over the same GIC | 0021 | SPIs for the UART, SDHCI, display; the choice ADR 0009 defers |
+| 0024 | Secondary CPUs | an `IOCPU` provider, PSCI through TF-A | 0022 | `cpus=` above 1. `random_cpu_init()` refuses a second CPU while the early DRBG is the generator |
+| 0025 | Entropy | a PRNG in the kernel, fed by the board | 0020 | Replaces the permanent early DRBG |
+| 0026 | mockfs + static userland | `bsd/miscfs/mockfs/*`, build config | 0022 | First `launchd`/shell from RAM |
+| 0027 | SDHCI | new `bsd/dev/arm64`/IOKit driver, ADT node | 0023 | microSD block device |
+| 0028 | HFS+ | config + Apple's open-source HFS+ | 0027 | tvOS root mount |
+| 0029 | Display | `MiniIOSurface`, `MiniIOMobileFramebuffer` (adapted) | 0026 | `backboardd`/`PineBoard` display |
+| 0030 | HID | `IOHIDFamily` + UART-injected events | 0029 | Input for bring-up |
+| 0031 | Security stubs | permissive AMFI/sandbox, `AppleKeyStore` stub | 0026 | Userland daemons start |
 
 This plan changes with what each boot shows; the dependency order is the part to keep. What a
 boot shows about the core itself (no PPL on this core, for instance) is fixed as it appears.
@@ -98,9 +115,10 @@ for files and hardware sequencing, not as a cherry-pick source. See
 
 ## Interrupt path
 
-Start with the pexpert **GICv2** path from the Pi 4 work (`pe_gicv2.c`) for the timer and console.
-The IOKit `BCM2712InterruptController.cpp` from `xnu-on-pi` is the alternative for full
-SPI/userland support; record the choice in an ADR when SDHCI/display IRQs land.
+The pexpert **GICv2** path exists (patch 0021): the timer's interrupt, for the boot CPU. The
+IOKit `BCM2712InterruptController.cpp` from `xnu-on-pi` is what drivers need for SPIs and for a
+second CPU; it would attach at the same point. Record that choice in an ADR when the UART, SDHCI
+or display IRQs land.
 
 ## Rules
 

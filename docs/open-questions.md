@@ -10,19 +10,20 @@ fact to `docs/facts.md` with a confidence level and close the item here.
 | Q1 | What is the actual debug UART clock and maximum reliable baud? | The DTS says 9.216 MHz; the real firmware clock and signal integrity may differ | Loopback at 115200/460800/576000; measure with a scope if possible; update `facts.md` |
 | Q2 | Does the Raspberry Pi Debug Probe support 460800/576000? | Determines the recovery/kernel transfer speed | Loopback test on `/dev/ttyACM0`; `stty -F /dev/ttyACM0 460800`; update `facts.md` |
 | Q4 | What are the firmware `/memory` and `/reserved-memory` ranges? | The loader must not hand reserved regions to XNU | Dump the DTB from the firmware or a Pi 5 Linux boot; parse with `dtc`; update `facts.md` |
-| Q5 | What are `GICD_PIDR2`, `GICD_TYPER`, `GICC_IIDR` on the Pi 5? | Confirms GIC-400 revision and line count | Read via a small bare-metal loader or `/dev/mem` on Linux |
+| Q5 | What are `GICD_PIDR2`, `GICD_TYPER`, `GICC_IIDR` on the Pi 5? | Confirms GIC-400 revision and line count | Read via a small bare-metal loader or `/dev/mem` on Linux. **The kernel prints the first two itself at boot (patch 0021: interrupt count, CPU interfaces, Security Extensions)** |
 | Q7 | Does the Pi 5 EEPROM TFTP boot fetch `config.txt`, `kernel8.img`, the DTB and `ramfsfile`? | The network-boot loop depends on it | `tcpdump -i <interface> port 67 or 69` during a network boot; update `docs/network-boot.md` |
 | Q8 | Does the Pi 5 firmware honor `TFTP_PREFIX` for `config.txt`? | Determines the TFTP directory layout | Try `TFTP_PREFIX=1` with `darwintv/`; if not, root layout |
 | Q9 | Does XNU accept the ADT and boot args of this loader? | The first real XNU milestone | **Under QEMU `virt`, yes: banner, then the platform panic (2026-12-05).** On the Pi 5: first network boot; serial banner |
-| Q10 | Does the A76 accept the 16K XNU build and non-PAC code? | The Pi 5 is ARMv8.2, not Apple silicon | **Under QEMU's `cortex-a76`, to the platform panic (2026-12-05).** On the Pi 5: check for PAC/illegal-instruction faults |
+| Q10 | Does the A76 accept the 16K XNU build and non-PAC code? | The Pi 5 is ARMv8.2, not Apple silicon | **Under QEMU's `cortex-a76`, to `bsd_init` (2026-12-05).** On the Pi 5: check for PAC/illegal-instruction faults |
 | Q32 | What is `CTR_EL0` on the bench Pi 5? | The kernel hard-codes 64-byte cache lines for `BCM2712` (`MMU_CLINE 6`, patch 0015); QEMU's model answers `0x8444c004` | The loader prints `ctr:` on the first boot; if bits [19:16] or [3:0] are not 4, fix the board header |
+| Q33 | Does the kernel run Secure or Non-secure on the Pi 5, and does the timer's interrupt reach it? | The GICv2 driver (patch 0021) writes the same registers for both views, by the book; only the board can say which view it gets | First boot with `build/xnu-pi5/payload.step2.bin`: the kernel's GIC line, then whether the boot passes the points that wait on the timer. A timer taken as a FIQ would end in `sleh_fiq` |
 
 ## P1 — first XNU bring-up
 
 | ID | Question | Why it matters | How to answer |
 |---|---|---|---|
-| Q11 | Should the first interrupt path be `pe_gicv2.c` or the IOKit `BCM2712InterruptController`? | GIC/timer is the hardest early driver; the prior-art branch chose IOKit | Start with `pe_gicv2.c` for timer/console (ADR 0009), then evaluate the IOKit driver for SPI/userland |
-| Q12 | Is GIC INTID 27 (DT PPI 11) the virtual timer on the Pi 5? | XNU's rtclock needs it | Read `GICD_ISENABLER`/timer; test timer ticks; verify `CNTFRQ_EL0` |
+| Q11 | Should the first interrupt path be `pe_gicv2.c` or the IOKit `BCM2712InterruptController`? | GIC/timer is the hardest early driver; the prior-art branch chose IOKit | Start with `pe_gicv2.c` for timer/console (ADR 0009), then evaluate the IOKit driver for SPI/userland. **The pexpert path is in (patch 0021: the timer, as an IRQ, under QEMU); the IOKit controller remains to be done for the SPIs** |
+| Q12 | Is GIC INTID 27 (DT PPI 11) the virtual timer on the Pi 5? | XNU's rtclock needs it | Read `GICD_ISENABLER`/timer; test timer ticks; verify `CNTFRQ_EL0`. **Under QEMU, yes: deadlines of 10 and 20 ms are served on time (2026-12-05). On the Pi 5: see Q33** |
 | Q13 | Does PSCI `CPU_ON` work through the Pi 5 TF-A? | SMP is deferred, but needed later | `smc` call test from the loader; start secondary cores |
 | Q14 | Does the PL011 console work on the Pi 5 with the firmware's divisor? | The console is the primary debug channel | **Under QEMU `virt`, yes (patch 0014, 2026-12-05).** On the Pi 5: serial banner; test RX |
 | Q15 | What is the correct `arm-io/ranges` and `soc` base for the ADT? | The serial/GIC nodes are offsets from it | **The rule is settled (2026-12-05): XNU adds the parent address of `/arm-io` (second word of `ranges`) to every `reg`; `docs/facts.md`, "SoC base".** On the Pi 5: `0x107c000000` from the DTS, confirmed by the banner on the UART |

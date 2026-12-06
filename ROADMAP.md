@@ -7,8 +7,8 @@ criterion is reproducible by someone else.
 |---|---|---|---|
 | **M0 — Reference** | in progress | Pi 4 XNU reference boots under QEMU; tvOS 16.6 IPSW extracts cleanly | QEMU `raspi4b`, `qemu-virt-dtb`; IPSW tooling, ADT writer; HIL bench harness is in place |
 | **M1 — Hello UART** | in progress | `DarwinTV loader` banner on the Pi 5 debug UART | `bootloader/`, `configs/pi5/`; loader done and checked under QEMU, first Pi 5 boot waits for the EEPROM `BOOT_ORDER` change |
-| **M2 — XNU console** | in progress | XNU banner and `bsd_init` on the Pi 5 UART | loader handoff verified with the real kernel under QEMU; the `BCM2712` kernel builds without the KDK and prints its banner under QEMU, where it stops at the platform panic; next: platform expert, GICv2 and timer (`patches/0019` onward), then the first Pi 5 boot |
-| **M3 — Interrupts** | planned | GICv2 timer and UART RX IRQs stable | GIC-400 driver, PPI 27, SPI attach |
+| **M2 — XNU console** | in progress | XNU banner and `bsd_init` on the Pi 5 UART | under QEMU: loader handoff verified with the real kernel, then banner, platform expert, timer interrupt and `bsd_init` (`patches/0001`–`0021`), stopped at the pthread panic; next: the pthread kernel component (`patches/0022` onward) and the first Pi 5 boot |
+| **M3 — Interrupts** | in progress | GICv2 timer and UART RX IRQs stable | the timer's interrupt is taken under QEMU through a pexpert GICv2 driver (patch 0021); UART RX and the SPIs for drivers are not done |
 | **M4 — Root** | planned | HFS+ root mounts; `launchd` starts | M4a RAM-disk root via U-Boot; M4b SDHCI + HFS+ persistent root |
 | **M5 — PineBoard** | planned | tvOS home screen drawn at 1080p | IOSurface, IOMobileFramebuffer, HID, identity |
 | **M6 — Long tail** | planned | usable input/network/GPU | RP1/PCIe, USB, BT, V3D |

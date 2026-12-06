@@ -39,6 +39,10 @@ Branch `hil/pi5-bringup`, 2026-12-05:
   tree, and three fixes the published tree needs to reach its banner. Under QEMU `virt` the
   kernel prints `Darwin Kernel Version` and stops at `Unable to find driver for this platform`.
   Nothing has run on a Pi 5.
+- BCM2712 port, second step (`patches/0019`–`0021`): a platform expert in the kernel, matched by
+  the root `compatible` of the Pi 5 and of the QEMU `virt` tree; the kernel's random numbers
+  without the crypto module; the timer's interrupt taken through a GICv2 driver of pexpert, as an
+  IRQ. Under QEMU the kernel reaches `bsd_init` and stops at the pthread panic.
 - `tools/adt/adt.py` takes a board: `--board pi5` (the default) or `--board virt`; the tests
   parse the tree and check what XNU reads before its first panic.
 - The loader prints `CTR_EL0` (`ctr:`), the cache line sizes the kernel assumes for the board.
@@ -54,9 +58,9 @@ Branch `hil/pi5-bringup`, 2026-12-05:
 - `check-yaml` checks syntax only: it could not build mkdocs-material's `!!python/name:` tag.
 - `trailing-whitespace` and `end-of-file-fixer` skip `patches/`: they rewrote the 13 patch files
   in place (blank context lines of a unified diff are one space long).
-- The board patch series is planned from `patches/0019`. `docs/patches.md` lists the build series
-  (0001–0013) and the first step of the board series (0014–0018), and puts the console before the
-  interrupt controller, because the kernel banner needs no interrupt.
+- The board patch series is planned from `patches/0022`. `docs/patches.md` lists the build series
+  (0001–0013) and the first two steps of the board series (0014–0021), and puts the console before
+  the interrupt controller, because the kernel banner needs no interrupt.
 - `scripts/build-xnu.sh`: a make variable that names one of its settings (`MACHINE_CONFIGS=BCM2712`
   for instance) can be given as an argument; the board define of the library the script compiles
   itself follows the first machine configuration.
