@@ -34,13 +34,14 @@ Two of these change behaviour and are written down so that they are not forgotte
 - **0013.** A kext that needs one of the 35 removed symbols will not link against this kernel.
   The list is in the patch.
 
-## Applied series: board (0014–0030)
+## Applied series: board (0014–0034)
 
-The BCM2712 port as it stands, in three steps. The first (0014–0018) goes from a kernel that builds
+The BCM2712 port as it stands, in four steps. The first (0014–0018) goes from a kernel that builds
 to one that prints its banner; the second (0019–0021) goes from the banner to `bsd_init`, with
 the timer's interrupt delivered by the GIC; the third (0022–0030) goes from there to a first
-userland process, started from a RAM disk. Each patch from 0016 on answered a panic or a hang,
-measured under QEMU.
+userland process, started from a RAM disk; the fourth (0031–0034) completes IOKit matching and
+gives the RAM disk a file system with many files. Each patch from 0016 on answered a panic, a hang
+or a wait, measured under QEMU.
 
 | # | Patch | What it does |
 |---|---|---|
@@ -55,12 +56,16 @@ measured under QEMU.
 | 0022 | the kernel half of libpthread in the kernel image | `bsd/pthread/pthread_static.c` calls `pthread_start()` at start-up for the boards without kexts; `scripts/xnu/deps.sh` builds it from Apple's published libpthread, at `libpthread-514.100.2` |
 | 0023 | no TCP Fast Open without the crypto module | `bsd/netinet/tcp_subr.c`: without the module there is no key, so Fast Open stays off |
 | 0024 | mockfs builds for the boards without kexts | `config/MASTER` (`MOCKFS` under `nos_arm_pmap`) and three build fixes |
-| 0025 | a RAM-disk root when no platform expert has matched | `iokit/bsddev/IOKitBSDInit.cpp`: `IOSecureBSDRoot()` no longer dereferences a NULL platform expert; the memory device `rd=` names is mounted, logged as not authenticated; any other root is a panic |
+| 0025 | a RAM-disk root when no platform expert has matched | `iokit/bsddev/IOKitBSDInit.cpp`: `IOSecureBSDRoot()` no longer dereferences a NULL platform expert; the memory device `rd=` names is mounted, logged as not authenticated until 0032; any other root is a panic |
 | 0026 | SHA-256 from the kernel's own corecrypto | `libkern/crypto/corecrypto_sha2.c`: the three `SHA256_*` functions use `ccsha256_di()` when no table is registered |
 | 0027 | no memory-backed shortcut on a 64-bit kernel | `bsd/miscfs/mockfs/mockfs_vfsops.c`: the shortcut was written for a 32-bit kernel with 4 KiB pages |
 | 0028 | a static executable under `allow_static_exec` | `bsd/kern/mach_loader.c`: a RELEASE kernel refuses static executables; that boot-arg lets one through |
 | 0029 | an AMFI interface for the boards without its kext | `bsd/kern/amfi_static.c`: no entitlement, ever; a program that carries any is refused at exec |
 | 0030 | the core of BCM2712 enforces PAN | `pexpert/pexpert/arm64/board_config.h` declares `__ARM_PAN_AVAILABLE__`, so `copyio()` clears PAN around its copies |
+| 0031 | the keys a resource root has matched, without the kexts | `iokit/Kernel/IOService.cpp`: `doServiceMatch()` takes the property keys of IOResources when no personality matches, so a wait on `IOResourceMatched` is answered |
+| 0032 | the expert of BCM2712 registers itself | `iokit/Kernel/IOPlatformExpert.cpp`: on BCM2712, `start()` calls `registerService()` |
+| 0033 | the kernel's own MD5 without the crypto module | `libkern/crypto/md5.c` (new), `corecrypto_md5.c`, `crypto_internal.h`: `MD5Init`, `MD5Update` and `MD5Final` work when no table is registered |
+| 0034 | the MS-DOS file system in the kernel image | Apple's msdosfs.kext sources (`msdosfs-529.80.4`) in `bsd/msdosfs/`, wrappers in `bsd/miscfs/msdosfs/`, tried before mockfs at root |
 
 What these change, beyond making the kernel boot:
 
@@ -104,45 +109,74 @@ What these change, beyond making the kernel boot:
 - **0030.** PAN stays enforced; the kernel reaches a process's memory only from `copyio()`. The
   Cortex-A76 has it, and QEMU's model enforces it; the Pi 5's own `ID_AA64MMFR1_EL1.PAN` has not
   been read.
+- **0031.** Not guarded by a board: the code is in every kernel built from the tree, and runs
+  when the catalogue has no personality for a resource root, which is every pass of it in a
+  kernel that boots without the kexts.
+- **0032.** Since it the root is mounted unauthenticated without the line that said so at the
+  mount: the expert says it once, when it registers. Nothing checks the root device.
+- **0033.** MD5 is not a signature here: the digest gives an MS-DOS volume its UUID
+  (`msdosfs_generate_volume_uuid()`) and feeds the transforms of `ah_core.c`. SHA-1, SHA-384 and
+  SHA-512 still need the crypto module.
+- **0034.** A FAT volume keeps no permissions, so every file of it has mode 0755 and owner 99:99
+  (`msdosfs_getattr()`): any file is executable, by anyone. The root is read-only, as every root
+  is (`vfs_rootmountalloc_internal()`), and nothing of the volume is verified. The image needs a
+  `/dev` directory, where devfs mounts: without it nothing opens `/dev/console`.
 
 Left alone on purpose: the `start.s` block that routes the Pi 3's timer. It is Pi 3 hardware
 init, and the BCM2712 takes its timer as a GIC interrupt.
 
-Result under QEMU (`docs/building-xnu.md`):
+Not left alone on the bench: the same file enables FP/SIMD with one write to `CPACR_EL1` and no
+context synchronization event after it (`osfmk/arm64/start.s:763`), and on the Pi 5 the kernel of
+`patches/0001`–`0030` printed nothing in nine boots. The loader enables FP/SIMD before the jump
+since `bcf4ffc`; 0035 gives the kernel an `isb` of its own, which only the bench can validate
+(`docs/facts.md`, "FP/SIMD at the kernel's entry").
+
+Result under QEMU (`docs/building-xnu.md`), QEMU 11.1.0, the `virt` machine with `-cpu cortex-a76`:
 
 ```text
+BCM2712: the platform expert is registered; nothing answers SecureRootName, so no root device is authenticated
 BSD root: md0, major 1, minor 0
-IOSecureBSDRoot: no platform expert has matched; the root device md0 is not authenticated
 load_init_program: attempting to load /sbin/launchd
-dtv-init: process 1 is running, pid 1, from the RAM disk behind /sbin/launchd
+launchd: 0 of 4 programs failed; adopting what is left
+dtv-sh: the programs of the image, one to a line; a word without a slash
+dtv#
 ```
 
-The RAM disk is `tools/init/dtv-init`, which ticks every two seconds. IOKit matching never
-completes on this board: two waits of 30 s come back empty although the platform expert exists.
+The RAM disk is `tools/init/rootfs.img`, a FAT volume made by `tools/init/mkrootfs.sh`. The
+`/sbin/launchd` of the image runs four test programs (`fork`, `exec` of a second program, a pipe,
+three threads) and then starts `/bin/dtv-sh`, the shell of the serial console. Process 1 starts at
+0.48 s, and the prompt is up at 0.55 s; before 0031 and 0032 process 1 came at 60.3 s. A RAM disk
+that holds the bare executable `tools/init/dtv-init` still boots, through mockfs, with process 1
+at 0.41 s. Console input is no longer a patch: it is the boot argument `serial=3`.
 
-## Board series (planned, from 0031)
+## Board series (planned, from 0035)
 
 | # | Patch | Depends on | Purpose |
 |---|---|---|---|
-| 0031 | IOKit matching completes | 0030 | The platform expert never reaches the matched state: two waits of 30 s per boot, and no drivers until it does |
-| 0032 | A root with many files | 0030 | A real file system on the RAM disk, so that init execs other programs; then `fork`, `exec`, `pthread_create` in userland |
-| 0033 | Console input | 0032 | The UART readable from userland, and a static shell on the serial console |
-| 0034 | Interrupts for drivers | 0021 | An `IOInterruptController` over the same GIC: SPIs for the UART, SDHCI, display; the choice ADR 0009 defers |
-| 0035 | Secondary CPUs | 0032 | `cpus=` above 1; needs a real PRNG first (`random_cpu_init()` refuses a second CPU) |
-| 0036 | Entropy | 0020 | A PRNG in the kernel, fed by the board, to replace the permanent early DRBG |
-| 0037 | SDHCI | 0034 | microSD block device; no QEMU model, hardware only |
-| 0038 | HFS+ | 0037 | tvOS root mount |
-| 0039 | launchd and the shared cache | 0032, 0036 | Apple's userland from a tvOS IPSW: needs entitlements, which 0029 refuses |
-| 0040 | Display | 0039 | `MiniIOSurface`, `MiniIOMobileFramebuffer` (adapted) |
-| 0041 | HID | 0040 | `IOHIDFamily` + UART-injected events |
+| 0035 | a context synchronization event after the FP/SIMD enable | — | `osfmk/arm64/start.s` writes `CPACR_EL1` and goes on; the Cortex-A76 of the bench did not apply the write before the next instruction, and the kernel printed nothing in nine boots. Cannot be validated under QEMU, which applies the write at once: the bench decides |
+| 0036 | a PRNG of the kernel's own | 0020 | The early DRBG is the permanent generator since 0020, and `random_cpu_init()` panics on a secondary CPU while no PRNG is installed |
+| 0037 | Interrupts for drivers | 0021 | An `IOInterruptController` over the same GIC: SPIs for the UART, SDHCI, display; the choice ADR 0009 defers |
+| 0038 | Secondary CPUs | 0036, 0037 | An `IOCPU` for BCM2712 (the kernel links the generic ones of `IOCPU.cpp`), PSCI `CPU_ON`, IPIs; `cpus=` above 1 |
+| 0039 | SHA-1 and SHA-384/512 without the crypto module | 0026, 0033 | `corecrypto_sha1.c` and `corecrypto_sha2.c` still read the table the module never registers |
+| 0040 | Apple's user-side libpthread | 0022 | Threads were exercised through the kernel's ABI alone; Apple's libpthread needs headers the public SDK lacks |
+| 0041 | a writable root | 0034 | The RAM-disk root is read-only and FAT gives every file one mode |
+| 0042 | entropy from the board | 0036 | A PRNG fed by the board, in place of the seed the loader builds |
+| 0043 | SDHCI | 0037 | microSD block device; no QEMU model, hardware only |
+| 0044 | HFS+ | 0043 | tvOS root mount; `bsd/hfs` is not in the published tree |
+| 0045 | launchd and the shared cache | 0034, 0036 | Apple's userland from a tvOS IPSW: needs entitlements, which 0029 refuses |
+| 0046 | Display | 0045 | `MiniIOSurface`, `MiniIOMobileFramebuffer` (adapted) |
+| 0047 | HID | 0046 | `IOHIDFamily` + UART-injected events |
+
+Console input is not in the table: the boot argument `serial=3` starts the kernel's own reader of
+the UART (`docs/facts.md`, "Console input on BCM2712").
 
 This plan changes with what each boot shows; the dependency order is the part to keep. What a
 boot shows about the core itself (no PPL on this core, for instance) is fixed as it appears.
 
 The microSD slot is on the SoC, not behind RP1: `sdio1` at `0x10_00fff000` on SPI 273, bound in
-Linux by `sdhci-brcmstb.c`. So 0037 needs driver interrupts and nothing from PCIe. RP1 (USB,
-Ethernet, the 40-pin header) is a device of the third PCIe root complex and is not in the table;
-its map is [the research note of 2026-12-06](research/2026-12-06-pi5-storage-pcie-rp1.md).
+Linux by `sdhci-brcmstb.c`. So 0043 needs driver interrupts (0037) and nothing from PCIe. RP1
+(USB, Ethernet, the 40-pin header) is a device of the third PCIe root complex and is not in the
+table; its map is [the research note of 2026-12-06](research/2026-12-06-pi5-storage-pcie-rp1.md).
 
 ## Backport reference
 
@@ -157,8 +191,8 @@ for files and hardware sequencing, not as a cherry-pick source. See
 
 The pexpert **GICv2** path exists (patch 0021): the timer's interrupt, for the boot CPU. The
 IOKit `BCM2712InterruptController.cpp` from `xnu-on-pi` is what drivers need for SPIs and for a
-second CPU; it would attach at the same point. Record that choice in an ADR when the UART, SDHCI
-or display IRQs land.
+second CPU; it would attach at the same point (patch 0037 in the table). Record that choice in an
+ADR when the UART, SDHCI or display IRQs land.
 
 ## Rules
 

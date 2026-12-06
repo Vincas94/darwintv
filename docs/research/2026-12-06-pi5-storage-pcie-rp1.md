@@ -155,7 +155,7 @@ Confidence A for every row.
 | RP1 run line | `rp1_run_hog`: `gpios = <2 GPIO_ACTIVE_HIGH>`, `output-high`, "RP1 RUN pin" | DTB:622-627; `bcm2712-rpi-5-b.dts:655-660` | A |
 
 The meaning of the voltage control follows from the two properties: AON GPIO 3 high selects 1.8 V on the IO lines, low selects 3.3 V; AON GPIO 4 high powers the card (B, read from `states` and `enable-active-high`).
-The polarity of the direction register bits was not traced.
+The direction register is active for inputs: "direction bits have 0 = output and 1 = input" ([`gpio-brcmstb.c:671-673`](https://github.com/raspberrypi/linux/blob/c9052a63bb0e133439573d6eb78cfa98c36f19bf/drivers/gpio/gpio-brcmstb.c#L671-L673)).
 
 ### 3.6 RP1's peripherals
 
@@ -252,7 +252,7 @@ Offsets are from `0x10_00120000`.
 | post-setup | `PCIE_MISC_VDM_PRIORITY_TO_QOS_MAP_LO` `0x4168`, `_HI` `0x4164`, `PCIE_RC_TL_VDM_CTL1` `0x0a0c`, `PCIE_RC_TL_VDM_CTL0` `0x0a20` | `0xbbaa9888` in both map registers (the eight nibbles of the property, lowest first); CTL1 gets 0; CTL0 gets three bits set | :1138-1159 | "Match Vendor ID of 0", "Forward VDMs to priority interface anyway" |
 | link start | `0x04dc`, LNKCTL2 | target and maximum speed 2 | :1781-1783, :607-618 | "Limit the generation if specified" |
 | link start | `PCIE_HARD_DEBUG` `0x4304` | CLKREQ bits cleared | :1787-1790 | "Disable CLKREQ# input prior to link-up" |
-| link start | `PCIE_MISC_PCIE_CTRL` `0x4064` | bit `0x2` (PERSTB) set to 1: reset released | :1792, :1810, :1006-1016 | "Unassert the fundamental reset"; "Perst bit has moved and assert value is 0" |
+| link start | `PCIE_MISC_PCIE_CTRL` `0x4064` | bit `0x4` (`PCIE_MISC_PCIE_CTRL_PCIE_PERSTB_MASK`, :138) set to 1: reset released | :1792, :1810, :1006-1016 | "Unassert the fundamental reset"; "Perst bit has moved and assert value is 0" |
 | link start | `PCIE_HARD_DEBUG` `0x4304` | bit `0x200000` (L1SS enable) set, the other CLKREQ bits left clear | :1836, :1574-1640 | mode `"default"`: "Provides L0s, L1, and L1SS, but not compliant to provide Clock Power Management" |
 
 The inbound windows, with the register contents derived from the code and the three `dma-ranges` entries in device-tree order (B: the order of the list was not traced to the end).
