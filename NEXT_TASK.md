@@ -44,8 +44,9 @@ Tu me parles en français ; le code, les commits et la documentation du dépôt 
   threads, puis le prompt ; avec le seul `dtv-init`, bannière à +27 s et une ligne toutes les
   2 s. Q36 est fermée : le processus 1 mourait d'un SIGBUS parce que le noyau laisse `sp` aligné
   sur 8 octets alors qu'il en contrôle l'alignement sur 16 ; l'entrée de `tools/init`
-  (`dtv_start.S`, que `init.c` partage depuis) l'aligne. Un seul CPU, un seul interrupt (le
-  timer), toute la RAM de la carte donnée au noyau depuis 12:50 (Q37 fermée : `mem 0xfd000000`,
+  (`dtv_start.S`, que `init.c` partage depuis) l'aligne. Un seul CPU ; l'interrupt du timer et, depuis 18:46, celui de réception de la
+  console (`0041`, `0042` : une SPI du BCM2712 prise par notre GIC sur le vrai matériel ; la
+  ligne du UART est SPI 120 sur la carte, pas les 121 des arbres, Q54), toute la RAM de la carte donnée au noyau depuis 12:50 (Q37 fermée : `mem 0xfd000000`,
   255 606 pages libres, le trou de 12 Mio retenu par `0039` ; `dtv-page` a écrit et relu
   2,5 Gio, 163 840 pages, 0 erreur, à 13:44), aucun pilote (SD, HFS+, HID, RP1) ; la console du
   noyau est sur HDMI depuis 14:07 (le chargeur lit le framebuffer dans `/chosen/log`).
@@ -132,7 +133,19 @@ quatrième, `BNCH`, le haché du nonce de démarrage, n'a aucune source dans l'I
 journal du chargeur de l'EEPROM, `/chosen/log`, qui est fait d'enregistrements de 12 octets
 d'en-tête et de texte, et remplit `boot_args.Video` ; au banc à 14:05 le journal du démarrage est
 sur HDMI, à 14:07 la console du noyau y est, tapée depuis le Mac, à 14:10 le chargeur suit le
-firmware à 16 bpp : `logs/screen_20261206-140543.jpg`, `-140727.jpg`, `-140959.jpg`).
+firmware à 16 bpp : `logs/screen_20261206-140543.jpg`, `-140727.jpg`, `-140959.jpg`),
+**interruptions des pilotes fait entre 16:26 et 18:47** (`0041` : l'entrée d'IRQ donne chaque
+SPI au gestionnaire installé pour son numéro ; `0042` : la réception du PL011 alimente la
+console, avec `uartirq=0` pour rester sondée ; prouvé sous QEMU puis au banc à 18:46 :
+`armed: INTID 152`, `receive interrupt taken (INTID 152)`, `logs/uart_20261206-184520.log`.
+Trouvé au banc en dix boots : la ligne d'interruption du UART est **SPI 120** sur la carte,
+alors que l'arbre du firmware et celui de Linux disent 121 (Q54 : à lire sous Raspberry Pi OS) ;
+le lecteur de la console tourne interruptions masquées, donc un `printf` depuis lui panique.
+`Board.uart_spi` dans `tools/adt` porte le numéro ; `scripts/apply-patches.sh` repaired (il
+reconnaît la série appliquée quand un correctif touche les lignes d'un autre, 6 tests). Un
+pilote lié au noyau prend sa SPI par `pe_gicv2_configure()`, `pe_gicv2_install()`,
+`pe_gicv2_enable()` ; le contrôleur IOKit reste planifié (0043), les lignes du plan sont
+décalées de deux à partir de 0044 ; SDHCI est 0049 et lit son numéro sur la carte d'abord).
 
 **A0. Le chargeur et le harnais, avant le noyau.** Trois travaux :
 (1) Q39 : le chargeur affiche une réservation du firmware (`0x3fd23240+0x37` par TFTP,

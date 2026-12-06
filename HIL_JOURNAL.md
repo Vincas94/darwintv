@@ -12,7 +12,9 @@ Since 11:11 the HDMI capture has a frame: four bands painted in the bootloader's
 the test stub (the entry of 11:07). Since 12:50 the kernel has the whole memory of the board:
 255,606 free pages, the hole between the banks withheld (the entry of 12:50); a program has
 written and read 2.5 GiB of it (13:44). Since 14:07 the console of the kernel is on HDMI, in
-the framebuffer of the bootloader that the loader describes (the entry of 13:43). Before it, the same night and morning: XNU on the
+the framebuffer of the bootloader that the loader describes (the entry of 13:43). Since 18:46
+the kernel takes a shared peripheral interrupt of the BCM2712 on the board, the receive
+interrupt of its console, on SPI 120 (the entry of 16:26). Before it, the same night and morning: XNU on the
 board for the first time (2026-12-06 04:46, after the EEPROM change and the network boot of
 2026-12-05 23:20), and the DarwinTV card booting by itself (08:10).
 
@@ -27,7 +29,7 @@ this journal.
 | EEPROM bootloader | `086b83e3`, 2026/05/26 16:01:25, `BUILD_TIMESTAMP=1779807685`; never to be updated (`rpi-eeprom-update` would flash a newer release) | factory/previous owner |
 | EEPROM config | `BOOT_UART=1`, `POWER_OFF_ON_HALT=0`, `BOOT_ORDER=0xf12` (upper slot; the lower one keeps `0xf461`): network first, then the SD card | 2026-12-05 23:33, the one EEPROM write |
 | SD card | the DarwinTV card (16 GB: FAT32 `BOOT` with the loader at `0x80000` and a known-good payload, empty HFS+ `TVOS`), put in the board by Anthony on 2026-12-06; the NAS card (NasPi) is out of the board | 2026-12-06 |
-| Power | off since 14:19:45, by the plug, `hil-power off --wait-sd 0` | 2026-12-06 |
+| Power | off since 18:47:29, by the plug, `hil-power off --wait-sd 0` | 2026-12-06 |
 
 ## Experiments
 
@@ -989,6 +991,68 @@ at 16 bpp is not the one XNU paints (cyan for white). The serial input reaches t
 **The bench as it was left (14:19).** Plug off (alias and MAC verified, 14:19:45); `/srv/tftp`
 empty (`hil-deploy --empty`); `darwintv-netboot.service` inactive, not found.
 
+### 2026-12-06, 16:26 to 18:47 — interrupts for drivers on the board: 0041 and 0042; the line of the console is SPI 120
+
+`patches/0041` (the entry of the IRQ gives each shared peripheral interrupt to its handler) and
+`patches/0042` (the receive interrupt of the PL011 feeds the console), `Board.uart_spi` in
+`tools/adt/adt.py`. The kernel `xnu-8796.141.3-9-g7bb03c0` and its predecessors of the afternoon,
+the loader `cff65f4c…` at `0x80000`, the RAM disk with `dtv-page`, `serial=3`, commands typed by
+`hil-uart --send`.
+
+**Symptom (16:27, `logs/uart_20261206-162652.log`).** `BCM2712: PL011 receive interrupt armed:
+INTID 153`, as the tree of the firmware says (`uart10: serial@7d001000`, SPI 121). At +62.179
+`dtv-echo 3 interrupts` is sent, and the only answer is its echo, written at +135.106. The line
+"taken" never comes.
+
+**Diagnosis, in six boots.**
+
+1. The command had no carriage return (the `>> sent` marker of the capture says 21 bytes), so
+   the shell had nothing to run, and a line without its end is written to the capture when the
+   capture ends. A second boot was lost to it (`logs/uart_20261206-175803.log`), and one to the
+   receive timeout interrupt masked (`logs/uart_20261206-164036.log`: no difference; taken back).
+2. With the carriage return (`logs/uart_20261206-180428.log`): answered 0.2 s after it was sent.
+   The console works, by polling. A probe that printed from the poll panicked: `Console I/O from
+   interrupt-disabled context`. The reader is `serial_keyboard_poll()`, a thread continuation with
+   the interrupts masked: the proof line of 0042, a `printf` of the reader, could never come on the
+   board. The lines of 0042 now go to the UART itself in that context.
+3. The probe written to the UART (`logs/uart_20261206-181124.log`): the UART asserts its
+   interrupt (`UARTIMSC` `0x50`, `UARTMIS` `0x50`) and its handler has never run. The fields of
+   the GIC of that line were void: two static arrays of one name in two files.
+4. The probe corrected (`logs/uart_20261206-182009.log`, `-182720.log`): INTID 153 enabled, of
+   priority `0x80`, for CPU 0, level, and **not pending** while the UART asserts; `GICC_PMR`
+   reads `0xf0`, `GICD_TYPER` `0xfc69`; pending: INTID 129, 141, 152 and 260.
+5. A handler installed for 152 (`logs/uart_20261206-183329.log`): taken once when the line
+   arrives, the FIFO of the UART not empty.
+6. The test of the mask (`logs/uart_20261206-183941.log`): 152 is pending with the UART
+   unmasked, clear after `UARTIMSC` is written 0, pending again when the mask returns; 153 stays
+   clear throughout.
+
+**Result (`logs/uart_20261206-184520.log`, power on at 18:45:28.1).** The patches as committed,
+the tree giving the console `<0 120 4>`:
+
+| Time since power on | Event | Line |
+|---|---|---|
+| +37.8 s | XNU | `BCM2712: GICv2 distributor 0x107fff9000 …`; `BCM2712: PL011 receive interrupt armed: INTID 152` |
+| +55.0 s | typed | `dtv-echo 3 interrupts\r` |
+| +55.2 s | the reader | `dtv# BCM2712: PL011 receive interrupt taken (INTID 152)`, on the UART itself |
+| +55.2 s | the program | `dtv-echo: pid 14, argc 3` |
+| +71.0 s | typed | `dtv-page\r` |
+| +72.6 s | the program | `dtv-page: wrote 163840 pages of 16 KiB at 280000000, 2560 MiB`, `read them back, 0 wrong`, `ok` |
+
+**What it shows.** A shared peripheral interrupt of the BCM2712 is delivered by the GIC to a
+handler of our kernel on the real board, and the console of the kernel is read by its interrupt
+there. **A**: the line of the console UART is SPI 120 on that board, where the tree of the
+firmware and the tree of Linux say 121; the reader of the console runs with the interrupts masked
+(`docs/facts.md`).
+
+**What it does not show.** Only the SPI of the console is proven on the board; the SDHCI slot
+(SPI 273 in the trees) is the next, and every number of the trees is to be read on the board
+first (Q54). The kernel is taken to run in the Secure state, by inference (Q55). No controller of
+IOKit exists (planned, 0043).
+
+**The bench as it was left (18:47).** Plug off (alias and MAC verified, 18:47:29); `/srv/tftp`
+empty (`hil-deploy --empty`); `darwintv-netboot.service` inactive, not found.
+
 ## Dead ends (do not retry)
 
 | Idea | Why not |
@@ -1021,6 +1085,10 @@ empty (`hil-deploy --empty`); `darwintv-netboot.service` inactive, not found.
 | `start4.elf` and `fixup4.dat` on the TFTP root, with `kernel=kernel8.img` | Never requested: the EEPROM bootloader starts the kernel itself and sets its own framebuffer. Not a dead end for the display (that framebuffer is live), one for the mailbox. |
 | Read `pas de signal` from `hil-screen` as "nothing on HDMI" | It is said of any all-black frame; the bootloader's framebuffer was there, black. |
 | `hil run` without `hil setup` first | `hil run` neither installs nor starts the netboot service. Without it the DHCP has no answer, the firmware waits 45 s and boots the SD card. After a session left neutral: `hil setup`, then `hil run`. |
+| Type a command on the serial line without its carriage return | `hil-uart --send` writes what it is given: `\r` is Enter and nothing adds it. The echo comes, no line is run, and the capture writes a line without its end only when it ends. Read the `>> sent` marker of the capture before reading a silence (two boots, 16:27 and 17:58) |
+| Print from the poll of the kernel with `printf` | `serial_keyboard_poll()` runs as a thread continuation with the interrupts masked: `console_io_allowed()` panics, "Console I/O from interrupt-disabled context" (`logs/uart_20261206-180428.log`). To say something from there, write the UART itself |
+| Give the console the SPI of the trees on the board | The tree of the firmware and the tree of Linux say 121, and the board answers at 120: INTID 153 is enabled and never pending while the UART asserts (four boots with a probe). `Board.uart_spi` says 120; Q54 |
+| Mask the receive timeout interrupt of the PL011 to explain the board | No difference (`logs/uart_20261206-164036.log`): the line was elsewhere. Taken back |
 | Read the log of the bootloader (`/chosen/log`) as the text the UART prints | The buffer holds records: 12 bytes of header (a time in microseconds, the flags, `00 00 01 00`), then the text, the next header at once; the UART adds `MESS:…: ` when it prints. Five boots went to learn it: dump the bytes first (`HIL_JOURNAL.md`, entry of 13:43). |
 | Ask the bootloader for another size with `framebuffer_width` and `framebuffer_height` | Not honoured: 1280×720 asked, 1920×1080 set (14:10). `framebuffer_depth` is. |
 | The loader of `73c66c7` with `LOAD_ADDR=0x00080000` on the make command line | Only the link moves: `board.h` of that commit compares with `0x200000` and the image refuses (`wrong load address; update EEPROM`). The variable came with `bcf4ffc`. |

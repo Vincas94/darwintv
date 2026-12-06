@@ -84,3 +84,10 @@ The older `xnu-on-pi5` branch is still the RPI4 port (`RPI4.h`, `pe_gicv2.c`,
 > acknowledge and the end of interrupt written inside `sleh_fiq()`. The IOKit controller remains the
 > path for drivers: it attaches where patch 0021 does and publishes the SPIs. The decision is
 > unchanged.
+
+> **Note, 2026-12-06.** The pexpert path carries more than the timer since `patches/0041`: the
+> entry of the IRQ gives every shared peripheral interrupt to the handler installed for its ID,
+> and `patches/0042` makes the receive interrupt of the console the first client (taken on the
+> board at 18:46). A driver built into the kernel takes its own through `pe_gicv2_configure()`,
+> `pe_gicv2_install()` and `pe_gicv2_enable()`. The IOKit controller stays planned (0043 in
+> `docs/patches.md`): the decision is unchanged, and the SPIs work before it.

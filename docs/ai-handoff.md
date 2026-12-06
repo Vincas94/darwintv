@@ -19,10 +19,12 @@ breaking the project.
 
 ## Current state in one paragraph
 
-XNU `xnu-8796.141.3` plus `patches/0001`–`0040` builds with Xcode alone, as the `BCM2712`
+XNU `xnu-8796.141.3` plus `patches/0001`–`0042` builds with Xcode alone, as the `BCM2712`
 configuration of the Raspberry Pi 5 (`scripts/build-xnu.sh`), and it **boots on a real Pi 5 to
 a root shell** since 2026-12-06 09:43: through our loader, fetched over the network from the
-PiKVM, it prints its banner, takes its timer interrupt through a GICv2 driver, registers its
+PiKVM, it prints its banner, takes its timer interrupt and, since 18:46, the receive interrupt of
+its console through a GICv2 driver of pexpert (0041, 0042: the first shared peripheral
+interrupt of the BCM2712 taken by our kernel on the board), registers its
 platform expert, mounts a FAT RAM disk as root, and its `launchd` runs four test programs
 (fork, exec, a pipe, threads) before the shell `dtv# `. Since 10:41 the kernel needs no help
 for FP/SIMD (0035, its own `isb`, validated with a loader that enables nothing) and since 10:43
@@ -34,8 +36,9 @@ IPSW does not carry (Q53, the decision of Anthony). Since 12:50 the
 kernel has the whole memory of the board (Q37 closed: a window of `0xfd000000` from the kernel's
 base, the hole between the banks withheld by 0039, 255,606 free pages). The
 loader reads the firmware's tree alike everywhere and reports PSCI (`smc`), the four cores, the
-interrupt of the console (INTID 153) and the banks; no secondary core enters it (Q39 closed at
-10:58). The framebuffer that the EEPROM bootloader sets (`0x3f400000`, 1920×1080, over the
+interrupt of the console as the firmware's tree gives it (INTID 153) and the banks, while
+the ADT gives the console SPI 120 (INTID 152) since 18:46: on the board the line of the UART is
+not where the trees say (Q54); no secondary core enters it (Q39 closed at 10:58). The framebuffer that the EEPROM bootloader sets (`0x3f400000`, 1920×1080, over the
 network) is live on HDMI after the handoff: the test stub painted four bands there at 11:11, the
 first frame of the bench; `start4.elf` is never loaded. The framebuffer is in no node of the
 tree: the loader reads it in the log of the bootloader (`/chosen/log`, records of 12 bytes of
@@ -43,7 +46,7 @@ header and text) and fills `boot_args.Video`; since 14:07 the console of the ker
 with a boot line `serial=2` (the serial line keeps the input), without a patch of the kernel. No
 driver of the display exists for userland.
 Under QEMU `virt` the same kernel runs the same image to the prompt at boot +0.55 s. The kernel
-has one CPU, the timer's interrupt alone, the whole memory of the board (`dtv-page` wrote and
+has one CPU, the interrupts of the timer and of the console, the whole memory of the board (`dtv-page` wrote and
 read 2.5 GiB of it on the board at 13:44), no entropy source measured (Q49), and no driver for
 the SD card, HFS+, HID or RP1; the bench types into the shell of the board (`hil-uart --send`, Q38 closed).
 No tvOS root exists; the IPSW of tvOS 16.6 is on the bench Mac (outside the repository, never

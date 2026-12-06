@@ -14,7 +14,7 @@ at offset X is at CPU `0x10_00000000 + X`: the `ranges` of that node is
 |---|---|---|
 | RAM | `0x0` … (from firmware FDT) | parse `/memory` |
 | `soc` base | `0x10_7c000000` | `arm-io/ranges` parent base; the `soc` node spans `0x10_00000000` to `0x10_80000000` |
-| **Debug UART (UART10 / `_uart0`)** | **`0x10_7d001000`** | PL011, 0x200, IRQ SPI 121 |
+| **Debug UART (UART10 / `_uart0`)** | **`0x10_7d001000`** | PL011, 0x200, IRQ SPI 121 in the trees; SPI 120 on the board of the bench (`docs/facts.md`, the bench unit) |
 | **GIC-400 GICD** | **`0x10_7fff9000`** | 0x1000 |
 | **GIC-400 GICC** | **`0x10_7fffa000`** | 0x2000 |
 | GIC-400 GICH | `0x10_7fffc000` | 0x2000 |

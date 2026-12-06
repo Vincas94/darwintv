@@ -11,6 +11,19 @@ Branch `hil/pi5-bringup`, 2026-12-06:
 
 ### Added
 
+- XNU 0041, the entry of the IRQ gives each shared peripheral interrupt of the GIC to the handler
+  installed for its ID (`pe_gicv2_configure()`, `pe_gicv2_install()`, `pe_gicv2_enable()`,
+  `pexpert/pexpert/arm/gicv2.h`; `GICD_IGROUPR` is never written for an SPI), and 0042, the
+  receive interrupt of the PL011 feeds the console's input (a buffer of 1024 bytes that the
+  poll reads first; `uartirq=0` keeps the console polled). `Board.uart_spi` in `tools/adt/adt.py`
+  gives `uart0` its `interrupt-parent` and `interrupts`. Under QEMU: `armed: INTID 33`, then
+  `taken (INTID 33)` at the first line typed. On the Pi 5 at 18:46: `armed: INTID 152`, `taken
+  (INTID 152)`; the line of the console is SPI 120 on that board, where the trees say 121.
+  Two tests more in `tests/test_adt.py`.
+- `scripts/apply-patches.sh` knows an applied series on a clone where the patches are committed,
+  or where a later patch changed the lines of an earlier one: a patch is applied when the
+  clone holds its commit or when it can be reversed, and a patch that is applied proves that
+  every patch before it is. Six tests in `tests/test_apply_patches.py`.
 - XNU 0039, the loader and the packer give the kernel the whole memory of the Pi 5 (Q37): the
   payload of `tools.payload pack --upper-bank` carries `/chosen/reserved-ranges`, empty, as a mark;
   the loader widens the kernel's window to the top of the highest bank of the firmware's tree and

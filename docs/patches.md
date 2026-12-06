@@ -481,26 +481,91 @@ So the gate is not passed, and it stops there: three property fixes, and a fourt
 device tree fact of the IPSW answers. The boot stops in the first security extension, before APFS,
 IOStorageFamily, AppleEffaceableStorage and the zlib compressor report what they find.
 
-## Board series (planned, from 0041)
+## Applied series: interrupts for drivers (0041, 0042)
+
+Ours. [ADR 0009](decisions/0009-bcm2712-backport.md) kept the pexpert GICv2 path for the timer
+and deferred an IOKit controller until a driver needs a shared peripheral interrupt (SPI). The
+slot of the SD card is the first that will. The entry of the IRQ now gives every SPI to the
+handler installed for its ID, and the first client is the receive interrupt of the console: XNU
+read the PL011 by polling only, every 16 ms (`serial_keyboard_poll()`,
+`osfmk/console/serial_general.c`), against sixteen characters of FIFO and no flow control.
+
+| # | Patch | What it does | Ported from |
+|---|---|---|---|
+| 0041 | GICv2 gives each shared peripheral interrupt to its handler | `pexpert/arm/pe_gicv2.c`: the IRQ entry of 0021 keeps the timer's path and gives every other SPI to a record kept by interrupt ID, with the five values `ml_install_interrupt_handler()` stores for a CPU (on arm64 that function fills one record per CPU, and `sleh_irq()` calls it for every IRQ: there is no array by source to reuse); an SPI with no handler is counted and disabled at the Distributor, since a level-sensitive one would be acknowledged again at once. `pexpert/pexpert/arm/gicv2.h` (new): `pe_gicv2_configure()` (priority, target CPU, edge or level, pending cleared, all from the three `interrupts` cells of a device tree node), `pe_gicv2_install()`, `pe_gicv2_enable()`, `pe_gicv2_disable()`, `pe_gicv2_clear_pending()`. `pexpert/pexpert/arm/Makefile`: the header is exported | — (ours). ARM IHI 0048B.b. Inokinoki 0040 (`BCM2711GIC.cpp`) read, not taken: it writes `GICD_IGROUPR` |
+| 0042 | the receive interrupt of the PL011 feeds the console's input | `pexpert/arm/pe_serial.c`: `pe_serial_take_receive_interrupt()` takes the first `interrupts` of the console's node through 0041 and unmasks RXIM and RTIM; the handler drains the FIFO into a buffer of 1024 bytes and masks at the UART only when it is full; the poll reads the buffer first and the FIFO next, interrupts masked for the take; `uartirq=0` keeps the console polled. The proof lines are the reader's. `pexpert/arm/pe_gicv2.c`: one call at the end of `pe_gicv2_init()`. `pexpert/pexpert/arm/protos.h`: the prototype. `tools/adt/adt.py`: `Board.uart_spi`, the `interrupt-parent` and `interrupts` of `uart0` | — (ours). ARM DDI 0183; Linux `amba-pl011.c` for the mask written with the UART enabled |
+
+What it changes:
+
+- The timer keeps its path; the software-generated interrupts (none is sent), the private
+  interrupts other than the timer and every CPU but the boot one are left alone. `GICD_IGROUPR`
+  is never written for an SPI.
+- How a driver takes one: `pe_gicv2_configure(node, 0, priority, &intid)` reads the first triple
+  of `interrupts` of the node (a shared interrupt, its number, the trigger), writes the priority,
+  the CPU and the trigger and clears what is pending; `pe_gicv2_install()` puts the handler;
+  `pe_gicv2_enable()` fails when the Set-Enable bit does not read back.
+- What a handler must respect: it runs with the interrupts masked, on the boot CPU, before the
+  end of interrupt is written; it may not write the console; a level-sensitive interrupt must be
+  deasserted by its device before the handler returns, or disabled with `pe_gicv2_disable()`
+  until the driver can serve it.
+- The console: with `interrupt-parent` and `interrupts` on `uart0` (`Board.uart_spi` in
+  `tools/adt/adt.py`) and without `uartirq=0`, what arrives is read by the interrupt.
+- The lines that prove it are the reader's: through the console where it may be written, to the
+  UART itself where it may not. On the board the reader is the poll, a thread continuation with
+  the interrupts masked.
+
+Under QEMU (QEMU 11.1.0, `-M virt,gic-version=2`), with the tree of `tools/adt` (the console
+`interrupts = <0 1 4>`): `BCM2712: PL011 receive interrupt armed: INTID 33`, and at the first
+line typed `BCM2712: PL011 receive interrupt taken (INTID 33)`, once; the command is answered and
+`dtv-page` ends `ok`; with `uartirq=0` the console is polled. 117 characters typed at once arrive
+whole; 1023 are taken; 1500 fill the buffer, which the tty of XNU could not have held anyway
+(`MAX_INPUT` is 1024, as on the kernel without these patches).
+
+### On the bench (2026-12-06, 16:26 to 18:47)
+
+Ten boots, the kernel `xnu-8796.141.3-9-g7bb03c0` and its predecessors of the afternoon, the
+loader `cff65f4c…`, `serial=3`, two commands typed on the serial line.
+
+| Capture | What it showed |
+|---|---|
+| `logs/uart_20261206-162652.log`, `-175803.log` | with the console on SPI 121, as the trees say: `armed: INTID 153`. The line typed had nothing but its echo: the commands of these two boots were sent without their carriage return (the `>> sent` marker of the capture says it), and the proof line of the reader never came |
+| `logs/uart_20261206-164036.log` | the same with the receive timeout interrupt masked: no difference. The mask was taken back |
+| `logs/uart_20261206-180428.log` | the line typed with its carriage return: answered 0.2 s after it was sent. A probe that printed from the poll panicked: `Console I/O from interrupt-disabled context` |
+| `logs/uart_20261206-181124.log` | the probe written to the UART itself: the UART asserts its interrupt (`UARTIMSC` `0x50`, `UARTMIS` `0x50`) and its handler has never run. The fields of the GIC of that line were void: the probe printed an array of its own |
+| `logs/uart_20261206-182009.log`, `-182720.log` | the probe corrected: INTID 153 enabled, of priority `0x80`, for CPU 0, level, **not pending** while the UART asserts; `GICC_PMR` reads `0xf0`; INTID 152 is pending, with 129, 141 and 260 |
+| `logs/uart_20261206-183329.log` | a handler installed for 152 runs once when the line arrives, the FIFO of the UART not empty |
+| `logs/uart_20261206-183941.log` | 152 loses its pending state when `UARTIMSC` is written 0 and takes it back when the mask returns; 153 stays clear throughout |
+| `logs/uart_20261206-184520.log` | the patches as committed, the tree giving `<0 120 4>`: `armed: INTID 152`; `dtv-echo 3 interrupts` sent at +62.155, `receive interrupt taken (INTID 152)` at +62.356, the command answered; `dtv-page` at `read them back, 0 wrong`, `ok` |
+
+The line of the console is SPI 120 on that board, where the tree of the firmware and the tree of
+Linux say 121 (`docs/facts.md`, the row of the bench unit, and Q54). The kernel is taken to run
+in the Secure state there (Q55).
+
+Dead ends of these boots: reading the absence of the proof line as a hang (the commands had no
+carriage return, and a capture writes a line without its end only when it ends); masking the
+receive timeout interrupt; a probe that prints from the poll; two static arrays of one name in
+two files.
+
+## Board series (planned, from 0043)
 
 | # | Patch | Depends on | Purpose | Ported from |
 |---|---|---|---|---|
-| 0041 | Interrupts for drivers | 0021 | An `IOInterruptController` over the same GIC: SPIs for the UART, SDHCI, display; the choice ADR 0009 defers | Inokinoki 0040 (`BCM2711GIC.cpp`); xnu-on-pi, read: keep the timer and the IPIs in the pexpert handler, add the receive interrupt of the PL011, never write `GICD_IGROUPR` |
-| 0042 | Secondary CPUs | 0035, 0036, 0041 | An `IOCPU` for BCM2712 (the kernel links the generic ones of `IOCPU.cpp`), PSCI `CPU_ON`, IPIs; `cpus=` above 1 | ios-sweet 0018, 0065, 0078; Inokinoki 0023 (the boot CPU as an `IOCPU`); xnu-on-pi, read: PSCI `CPU_ON` through a trampoline of the loader, the boot CPU registered first |
-| 0043 | SHA-1 and SHA-384/512 without the crypto module | 0026, 0033 | `corecrypto_sha1.c` and `corecrypto_sha2.c` still read the table the module never registers | ios-sweet 0032, 0033; Inokinoki 0028, 0029  |
-| 0044 | Apple's user-side libpthread | 0022 | Threads were exercised through the kernel's ABI alone; Apple's libpthread needs headers the public SDK lacks | ios-sweet 0019  |
-| 0045 | a writable root | 0034 | The RAM-disk root is read-only and FAT gives every file one mode | ios-sweet 0029 (unsealed root), 0031 (`rootrw=1`), 0052 (atomic renames) |
-| 0046 | entropy from the board | 0036 | A PRNG fed by the board, in place of the seed the loader builds | xnu-on-pi `b80a4ff`, read: the RNG200 protocol, an `entropy-source` node and the kernel reader |
-| 0047 | SDHCI | 0041 | microSD block device; no QEMU model, hardware only | Inokinoki 0038 (`bcm2837_sd.c`: the controller of the Pi 3 and 4, not the Pi 5's)  |
-| 0048 | HFS+ | 0047 | tvOS root mount; `bsd/hfs` is not in the published tree | ios-sweet 0026; Inokinoki 0035  |
-| 0049 | launchd and the shared cache | 0034, 0036, 0048, 0052, 0053 | Apple's userland from a tvOS IPSW, on the HFS+ root of 0047, with the entitlements of 0051 and the policy of 0052 first | ios-sweet 0029, 0031, 0052 for the root; 0059 and 0061 for the identity and the display size |
-| 0050 | Display | 0049 | `MiniIOSurface`, `MiniIOMobileFramebuffer` (adapted) | ios-sweet 0046, 0056; Inokinoki 0047 to 0049  |
-| 0051 | HID | 0050 | `IOHIDFamily` + UART-injected events | ios-sweet 0058  |
-| 0052 | AMFI with entitlements, and AppleKeyStore | 0029 | ios-sweet 0035, 0036 and 0038 replace our 0029, which refuses every entitlement: Apple's launchd needs some | ios-sweet 0035, 0036, 0038, 0040, 0045 (AppleKeyStore and watchdog stand-ins) |
-| 0053 | a sandbox policy | 0052 | Apple's userland expects one where our kernel has none | ios-sweet 0050, 0064 (the permissive policy and `PRIV_WORK_INTERVAL`) |
-| 0054 | crash reports with a reason | 0049 | Apple's daemons die with a reason that the serial line must show: the bench has no other channel | ios-sweet 0043, 0044, 0066 |
-| 0055 | AES without the crypto module | — | `g_crypto_funcs` is still NULL on ours; their kernel died in `tcp_init` and on `lo0` without it | ios-sweet 0020 |
-| 0056 | a clean restart | 0019 | `PSCI_SYSTEM_RESET` in the `haltRestart` of our expert: the only restart path the reference has for BCM2712, and a clean reboot for the bench | xnu-on-pi, read |
+| 0043 | An `IOInterruptController` over the GIC | 0041, 0042 | a driver of IOKit owns an `IOInterruptEventSource`: the controller registers under the name `IODTMapOneInterrupt()` looks up (`IOInterruptController%08X`, the `AAPL,phandle` of `gic`: `iokit/Kernel/IODeviceTreeSupport.cpp`), reads the three cells itself (the base class takes its vector number from the first, the type), and masks at the GIC while a work loop defers; every device node of the ADT carries `interrupt-parent` and `interrupts`. A driver built into the kernel needs none of it today: `pe_gicv2_configure()`, `pe_gicv2_install()`, `pe_gicv2_enable()` | Inokinoki 0040 (`BCM2711GIC.cpp`), read: it registers under a fixed name that the tree mapping never looks up and writes `GICD_IGROUPR` |
+| 0044 | Secondary CPUs | 0035, 0036, 0041 | An `IOCPU` for BCM2712 (the kernel links the generic ones of `IOCPU.cpp`), PSCI `CPU_ON`, IPIs; `cpus=` above 1 | ios-sweet 0018, 0065, 0078; Inokinoki 0023 (the boot CPU as an `IOCPU`); xnu-on-pi, read: PSCI `CPU_ON` through a trampoline of the loader, the boot CPU registered first |
+| 0045 | SHA-1 and SHA-384/512 without the crypto module | 0026, 0033 | `corecrypto_sha1.c` and `corecrypto_sha2.c` still read the table the module never registers | ios-sweet 0032, 0033; Inokinoki 0028, 0029  |
+| 0046 | Apple's user-side libpthread | 0022 | Threads were exercised through the kernel's ABI alone; Apple's libpthread needs headers the public SDK lacks | ios-sweet 0019  |
+| 0047 | a writable root | 0034 | The RAM-disk root is read-only and FAT gives every file one mode | ios-sweet 0029 (unsealed root), 0031 (`rootrw=1`), 0052 (atomic renames) |
+| 0048 | entropy from the board | 0036 | A PRNG fed by the board, in place of the seed the loader builds | xnu-on-pi `b80a4ff`, read: the RNG200 protocol, an `entropy-source` node and the kernel reader |
+| 0049 | SDHCI | 0041 | microSD block device; no QEMU model, hardware only | Inokinoki 0038 (`bcm2837_sd.c`: the controller of the Pi 3 and 4, not the Pi 5's)  |
+| 0050 | HFS+ | 0049 | tvOS root mount; `bsd/hfs` is not in the published tree | ios-sweet 0026; Inokinoki 0035  |
+| 0051 | launchd and the shared cache | 0034, 0036, 0050, 0054, 0055 | Apple's userland from a tvOS IPSW, on the HFS+ root of 0047, with the entitlements of 0051 and the policy of 0052 first | ios-sweet 0029, 0031, 0052 for the root; 0059 and 0061 for the identity and the display size |
+| 0052 | Display | 0051 | `MiniIOSurface`, `MiniIOMobileFramebuffer` (adapted) | ios-sweet 0046, 0056; Inokinoki 0047 to 0049  |
+| 0053 | HID | 0052 | `IOHIDFamily` + UART-injected events | ios-sweet 0058  |
+| 0054 | AMFI with entitlements, and AppleKeyStore | 0029 | ios-sweet 0035, 0036 and 0038 replace our 0029, which refuses every entitlement: Apple's launchd needs some | ios-sweet 0035, 0036, 0038, 0040, 0045 (AppleKeyStore and watchdog stand-ins) |
+| 0055 | a sandbox policy | 0054 | Apple's userland expects one where our kernel has none | ios-sweet 0050, 0064 (the permissive policy and `PRIV_WORK_INTERVAL`) |
+| 0056 | crash reports with a reason | 0051 | Apple's daemons die with a reason that the serial line must show: the bench has no other channel | ios-sweet 0043, 0044, 0066 |
+| 0057 | AES without the crypto module | — | `g_crypto_funcs` is still NULL on ours; their kernel died in `tcp_init` and on `lo0` without it | ios-sweet 0020 |
+| 0058 | a clean restart | 0019 | `PSCI_SYSTEM_RESET` in the `haltRestart` of our expert: the only restart path the reference has for BCM2712, and a clean reboot for the bench | xnu-on-pi, read |
 
 The column "Ported from" names the patch of `ios-sweet` (MIT) or of `Inokinoki/xnu-bcm2711-hackintosh"`
 (Apache-2.0, on our tag) that answers the row, or what is read in `xnu-on-pi` and written again
@@ -529,10 +594,14 @@ for files and hardware sequencing, not as a cherry-pick source. See
 
 ## Interrupt path
 
-The pexpert **GICv2** path exists (patch 0021): the timer's interrupt, for the boot CPU. The
-IOKit `BCM2712InterruptController.cpp` from `xnu-on-pi` is what drivers need for SPIs and for a
-second CPU; it would attach at the same point (patch 0041 in the table). Record that choice in an
-ADR when the UART, SDHCI or display IRQs land.
+The pexpert **GICv2** path exists: patch 0021 brings the interrupt of the timer, and 0041 gives
+the entry of the IRQ every shared peripheral interrupt, with the console as the first client
+(0042). A driver built into the kernel takes its own through `pe_gicv2_configure()`,
+`pe_gicv2_install()` and `pe_gicv2_enable()` (`pexpert/pexpert/arm/gicv2.h`): its handler runs
+with the interrupts masked, on the boot CPU, before the end of interrupt, and may not write the
+console. The IOKit controller that a kext would need is planned (0043 in the table); the choice
+of [ADR 0009](decisions/0009-bcm2712-backport.md) stays open until the SDHCI or the display
+lands.
 
 ## Rules
 
