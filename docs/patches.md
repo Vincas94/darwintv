@@ -264,14 +264,16 @@ The gate passes on the second row. With the slide `-0x1000000` the four kext seg
 the Mach-O header; asked for `0x2300000`, the kit emits the same two APFS sets with every kext
 segment above the kernel, where the header is in the lowest segment again.
 
-The second image is the one to boot. Read in the source, and in no boot: the kernel takes its
-Mach-O header as the base of its region when bit 31 of the header's flags is clear, and takes
-what lies below the header out of the memory size (`osfmk/arm64/start.s`, the comment "to account
-for physical memory preceeding xnu Mach-O header"); `ml_static_vtophys()` panics below that base
-and `__PRELINK_TEXT` is read from the load commands (`osfmk/arm64/arm_vm_init.c`). The images of
-the kit have the bit clear. The loader's own `payload_validate()`, run on the host on a payload of
-each slide, accepts both; by its code as read, the rest of the loader needs no change for the
-image of the positive slide, and no change of it can give the kernel the other.
+The second image is the one to boot. Read in the source, and in the boots of gate B1 for its first
+part: the kernel takes its Mach-O header as the base of its region when bit 31 of the header's
+flags is clear, and takes what lies below the header out of the memory size (`osfmk/arm64/start.s`,
+the comment "to account for physical memory preceeding xnu Mach-O header"); the kernel ran with
+its header at `0xfffffff007004000` as that base, and nothing went below it, where
+`ml_static_vtophys()` panics. `__PRELINK_TEXT` is read from the load commands
+(`osfmk/arm64/arm_vm_init.c`). The images of the kit have the bit clear. The loader's own
+`payload_validate()`, run on the host on a payload of each slide, accepts both; by its code as
+read, the rest of the loader needs no change for the image of the positive slide, and no change of
+it can give the kernel the other.
 
 ### On the bench
 
@@ -444,10 +446,40 @@ property, and the function calls `panic()` with that number. The ADT of the pack
 `crypto-hash-method`. The device tree of the IPSW (`DeviceTree.j42dap`) has it in `/chosen`, with
 the value `sha1`, and has neither `use-ddi-secure-boot` nor `allow-ecid-mismatch`.
 
-So a prelinked kext ran its module start, which the first boot never reached, and the gate is not
-passed: the boot stops in the first security extension, before APFS, IOStorageFamily,
-AppleEffaceableStorage and the zlib compressor report what they find. The rule of the gate is to
-stop on a panic whose frame is in a kext: nothing was changed to go past it.
+So a prelinked kext had run its module start, which the first boot never reached. On that panic
+the decision of the coordinator: the tree of the IPSW explains it, not the drift of
+`xnu-8796.143.1`, so the gate continues, and only with what the tree of the IPSW carries.
+
+Three more boots, with the kernel of 0040 and the same image. Each payload packs an ADT whose
+`/chosen` carries more (`tools/adt/adt.py`, `CHOSEN_OF_APPLE_KEXTS` and
+`MANIFEST_PROPERTY_SLOTS`); each addition is what AppleImage4 demanded in the boot before:
+
+| Payload | What `/chosen` of the ADT carries more | What the serial line shows |
+|---|---|---|
+| p1 | `crypto-hash-method`, the string `sha1` | past the first panic: "AppleImage4: failed to get digest: UDID: 2", then `panic(cpu 0 caller 0xfffffff008138f60): failed to get mix-n-match policy: 2` |
+| p2 | and `mix-n-match-prevention-status`, four zero bytes | past the second: `panic(cpu 0 caller 0xfffffff0081486c4): failed to get manifest properties` |
+| p3 | and the node `manifest-properties`, 50 properties named `Unused…Property…`, zero | past the third: `panic(cpu 0 caller 0xfffffff008138f8c): failed to read boot nonce hash: secure boot level = 0: 2` |
+
+The three sources, each in `DeviceTree.j42dap`: `/chosen/crypto-hash-method` is `sha1`;
+`/chosen/mix-n-match-prevention-status` is four zero bytes; `/chosen/manifest-properties` is a
+node of 50 properties, `UnusedIntegerProperty0` to `19` of 8 zero bytes, `UnusedBooleanProperty0`
+to `19` of 4 and `UnusedStringProperty0` to `9` of 64. `AAPL,phandle` (3 there) is left out: no
+node of our trees carries one.
+
+The three panics are called from the init function of the runtime "pmap cs" of the kext
+(`0xfffffff0081388cc` in the image, the `img4_runtime_t` at `0xfffffff0090a23f0`): directly for
+the first and the third, through a wrapper for the second. The function reads `/chosen` through the
+IORegistry and `/chosen/manifest-properties` through `SecureDTLookupEntry()`: in `xnu-8796.141.3`
+the secure tree is the tree (`pexpert/gen/device_tree.c`). The last stop asks for `BNCH`, the boot
+nonce hash, 48 bytes. The kext does without it only when the security level of the chip it took is
+not 0; with no `use-ddi-secure-boot` and no node `/chosen/asmb`, it takes `sha1 arm ap`, of level
+0, from `crypto-hash-method`. (`lp-smb0` and `lp-smb1` of `/chosen/asmb` select `permissive arm
+ap` or `reduced-security arm ap`.) The tree of the IPSW has neither `BNCH` nor `/chosen/asmb`:
+neither has a source in the IPSW, and nothing was written for them.
+
+So the gate is not passed, and it stops there: three property fixes, and a fourth demand that no
+device tree fact of the IPSW answers. The boot stops in the first security extension, before APFS,
+IOStorageFamily, AppleEffaceableStorage and the zlib compressor report what they find.
 
 ## Board series (planned, from 0041)
 

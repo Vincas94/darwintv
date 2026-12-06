@@ -102,12 +102,12 @@ def test_the_opt_in_adds_the_empty_property_to_chosen_and_nothing_else() -> None
             reserved_ranges_text(upper) == "reserved-ranges: 0 of 8 pairs, empty: nothing withheld"
         )
         # Take the property out: what is left is the tree without the opt-in,
-        # but for /chosen, which counts one property more.
+        # but for /chosen, which counts one property more than without it.
         at = upper.index(PROPERTY_HEADER)
         stripped = upper[:at] + upper[at + 36 + 128 :]
         named = stripped.index(b"name".ljust(32, b"\0") + struct.pack("<I", 7) + b"chosen\0")
         node = named - 8
-        assert (stripped[node], plain[node]) == (6, 5)
+        assert stripped[node] == plain[node] + 1
         assert stripped[:node] + stripped[node + 1 :] == plain[:node] + plain[node + 1 :]
         assert len(upper) == len(plain) + 36 + 128
 

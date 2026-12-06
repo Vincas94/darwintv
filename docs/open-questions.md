@@ -57,7 +57,8 @@ fact to `docs/facts.md` with a confidence level and close the item here.
 
 Road B prelinks the kexts of the IPSW's kernelcache and boots the system volume as it is; the
 gates are those of [ADR 0011](decisions/0011-the-root-for-tvos-two-roads.md), the measurements
-those of [the study](research/2026-12-06-tvos-root-two-roads.md). Nothing was built or run yet.
+those of [the study](research/2026-12-06-tvos-root-two-roads.md). Gates B0 and B1 were run on
+2026-12-06: `docs/patches.md`, "The kit on the host" and "Under QEMU (gate B1)".
 
 | ID | Question | Why it matters | How to answer |
 |---|---|---|---|
@@ -70,7 +71,8 @@ those of [the study](research/2026-12-06-tvos-root-two-roads.md). Nothing was bu
 | Q47 | Which name passed to `hdiutil create` gives a journaled, case-sensitive HFS+? | ios-sweet journals its root | Try the names; `diskutil info` |
 | Q48 | Does `/private/var` need a data volume? | The system volume holds a skeleton | Read `096-56456-077.dmg` (Q20) |
 | Q51 | Which root sets beyond APFS can the kit emit? | Road B needs AMFI, sandbox and AppleKeyStore, and every set with `AppleSEPKeyStore`, `IOMobileGraphicsFamily` or `AppleARMPlatform` stops in `com.apple.kec.Libm` | Read `instruction_inventory()` and its list of known inline data in `emit_prelink.py` at `com.apple.kec.Libm` `__TEXT_EXEC+0x11cc`; add the range in a fork or upstream; run the ten-root set again |
-| Q52 | Does a prelinked image of the kit boot, and does a kext of the cache run on our kernel? | Gate B1 of ADR 0011; the kernelcache is built from `xnu-8796.143.1` | **First boot, 2026-12-06 12:10: the shell is reached and every kext is refused ("module start pointer is outside of kext range")**; the range check of `OSKext::start()` against the kit's layout is under investigation; then a panic frame in `__PLK_TEXT_EXEC` closes the road |
+| Q52 | Does a prelinked image of the kit boot, and does a kext of the cache run on our kernel? | Gate B1 of ADR 0011; the kernelcache is built from `xnu-8796.143.1` | **2026-12-06:** yes since patch 0040 (12:10: the shell was reached and every kext refused; 12:34: a kext runs its module start). The gate then stopped on four demands of `/chosen` in a row, three answered from the tree of the IPSW; the fourth is Q53 |
+| Q53 | What answers AppleImage4's demand for `BNCH`, the boot nonce hash? | Gate B1 stops there under QEMU: with `crypto-hash-method` = `sha1` the kext takes a chip of security level 0 and panics without the 48 bytes. A node `/chosen/asmb` (`lp-smb0`, `lp-smb1`) would make it take a chip of level 1 or 2. The tree of the IPSW has neither, so each would be a fact of our own: the decision of Anthony | Decide between a `BNCH` of zeros (this board has no measured boot), an `/chosen/asmb`, a stand-in for the runtime "pmap cs", and Road A without Apple's security extensions. For reference: UniXNU's development boot writes a `BNCH` of its own, hakios writes the node `manifest-properties` empty |
 
 ## Answered questions
 

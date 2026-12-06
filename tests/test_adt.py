@@ -3,7 +3,19 @@ from collections.abc import Callable
 
 import pytest
 
-from tools.adt.adt import PI5, QEMU_VIRT, Board, Node, pi5_adt, u32, u64, virt_adt
+from tools.adt.adt import (
+    CHOSEN_OF_APPLE_KEXTS,
+    MANIFEST_PROPERTY_SLOTS,
+    PI5,
+    QEMU_VIRT,
+    Board,
+    Node,
+    pi5_adt,
+    read_prop,
+    u32,
+    u64,
+    virt_adt,
+)
 
 
 def test_empty_node_has_implicit_name_property() -> None:
@@ -147,3 +159,54 @@ def test_virt_adt_defaults_describe_the_qemu_virt_run() -> None:
     chosen_props, _chosen_children = children["chosen"]
     assert struct.unpack("<Q", chosen_props["dram-base"])[0] == 0x43000000
     assert struct.unpack("<Q", chosen_props["dram-size"])[0] == 0x7D000000
+
+
+@pytest.mark.parametrize("build", [pi5_adt, virt_adt], ids=["pi5", "virt"])
+def test_chosen_carries_what_apple_kexts_read(build: Callable[[], bytes]) -> None:
+    """Every property of CHOSEN_OF_APPLE_KEXTS is in /chosen, as the IPSW's tree has it.
+
+    com.apple.security.AppleImage4 panics "failed to get crypto algorithm: 2"
+    without /chosen/crypto-hash-method, the digest of Image4, and "failed to get
+    mix-n-match policy: 2" without /chosen/mix-n-match-prevention-status, whose first
+    word it reads as "mix-n-match is permitted" when zero; the device tree of the IPSW
+    (DeviceTree.j42dap, /chosen) has "sha1" and four zero bytes.
+    """
+    _, children = parse_tree(build())
+    chosen_props, _chosen_children = children["chosen"]
+    assert chosen_props
+    for name, value in CHOSEN_OF_APPLE_KEXTS:
+        expected = value if isinstance(value, bytes) else value.encode() + b"\0"
+        assert chosen_props[name] == expected
+        assert read_prop(build(), "/chosen", name) == expected
+    assert read_prop(build(), "/chosen", "crypto-hash-method") == b"sha1\0"
+    assert read_prop(build(), "/chosen", "mix-n-match-prevention-status") == bytes(4)
+
+
+@pytest.mark.parametrize("build", [pi5_adt, virt_adt], ids=["pi5", "virt"])
+def test_chosen_carries_manifest_properties_as_the_ipsw_tree_has_it(
+    build: Callable[[], bytes],
+) -> None:
+    """/chosen/manifest-properties: the 50 properties of MANIFEST_PROPERTY_SLOTS, zero.
+
+    com.apple.security.AppleImage4 looks the node up and panics "failed to get manifest
+    properties" without it; the device tree of the IPSW (DeviceTree.j42dap,
+    /chosen/manifest-properties) carries 20 UnusedIntegerProperty of 8 zero bytes, 20
+    UnusedBooleanProperty of 4 and 10 UnusedStringProperty of 64.
+    """
+    _, children = parse_tree(build())
+    _props, chosen_children = children["chosen"]
+    props, kids = chosen_children["manifest-properties"]
+    assert props.pop("name") == b"manifest-properties\0"
+    assert kids == {}
+    assert len(props) == sum(count for _kind, count, _size in MANIFEST_PROPERTY_SLOTS) == 50
+    for kind, count, size in MANIFEST_PROPERTY_SLOTS:
+        for index in range(count):
+            assert props[f"Unused{kind}Property{index}"] == bytes(size)
+    # No property of another name.
+    assert set(props) == {
+        f"Unused{kind}Property{index}"
+        for kind, count, _size in MANIFEST_PROPERTY_SLOTS
+        for index in range(count)
+    }
+    assert read_prop(build(), "/chosen/manifest-properties", "UnusedStringProperty9") == bytes(64)
+    assert read_prop(build(), "/chosen/manifest-properties", "BNCH") is None

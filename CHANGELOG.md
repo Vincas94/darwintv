@@ -21,6 +21,10 @@ Branch `hil/pi5-bringup`, 2026-12-06:
   and ten in `tests/test_upper_bank.py`; `QEMU_MEMORY` in `scripts/run-qemu.sh`.
 - XNU 0040: the slid window of a native prelink reaches the kexts a prelink keeps above
   `__PRELINK_INFO`; under QEMU a prelinked kext runs its module start (gate B1 of ADR 0011).
+- The ADT carries three facts of `/chosen` that `AppleImage4` of tvOS 16.6 panics without, each
+  with the value of the IPSW's own device tree (`crypto-hash-method`, `mix-n-match-prevention-status`,
+  the node `manifest-properties`), each proven by a boot under QEMU. The fourth demand, the boot
+  nonce hash, has no source in the IPSW: gate B1 stops there (Q53).
 - XNU 0037 and 0038, the two exports the kit XnuPrelink looks for in a kernel (taken from
   UniXNU's kit, BSD-2-Clause-Patent): with them the kit emits, on the host, an image of our
   kernel prelinked with the 9 kexts of the APFS root set of tvOS 16.6's kernelcache, with no

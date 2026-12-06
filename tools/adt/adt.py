@@ -32,6 +32,37 @@ PAGE = 0x4000
 RESERVED_RANGES_MAX = 8
 RESERVED_RANGES_PAIR = 2 * 8
 
+# Properties of /chosen that the kexts of tvOS read at boot and that the device
+# tree of the IPSW carries (DeviceTree.j42dap of AppleTV5,3_16.6_20M73_Restore,
+# the node /chosen, read with ``read_prop``).  A property enters this table only
+# with its source there or in Apple's code, and only once a boot has shown a kext
+# stop without it.
+CHOSEN_OF_APPLE_KEXTS: tuple[tuple[str, bytes | str | int], ...] = (
+    # com.apple.security.AppleImage4, with no use-ddi-secure-boot in /chosen, reads
+    # crypto-hash-method and panics "failed to get crypto algorithm: 2" without it
+    # (docs/patches.md, "Under QEMU (gate B1)"): the digest of Image4, "sha1" or
+    # "sha2-384".  The tree of the IPSW has "sha1".
+    ("crypto-hash-method", "sha1"),
+    # The same kext, starting its "pmap cs" runtime, reads mix-n-match-prevention-status
+    # and panics "failed to get mix-n-match policy: 2" without it.  The kext takes the
+    # policy as permitted when the first word is zero (read in its code).  The tree of
+    # the IPSW has four zero bytes.
+    ("mix-n-match-prevention-status", bytes(4)),
+)
+
+# The node /chosen/manifest-properties, as the device tree of the IPSW carries it: 50
+# properties named Unused<kind>Property<n>, their value zero.  com.apple.security.
+# AppleImage4, starting its "pmap cs" runtime, looks the node up through
+# SecureDTLookupEntry() and panics "failed to get manifest properties" without it.
+# Each row is a kind, how many properties of that kind, and the length of their value.
+# AAPL,phandle (3 in the tree of the IPSW) is left out: no node of the trees built
+# here carries one.  The order is the one written here, not the one of the IPSW.
+MANIFEST_PROPERTY_SLOTS: tuple[tuple[str, int, int], ...] = (
+    ("Integer", 20, 8),
+    ("Boolean", 20, 4),
+    ("String", 10, 64),
+)
+
 
 @dataclass(frozen=True)
 class Board:
@@ -267,6 +298,9 @@ def build_adt(
 
     ``reserved_ranges`` adds ``/chosen/reserved-ranges``, empty: the bootloader
     fills it (see RESERVED_RANGES_MAX). The tree is as before without it.
+
+    ``/chosen`` carries the properties of ``CHOSEN_OF_APPLE_KEXTS`` and the node
+    ``manifest-properties`` of ``MANIFEST_PROPERTY_SLOTS``, for both boards.
     """
     if timebase is None:
         timebase = board.timebase_hz
@@ -279,6 +313,12 @@ def build_adt(
     chosen.prop("dram-base", u64(dram_base))
     chosen.prop("dram-size", u64(dram_size))
     chosen.prop("boot-args", cmdline)
+    for name, value in CHOSEN_OF_APPLE_KEXTS:
+        chosen.prop(name, value)
+    manifest = chosen.child("manifest-properties")
+    for kind, count, size in MANIFEST_PROPERTY_SLOTS:
+        for index in range(count):
+            manifest.prop(f"Unused{kind}Property{index}", bytes(size))
     # XNU's early random wants a non-zero seed; the bootloader replaces this.
     chosen.prop("random-seed", bytes([0xA5]) * 256)
     if reserved_ranges:

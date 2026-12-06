@@ -28,8 +28,9 @@ platform expert, mounts a FAT RAM disk as root, and its `launchd` runs four test
 for FP/SIMD (0035, its own `isb`, validated with a loader that enables nothing) and since 10:43
 it has a PRNG of its own (0036, the first patch ported from `ios-sweet` under ADR 0010),
 and 0037 and 0038 give the prelinking kit the two exports it looks for (gate B0 of ADR 0011
-passed on the host; since 0040 a prelinked kext runs its module start under QEMU and the boot
-stops on device-tree facts a device carries and our ADT lacks: gate B1 is open). Since 12:50 the
+passed on the host). Gate B1 is not passed: since 0040 a prelinked kext runs its module start
+under QEMU, and `AppleImage4` stops the boot on the boot nonce hash `BNCH`, which the tree of the
+IPSW does not carry (Q53, the decision of Anthony). Since 12:50 the
 kernel has the whole memory of the board (Q37 closed: a window of `0xfd000000` from the kernel's
 base, the hole between the banks withheld by 0039, 255,606 free pages). The
 loader reads the firmware's tree alike everywhere and reports PSCI (`smc`), the four cores, the
