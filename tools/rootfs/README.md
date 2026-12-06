@@ -9,9 +9,12 @@ The pipeline is deliberately host-side and non-destructive:
 2. Mount the APFS system volume with `apfs-fuse`.
 3. Copy the system volume, dyld shared cache and the cryptexes that the userland
    needs into a case-sensitive journaled HFS+ image.
-4. Apply the tvOS bring-up tweaks: skip Setup, seed activation state, disable
-   daemons for hardware the Pi does not have (baseband, Wi-Fi, BT, audio,
-   camera, HDMI CEC, IR, AirPlay).
+4. Apply the tweaks that `AGENTS.md` allows: disable the daemons of hardware the Pi does
+   not have (baseband, Wi-Fi, BT, audio, camera, HDMI CEC, IR, AirPlay), rename the panic
+   keys, and the rest of `docs/research/2026-12-06-ios-sweet-notes.md`.
+   Two of their tweaks are **not** done: seeding a local "activated" state (their
+   "Hactivation") and skipping Setup, since `AGENTS.md` forbids activation circumvention.
+   What tvOS asks at its first boot without it is Q40 of `docs/open-questions.md`.
 5. `fsck.hfsplus -fy` and `img2simg` for the SD card.
 
 Reference: `ios-sweet/tools/mkiosroot.sh` and `sweet-root-tweaks.py`.

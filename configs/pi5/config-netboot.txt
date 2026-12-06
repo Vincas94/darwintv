@@ -1,6 +1,8 @@
 # DarwinTV — Raspberry Pi 5 network-boot config.
-# Served by TFTP as darwintv/config.txt.
+# Served by TFTP as config.txt, at the root of the TFTP tree (the default:
+# no TFTP_PREFIX in the EEPROM).
 
+arm_64bit=1
 kernel=kernel8.img
 kernel_address=0x200000
 

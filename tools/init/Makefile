@@ -1,0 +1,66 @@
+# tools/init: the first userland of a DarwinTV kernel, and the image it boots from.
+#
+#   make -C tools/init               builds dtv-init, a freestanding arm64 Mach-O executable
+#   make -C tools/init all           also builds launchd and the programs of /bin, the same way
+#   make -C tools/init rootfs.img    a FAT image of them: launchd is /sbin/launchd (mkrootfs.sh)
+#   make -C tools/init clean
+#
+# Needs Xcode's clang and ld only; rootfs.img also needs macOS's hdiutil and diskutil.
+# The executable is built for the iOS platform, the one the kernel is built for
+# (scripts/build-xnu.sh: PLATFORM=iPhoneOS), and for no minimum OS lower than the
+# SDK: these programs call the kernel, nothing else.  -Wl,-adhoc_codesign: the
+# linker signs it ad hoc (it does not by itself for a static executable without
+# libSystem).
+#
+# init.c is alone, with the entry point of dtv_start.S and without dtv.c: it is
+# the RAM disk of a payload that has no file system (tools/payload pack --ramdisk
+# tools/init/dtv-init).  The others share dtv.c and the same entry point, and
+# live on a FAT image.
+
+SDKVERSION ?= $(shell xcrun -sdk iphoneos -show-sdk-version)
+SDKROOT ?= $(shell xcrun -sdk iphoneos -show-sdk-path)
+CC ?= xcrun clang
+
+CFLAGS = -target arm64-apple-ios$(SDKVERSION) -isysroot $(SDKROOT) -O2 -Wall -Wextra -Werror \
+	-ffreestanding -fno-builtin -fno-stack-protector -fno-common
+LDFLAGS = -nostdlib -static -Wl,-adhoc_codesign -Wl,-map,$@.map
+
+# The first target is the one `make` builds here: the RAM disk of the bare payload.
+dtv-init: init.c dtv_start.S
+	$(CC) $(CFLAGS) -Wl,-e,_start $(LDFLAGS) -o $@ $^
+
+# The programs of the image: each its own source, the runtime of dtv.c, the entry
+# point of dtv_start.S.
+PROGRAMS = launchd dtv-echo dtv-fork dtv-exec dtv-page dtv-pipe dtv-pthread dtv-sh
+
+$(PROGRAMS): dtv.h dtv.c dtv_start.S
+	$(CC) $(CFLAGS) -Wl,-e,_start $(LDFLAGS) -o $@ $(filter %.c %.S, $^)
+
+launchd: launchd.c
+dtv-echo: echo.c
+dtv-fork: fork.c
+dtv-exec: exec.c
+dtv-page: page.c
+dtv-pipe: pipe.c
+dtv-pthread: pthread.c dtv_pthread.c dtv_pthread.S dtv_pthread.h
+dtv-sh: sh.c
+
+all: dtv-init $(PROGRAMS)
+
+# The image: /sbin/launchd and the programs, with the directories the kernel mounts
+# on or needs (devfs at /dev).  The root is read-only and FAT keeps no permissions.
+ROOTFS = rootfs
+rootfs.img: mkrootfs.sh dtv-init $(PROGRAMS)
+	rm -rf $(ROOTFS)
+	mkdir $(ROOTFS) $(ROOTFS)/sbin $(ROOTFS)/bin $(ROOTFS)/dev $(ROOTFS)/etc $(ROOTFS)/tmp
+	cp launchd $(ROOTFS)/sbin/launchd
+	cp dtv-init dtv-echo dtv-fork dtv-exec dtv-page dtv-pipe dtv-pthread dtv-sh \
+		$(ROOTFS)/bin
+	./mkrootfs.sh -s 16m -o $@ $(ROOTFS)
+
+clean:
+	rm -f dtv-init dtv-echo dtv-fork dtv-exec dtv-page dtv-pipe dtv-pthread dtv-sh launchd \
+		*.map
+	rm -rf $(ROOTFS) rootfs.img
+
+.PHONY: all clean

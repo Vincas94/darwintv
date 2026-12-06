@@ -3,6 +3,19 @@
 You are an AI agent picking up DarwinTV. This page tells you how to continue without guessing or
 breaking the project.
 
+## The work is closed (2026-12-06, evening)
+
+The author stopped here: without a driver for the GPU, the result is a proof of concept rather
+than a system to use, and XNU has none for the GPU of the Pi 5. The branch is public as it
+stopped: the fork [`elkir0/darwintv`](https://github.com/elkir0/darwintv), the pull request
+[`Vincas94/darwintv#13`](https://github.com/Vincas94/darwintv/pull/13), and four notes to the
+projects this one read (`NEXT_TASK.md`). Nobody is working on the branch.
+
+If you pick it up, everything below still holds, and the bench of the author does not come with
+it. QEMU is the test bed (`docs/building-xnu.md`); a board of your own needs the harness of
+`hil_tools/` and the rules of "The bench" below. The first steps are the task queue of
+`STATUS.md`; the decision on `BNCH` (Q53) is the first of them.
+
 ## Read in this order
 
 1. `STATUS.md` — what exists, what is blocked, the task queue.
@@ -11,33 +24,107 @@ breaking the project.
 4. `AGENTS.md` — hard rules.
 5. `ARCHITECTURE.md` and `docs/boot-flow.md`.
 6. `docs/patches.md` — the kernel plan.
-7. `docs/hardware/test-rig.md` — fill in the actual hardware.
+7. [The other ports of XNU](research/2026-12-06-comparable-projects.md) and
+   [ADR 0010](decisions/0010-port-from-the-ecosystem.md) — what is ported and what is written
+   again; [the study of the two roads for the root](research/2026-12-06-tvos-root-two-roads.md)
+   and [ADR 0011](decisions/0011-the-root-for-tvos-two-roads.md).
+8. `docs/hardware/test-rig.md` — fill in the actual hardware.
 
 ## Current state in one paragraph
 
-The host tools, docs, CI, and a freestanding M1 loader exist. The loader checks its runtime
-address, saves the firmware DTB pointer, prints `CNTFRQ_EL0`, installs exception vectors,
-sets `VPIDR_EL2`/`VMPIDR_EL2`, and validates/prints `payload.bin`. It does not parse `/memory`,
-copy the segments, build `boot_args`, or jump to XNU yet. Apple's tag ships a BCM2837 port; the
-newer `xnu-on-pi` branch is a BCM2712 backport reference (ADR 0009).
-No XNU patch, build, or Pi 5 run exists yet. The immediate milestone is M2: payload format +
-loader handoff + XNU board config/platform expert.
+XNU `xnu-8796.141.3` plus `patches/0001`–`0042` builds with Xcode alone, as the `BCM2712`
+configuration of the Raspberry Pi 5 (`scripts/build-xnu.sh`), and it **boots on a real Pi 5 to
+a root shell** since 2026-12-06 09:43: through our loader, fetched over the network from the
+PiKVM, it prints its banner, takes its timer interrupt and, since 18:46, the receive interrupt of
+its console through a GICv2 driver of pexpert (0041, 0042: the first shared peripheral
+interrupt of the BCM2712 taken by our kernel on the board), registers its
+platform expert, mounts a FAT RAM disk as root, and its `launchd` runs four test programs
+(fork, exec, a pipe, threads) before the shell `dtv# `. Since 10:41 the kernel needs no help
+for FP/SIMD (0035, its own `isb`, validated with a loader that enables nothing) and since 10:43
+it has a PRNG of its own (0036, the first patch ported from `ios-sweet` under ADR 0010),
+and 0037 and 0038 give the prelinking kit the two exports it looks for (gate B0 of ADR 0011
+passed on the host). Gate B1 is not passed: since 0040 a prelinked kext runs its module start
+under QEMU, and `AppleImage4` stops the boot on the boot nonce hash `BNCH`, which the tree of the
+IPSW does not carry (Q53, the decision of Anthony). Since 12:50 the
+kernel has the whole memory of the board (Q37 closed: a window of `0xfd000000` from the kernel's
+base, the hole between the banks withheld by 0039, 255,606 free pages). The
+loader reads the firmware's tree alike everywhere and reports PSCI (`smc`), the four cores, the
+interrupt of the console as the firmware's tree gives it (INTID 153) and the banks, while
+the ADT gives the console SPI 120 (INTID 152) since 18:46: on the board the line of the UART is
+not where the trees say (Q54); no secondary core enters it (Q39 closed at 10:58). The framebuffer that the EEPROM bootloader sets (`0x3f400000`, 1920×1080, over the
+network) is live on HDMI after the handoff: the test stub painted four bands there at 11:11, the
+first frame of the bench; `start4.elf` is never loaded. The framebuffer is in no node of the
+tree: the loader reads it in the log of the bootloader (`/chosen/log`, records of 12 bytes of
+header and text) and fills `boot_args.Video`; since 14:07 the console of the kernel is on HDMI
+with a boot line `serial=2` (the serial line keeps the input), without a patch of the kernel. No
+driver of the display exists for userland.
+Under QEMU `virt` the same kernel runs the same image to the prompt at boot +0.55 s. The kernel
+has one CPU, the interrupts of the timer and of the console, the whole memory of the board (`dtv-page` wrote and
+read 2.5 GiB of it on the board at 13:44), no entropy source measured (Q49), and no driver for
+the SD card, HFS+, HID or RP1; the bench types into the shell of the board (`hil-uart --send`, Q38 closed).
+No tvOS root exists; the IPSW of tvOS 16.6 is on the bench Mac (outside the repository, never
+committed), verified and inventoried (`docs/ipsw.md`). Two roads are open for its root
+([the study](research/2026-12-06-tvos-root-two-roads.md)): Road A copies the system volume
+into an HFS+ root of our own (ADR 0010, point 5); Road B prelinks Apple's own kexts from the
+kernelcache, as UniXNU does. [ADR 0011](decisions/0011-the-root-for-tvos-two-roads.md) tries
+Road B behind the gates B0 to B3 and keeps Road A whole; it is proposed, for Anthony to
+confirm. The kernelcache was built from `xnu-8796.143.1`, not from our pin: a measured risk,
+carried by the gates. The notes of 2026-12-06 under `docs/research/` say what to take from each
+port, and `make refs` clones them.
 
 ## Hard rules (short version)
 
 - **Never commit Apple binaries.** No IPSW, DMG, kernelcache, IM4P payload, device tree, userland,
-  keys or certificates.
-- **No activation/DRM circumvention.**
+  keys or certificates. The IPSW and what is extracted from it stay outside the repository: a test
+  refuses any `.ipsw`, `.dmg` or `.im4p` file under its root, ignored or not.
+- **No activation/DRM circumvention**, and nothing in this repository talks to Apple's servers.
 - **Do not invent facts.** Every address, clock, IRQ or register claim needs a row in
   `docs/facts.md` with a source and confidence.
+- **Copy no code without a licence** (ADR 0010). `ios-sweet` (MIT) and
+  `Inokinoki/xnu-bcm2711-hackintosh` (Apache-2.0, on our tag) are ported with their notice and
+  their upstream number; `xnu-on-pi` declares no licence, so it is
+  read and written again, and so are HakiOS (MIT, and APSL-2.0 for its kernel parts) and UniXNU
+  (BSD-2-Clause-Patent). What their code says of the Pi 5 is a lead at confidence `C` until the
+  device tree, a datasheet or a serial log confirms it.
 - **Do not run destructive hardware commands.** No `dd` to a device, no EEPROM writes, no
-  repartitioning without an explicit human confirmation.
+  repartitioning without an explicit human confirmation. The one EEPROM write of the project was
+  made on 2026-12-05; never run `rpi-eeprom-update` on the Pi 5 of the bench.
 - **QEMU before hardware.** If a change cannot be tested under QEMU, say exactly what hardware
   test is required.
 - **Kernel changes go in `patches/`**, one logical change per patch, exported with
   `git format-patch`.
 - **Do not change the XNU pin** (`xnu-8796.141.3`) without an ADR.
 - **Do not add a dependency** without updating `pyproject.toml`, `scripts/bootstrap.sh`, and CI.
+
+## The bench
+
+The bench is a Pi 5 (the DarwinTV card in its slot since 2026-12-06; the owner's NAS card,
+NasPi, is out of the board), a PiKVM that serves DHCP and TFTP and captures the UART and the
+HDMI, and one smart plug. `hil_tools/README.md` is the reference; `HIL_JOURNAL.md` holds every
+run. What an agent must know before the first command:
+
+- Everything that identifies the bench is in the gitignored `hil_tools/hil.env`. Never edit the
+  user's `~/.ssh/config` or `~/.ssh/known_hosts`.
+- The EEPROM tries the network first: whatever the PiKVM's TFTP root serves as `kernel8.img`
+  replaces the card's boot. So a run starts with `./hil_tools/hil setup` and ends with the TFTP
+  root emptied (`./hil_tools/hil-deploy --empty`: no `kernel8.img`, no armstub),
+  `./hil_tools/hil setup --uninstall`, and the plug off (`./hil_tools/hil-power off --wait-sd 0`).
+- `hil-uart` is started at least 4 s before the plug is acted on; `hil-power cycle` keeps the
+  plug off for at least 3 s; `hil-power off` shuts the NAS OS down over SSH first, and needs
+  `--wait-sd 0` when a DarwinTV image is running.
+- To type into the board: `hil run --settle 4 --wait-sd 0 --send 'dtv-fork\r' --at 52`, the
+  delay counting from the start of the capture (the prompt of the FAT image is at boot +40.6 s
+  over the network). The text typed is recorded as `>> sent` lines; `--expect` reads the lines
+  of the DUT only.
+- `./hil_tools/hil-deploy` with no argument deploys `build/netboot/darwintv`: always name the
+  set (`./hil_tools/hil-deploy --help`).
+- Two cards exist. The NAS card (NasPi) must keep working: never run `rpi-eeprom-update` on that
+  board. The DarwinTV card (prepared 2026-12-06: `configs/pi5/config-sdcard.txt`,
+  `configs/pi5/SD_CARD_README.txt`) boots the loader and a known-good payload from its FAT32
+  volume when the network boot fails, and has an empty HFS+ volume for the root. Read the UART at
+  the start of a session to know which one is in the board.
+- The loader is built at `0x80000` for the stock path of the firmware
+  (`make -C bootloader BOARD=pi5 LOAD_ADDR=0x00080000 BUILD_NAME=pi5-0x80000`).
 
 ## Definition of done
 
@@ -58,24 +145,28 @@ For a fact/research change:
 
 1. Check `docs/facts.md` first.
 2. Check `docs/open-questions.md` — someone may have tried it.
-3. Prefer a primary source: DTS line, datasheet, XNU source, measured serial log, inspected file.
-4. If you cannot answer, add/keep it in `docs/open-questions.md` with a concrete test. Do not
+3. Check the notes under `docs/research/`: another port may have solved it.
+4. Prefer a primary source: DTS line, datasheet, XNU source, measured serial log, inspected file.
+5. If you cannot answer, add/keep it in `docs/open-questions.md` with a concrete test. Do not
    invent a number to "unblock" yourself.
-5. If a source contradicts a fact, fix the fact and note the contradiction in the commit.
+6. If a source contradicts a fact, fix the fact and note the contradiction in the commit.
 
 ## Where to write
 
-- New research: `docs/research/YYYY-MM-DD-short-title.md`.
+- New research: `docs/research/YYYY-MM-DD-short-title.md`, and a line in the navigation of
+  `mkdocs.yml`.
 - New fact: `docs/facts.md`.
 - New unknown: `docs/open-questions.md`.
 - New decision: `docs/decisions/NNNN-title.md` and the index.
 - New hardware detail: `docs/hardware/pi5.md` + `docs/facts.md`.
+- A run on the bench: `HIL_JOURNAL.md`.
 
 ## Testing protocol
 
-- L0: `pytest`, `ruff`, `shellcheck`, `clang-format`, `mkdocs --strict`.
-- L1: QEMU `raspi4b` for GIC/PL011/timer; `qemu-virt` for generic ARM64.
-- L2: Pi 5 smoke via TFTP/FAT, serial marker, power cycle.
+- L0: `pytest`, `ruff`, `shellcheck`, `clang-format`, `mkdocs --strict` (`make check`).
+- L1: QEMU `virt` with the `BCM2712` kernel: the shell of `tools/init/rootfs.img` is the
+  regression test of the kernel (`docs/building-xnu.md`).
+- L2: Pi 5 over TFTP, UART capture, power cycle (`docs/network-boot.md`).
 - L3: driver-specific hardware runs, batched, with logs.
 - L4: full tvOS `PineBoard`, milestone only.
 
@@ -92,3 +183,5 @@ See `docs/testing.md` for the exact commands.
 
 Record the question in `docs/open-questions.md`, state what you tried, and leave the repo in a
 building state. A precise unknown is more useful than a confident guess.
+After five boots that fail on the same panic or the same hang, stop patching blind: compare
+with the Linux sources of the Pi 5 and with the reference ports, instrument, and write it down.

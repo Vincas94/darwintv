@@ -7,6 +7,243 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+Branch `hil/pi5-bringup`, 2026-12-06:
+
+### Added
+
+- The branch is published and the work is closed for its author (2026-12-06): the fork
+  `elkir0/darwintv`, the pull request `Vincas94/darwintv#13`, and a note to each project this one
+  read (`NEXT_TASK.md`).
+- XNU 0041, the entry of the IRQ gives each shared peripheral interrupt of the GIC to the handler
+  installed for its ID (`pe_gicv2_configure()`, `pe_gicv2_install()`, `pe_gicv2_enable()`,
+  `pexpert/pexpert/arm/gicv2.h`; `GICD_IGROUPR` is never written for an SPI), and 0042, the
+  receive interrupt of the PL011 feeds the console's input (a buffer of 1024 bytes that the
+  poll reads first; `uartirq=0` keeps the console polled). `Board.uart_spi` in `tools/adt/adt.py`
+  gives `uart0` its `interrupt-parent` and `interrupts`. Under QEMU: `armed: INTID 33`, then
+  `taken (INTID 33)` at the first line typed. On the Pi 5 at 18:46: `armed: INTID 152`, `taken
+  (INTID 152)`; the line of the console is SPI 120 on that board, where the trees say 121.
+  Two tests more in `tests/test_adt.py`.
+- `scripts/apply-patches.sh` knows an applied series on a clone where the patches are committed,
+  or where a later patch changed the lines of an earlier one: a patch is applied when the
+  clone holds its commit or when it can be reversed, and a patch that is applied proves that
+  every patch before it is. Six tests in `tests/test_apply_patches.py`.
+- XNU 0039, the loader and the packer give the kernel the whole memory of the Pi 5 (Q37): the
+  payload of `tools.payload pack --upper-bank` carries `/chosen/reserved-ranges`, empty, as a mark;
+  the loader widens the kernel's window to the top of the highest bank of the firmware's tree and
+  fills the property with the ranges that lie inside (up to eight, 16 KiB aligned, none within
+  64 MiB of the image); the kernel keeps those pages out of its free lists. First boot on the
+  Pi 5 at 12:50: `mem 0xfd000000`, `ram end 0x100000000`, `255606 free pages`, the 768 pages of
+  the hole between the banks withheld. 21 tests more in `tests/test_loader_fdt.py` (104)
+  and ten in `tests/test_upper_bank.py`; `QEMU_MEMORY` in `scripts/run-qemu.sh`.
+- The console of the kernel on the HDMI of the Pi 5, without a patch of the kernel: the loader
+  reads the framebuffer in the log of the bootloader (`/chosen/log`: a `GOLV` head, then records
+  of 12 bytes of header, the time in microseconds, the flags and `0x00010000`, and the text;
+  `fdt_fb_from_log`), refuses one the kernel could allocate, and fills `boot_args.Video`: a
+  physical address with bit 0 set, as `initialize_screen` reads it, and no display. With
+  `serial=3` the screen shows the log of the early boot (14:05); with `serial=2` the console of
+  the kernel is on HDMI and the serial line keeps the input (14:07); at 16 bpp the loader follows
+  the bootloader (14:10). 31 tests more in `tests/test_loader_fdt.py`, with the bytes of the dump.
+- `dtv-page`, a program of the RAM disk: maps 2560 MiB and writes and reads each page of 16 KiB.
+  On the Pi 5 at 13:44: 163,840 pages, 0 wrong, the upper bank under a program (Q37).
+- XNU 0040: the slid window of a native prelink reaches the kexts a prelink keeps above
+  `__PRELINK_INFO`; under QEMU a prelinked kext runs its module start (gate B1 of ADR 0011).
+- The ADT carries three facts of `/chosen` that `AppleImage4` of tvOS 16.6 panics without, each
+  with the value of the IPSW's own device tree (`crypto-hash-method`, `mix-n-match-prevention-status`,
+  the node `manifest-properties`), each proven by a boot under QEMU. The fourth demand, the boot
+  nonce hash, has no source in the IPSW: gate B1 stops there (Q53).
+- XNU 0037 and 0038, the two exports the kit XnuPrelink looks for in a kernel (taken from
+  UniXNU's kit, BSD-2-Clause-Patent): with them the kit emits, on the host, an image of our
+  kernel prelinked with the 9 kexts of the APFS root set of tvOS 16.6's kernelcache, with no
+  unresolved binding (gate B0 of ADR 0011). `tools.payload pack` takes a kernel whose kexts
+  are not below its header and says where the header is; seven tests.
+- The loader reads the firmware's tree alike everywhere (the cells of `/memory`, of the children
+  of `/reserved-memory` and of the initrd are inherited from the parent nodes) and reports what a
+  port of the secondary CPUs and of drivers needs: `fdt:     cells`, `/psci` (`smc` on the board),
+  one line per core (`0x0` to `0x300`), the interrupt of the console (`uart intid: 153`) and the
+  total of the banks (`0xff400000`). `mpidr:` and `secondaries entered:` join the banner; a core
+  whose Aff0 or Aff1 is not 0 is kept out of the boot path. First boot on the Pi 5 10:58.
+  `tests/test_loader_fdt.py`: 83 tests on the host, with ASan and UBSan.
+- `hil-uart --send TEXT --at SEC` (and the same flags on `hil run`): the capture types TEXT on
+  the Pi 5's console, since it is what holds the serial port. First real write 10:01, Pi 5 off;
+  at 10:03 and 10:07 `echo`, `dtv-fork` and `dtv-echo` typed at the prompt of the board ran
+  there: the wire of the serial input was already in place (Q38 closed). Twenty-nine tests
+  offline.
+- `hil-deploy --empty`: removes every entry of the TFTP root of the PiKVM (`rw`, `find -delete`,
+  `ro`, and `ro` again from the `EXIT` trap if anything fails), and exits non-zero if anything
+  survived: what leaves the bench neutral. First real run 09:45. Fifteen tests offline.
+- XNU boots on a real Pi 5 (04:46 Atlantic time): through the loader over the network, the kernel
+  prints its banner at boot +27 s, registers its platform expert, mounts a RAM disk as root and
+  starts a first process, which exits with a reason that is not decoded (Q36).
+  `HIL_JOURNAL.md` has the entry of the night (the EEPROM change, the network boot, nine boots
+  without a line from the kernel, the first XNU boot) and `docs/facts.md` fourteen rows measured
+  on the board: the timer at 54 MHz, `CTR_EL0`, the ID registers, the memory banks, the GIC, the
+  load address `0x80000`, the PXE option, the boot timings.
+- BCM2712 port, fourth step (`patches/0031`–`0034`): IOKit matching completes, the platform
+  expert registers itself, MD5 and Apple's msdosfs are built into the kernel.
+- `tools/init`: a userland of our own for the RAM disk (`launchd`, a shell, test programs, a
+  runtime on raw syscalls) and `tools/init/rootfs.img`, a FAT volume. Under QEMU the kernel boots
+  to the prompt `dtv#` at boot +0.55 s; console input is the boot argument `serial=3`.
+- [The survey of the other ports of XNU](docs/research/2026-12-06-comparable-projects.md) and
+  three notes (ios-sweet; xnu-on-pi on the Pi 5; HakiOS, UniXNU and the Pi 4 ports): what each
+  solved, under which licence, and what DarwinTV takes.
+- A card of its own for the bench (2026-12-06, 08:10): a 16 GB microSD card partitioned as
+  `docs/updates.md` plans, with a FAT32 boot volume that holds the loader, a known-good
+  payload and the device tree, and an empty HFS+ volume for the root. Its configuration and
+  its readme are `configs/pi5/config-sdcard.txt` and `configs/pi5/SD_CARD_README.txt`;
+  `configs/pi5/README.md` now describes the stock path of the firmware (loader at `0x80000`).
+- `NEXT_TASK.md`: the prompt that resumes the work in a new task, with the state of the
+  board, the rules of the bench and the order of the steps.
+- `make refs` (`scripts/fetch-refs.sh`): clones the seven reference repositories into
+  `third_party/refs/` (ignored), at the commits the notes were written from.
+- ADR 0010: the patches of `ios-sweet` (MIT) are ported from `0035` instead of being derived
+  again; a source without a licence is read and written again. It supersedes point 4 of ADR 0001.
+- The IPSW of tvOS 16.6 is on the bench Mac (`../darwintv-apple/`, outside the repository), with its SHA-256 equal to the
+  published one. `docs/ipsw.md` tells how to mount its system volume read-only on a Mac, what the
+  volume holds, and what the records of `DeviceTree.j42dap.im4p` say of the identity of the
+  board (`J42d`, `J42dAP`, `AppleTV5,3`).
+
+### Fixed
+
+- **Q39, the reservation above the range given to XNU:** the range had nothing to fix (the 55
+  bytes sit in the hole above the first bank), and the reader of `/reserved-memory` did read its
+  cells from defaults: it now inherits them from the parent nodes, with the tests that fail on
+  the reader of before (42 of 83).
+- **The shell on the real Pi 5** (2026-12-06, 09:43 Atlantic time): `launchd`, the four test
+  programs of the RAM disk and the prompt `dtv# ` on the board's serial port, from a FAT RAM disk
+  fetched over the network. Process 1 died of a SIGBUS (Q36): the kernel hands a static
+  executable a stack pointer aligned to eight bytes, and it checks its alignment to sixteen,
+  which QEMU does not. The entry point of `tools/init` (`dtv_start.S`, now shared by `init.c`)
+  aligns it. `docs/facts.md` has the two source rows and the boot; `HIL_JOURNAL.md` the captures.
+
+### Changed
+
+- `hil_tools/hil.env.example`, the inventory of the bench and the journal no longer name the LAN,
+  the plug, the MAC addresses or the serial numbers of the author's bench: documentation
+  addresses and placeholders stand in.
+- `STATUS.md` and `docs/ai-handoff.md` describe the bench after the night: the EEPROM tries the
+  network first, the loader runs at `0x80000`, the NAS OS boots again when nothing is served.
+- `docs/patches.md`: the fourth step is applied and the board series is planned from `0035`,
+  starting with the `isb` the kernel still lacks after its FP/SIMD enable.
+- `hil eeprom check` reads the installed bootloader release, and the dnsmasq template carries the
+  PXE option the EEPROM bootloader needs to send its `REQUEST`.
+- The research note on storage: the PERSTB mask of the Pi 5 is `0x4`, and a 0 in a direction bit
+  of the AON GPIO block means output.
+
+Branch `hil/pi5-bringup`, 2026-12-05:
+
+### Added
+
+- HIL bench harness (`hil_tools/`): four non-interactive tools run from the host (`hil-power`,
+  `hil-uart`, `hil-screen`, `hil-deploy`), PiKVM provisioning (`hil setup`: static `eth0`, dnsmasq
+  DHCP + TFTP bound to it), and the one-command loop `hil run`. Bench addresses and passwords
+  live in a gitignored `hil.env`.
+- `HIL_JOURNAL.md`: every run on the real Pi 5, dead ends, and the plan for the EEPROM change.
+- The loader reads the firmware device tree (`/memory`, `/reserved-memory`, the reservation
+  block, `/chosen`), reports the memory map and `CNTFRQ_EL0`, and takes the payload from
+  `/chosen/linux,initrd-start` when the firmware loaded one.
+- The loader hands off to XNU: segments copied to `phys_base + 16 KiB`, ADT patched
+  (`dram-base`, `dram-size`, `timebase-frequency`, `random-seed`), `boot_args` built, jump at
+  EL1 with `x0` = physical `boot_args`. Checked under QEMU with a test stub (`make testpayload`).
+- Board `qemu-virt-dtb`: the `virt` machine booted the way the Pi firmware boots (raw image,
+  device tree in `x0`). `tools/payload/macho.py` wraps a flat binary as a Mach-O.
+- Cross-compilation on macOS through Android NDK wrappers (`hil_tools/cross/`).
+- `docs/research/2026-12-05-xnu-8796-boot-contract.md` and
+  `docs/research/2026-12-05-xnu-on-pi-reference.md`.
+- Facts measured on the bench unit (4 GB, `c04171`, bootloader `086b83e3`, boot timings, what
+  `SD_OC: 0` really means) in `docs/facts.md`.
+- XNU build without the KDK: `scripts/build-xnu.sh` compiles `xnu-8796.141.3` plus
+  `patches/0001`–`0013` with Xcode 27.2 alone into `RELEASE_ARM64_BCM2837` (9.6 MB, no undefined
+  symbol, 92 s on an M4). `scripts/xnu/deps.sh` replaces what the KDK ships: an SDK overlay,
+  `availability.pl`, `libfirehose_kernel.a` compiled from libdispatch, `libcc_kext.a` from Xcode.
+  The kernel is not booted, and `BCM2837` is not the Pi 5's SoC.
+- BCM2712 port, first step (`patches/0014`–`0018`): the `BCM2712` machine configuration of XNU
+  (`-mcpu=cortex-a76`, 16 KiB pages), a PL011 console that takes its address from the device
+  tree, and three fixes the published tree needs to reach its banner. Under QEMU `virt` the
+  kernel prints `Darwin Kernel Version` and stops at `Unable to find driver for this platform`.
+  Nothing has run on a Pi 5.
+- BCM2712 port, second step (`patches/0019`–`0021`): a platform expert in the kernel, matched by
+  the root `compatible` of the Pi 5 and of the QEMU `virt` tree; the kernel's random numbers
+  without the crypto module; the timer's interrupt taken through a GICv2 driver of pexpert, as an
+  IRQ. Under QEMU the kernel reaches `bsd_init` and stops at the pthread panic.
+- `tools/adt/adt.py` takes a board: `--board pi5` (the default) or `--board virt`; the tests
+  parse the tree and check what XNU reads before its first panic.
+- The loader prints `CTR_EL0` (`ctr:`), the cache line sizes the kernel assumes for the board.
+- The loader prints `ID_AA64MMFR1_EL1`, `ID_AA64ISAR0_EL1` and `ID_AA64PFR0_EL1` (`mmfr1:`,
+  `isar0:`, `pfr0:`): PAN, the architected random number generator and the exception levels the
+  core reports.
+- BCM2712 port, third step (`patches/0022`–`0030`): the kernel half of libpthread linked into the
+  kernel image (`scripts/xnu/deps.sh` builds it from Apple's published libpthread), mockfs built,
+  a RAM disk as root, a static executable as the first process, and the fixes the boot needed on
+  the way (no Fast Open without the crypto module, SHA-256 from the kernel's own corecrypto, PAN).
+  Under QEMU `virt` the kernel mounts the RAM disk, runs `/sbin/launchd` and a static program
+  prints as process 1.
+- `tools.payload pack --ramdisk FILE`: the RAM disk as the last segment of the payload, named in
+  the ADT as the root device; `--board virt|pi5` chooses the addresses and the timebase.
+- `tools/init/dtv-init`: a static arm64 program (`make -C tools/init`) that opens the console and
+  ticks; the first userland process of the port.
+- `docs/research/2026-12-06-pi5-storage-pcie-rp1.md`: the microSD slot, the PCIe root complexes
+  and RP1 read from the firmware's device tree and from the Linux sources at the commit that
+  built it (`raspberrypi/linux` `c9052a63`). The slot is the SoC's own SDHCI controller on SPI
+  273 (`sdhci-brcmstb.c`), so the microSD driver does not wait for PCIe; RP1 is `1de4:0001` on
+  `pcie2`, its interrupts MSI-X through `mip0` on SPIs 128 to 191. Rows added to `docs/facts.md`
+  and `docs/hardware/pi5.md`; Q16 and Q23 are partly answered.
+- A read-only probe of the test payload (`bootloader/test/probe.c`, `make testpayload
+  VARIANT=probe`): it prints, one register a line, the state in which the firmware leaves the
+  GIC-400, the core's system registers and, on the Pi 5, the always-on GPIO block, the SDHCI
+  controller with its `cfg` block, the PCIe root complex `pcie2` and its two reset controllers,
+  and writes nothing. The stub built without `VARIANT` is unchanged byte for byte. The GIC lines
+  are checked under QEMU `virt`; the Pi 5 blocks have not run on a board.
+- The loader enables floating point and SIMD at EL1 just before the jump to the kernel, and the
+  test stub prints what it left (`cpacr:`). XNU's `start.s` enables them with one write to
+  `CPACR_EL1` and no context synchronization event after it; QEMU applies the write at once, and
+  on the bench Pi 5 the kernel took an SIMD trap from kernel mode in its first instructions and
+  printed nothing (9 boots, `HIL_JOURNAL.md`). Under QEMU the stub reads `0x300000`.
+- The loader can be built for `0x80000`, the address the Pi 5 firmware gives an arm64 kernel
+  when nothing says otherwise: `make BOARD=pi5 LOAD_ADDR=0x00080000 BUILD_NAME=pi5-0x80000`.
+
+### Changed
+
+- `xnu-on-pi` is 23 commits on top of `xnu-12377.121.6`; the "33 ahead, merge base
+  `xnu-8796.101.5`" of the compare view counts 10 release snapshots. `docs/facts.md`,
+  `docs/patches.md`, `docs/building-xnu.md`, `docs/tvos.md` and a dated note under ADR 0009.
+- `make qemu` passes a `qemu-*` `BOARD` to the runner; before, every board ran `raspi4b`.
+- The network-boot configs set `arm_64bit=1` and say the file is served at the TFTP root.
+- `make testpayload BOARD=pi5` builds the handoff stub for the Pi 5.
+- `check-yaml` checks syntax only: it could not build mkdocs-material's `!!python/name:` tag.
+- `trailing-whitespace` and `end-of-file-fixer` skip `patches/`: they rewrote the 13 patch files
+  in place (blank context lines of a unified diff are one space long).
+- The board patch series is planned from `patches/0031`. `docs/patches.md` lists the build series
+  (0001–0013) and the three steps of the board series (0014–0030), and puts IOKit matching
+  before the interrupt controller, because no driver matches while it never completes.
+- `scripts/build-xnu.sh`: a make variable that names one of its settings (`MACHINE_CONFIGS=BCM2712`
+  for instance) can be given as an argument; the board define of the library the script compiles
+  itself follows the first machine configuration.
+
+### Fixed
+
+- The row "Firmware base DTB" of `docs/facts.md` said the pinned device tree has no `/chosen` and
+  no `/reserved-memory`. The file of `d38af811` has both: `/chosen` with `bootargs` and
+  `stdout-path`, `/reserved-memory` with the 512 KiB reserved for TF-A and a 64 MiB CMA pool. It
+  has no `/memreserve/` entry.
+- The loader gave XNU a `virtBase` one page above the page below the kernel image, and the
+  packer took a fixed `virt_base` (`0xfffffff006000000`) instead of the kernel's own header
+  address. XNU maps its image as `VA = virtBase + (PA - physBase)`, so a real kernel would have
+  run 16 KiB off. The test stub now checks that rule: with the old loader it reports
+  `xnu layout: WRONG by 0x4000`.
+- The kernel is loaded at `0x03000000`, no longer `0x02000000`. XNU maps its image with whole
+  32 MiB blocks whose index comes from the virtual address, and its link base
+  (`0xfffffff007000000`) is 16 MiB into a block: the physical base has to be too. The loader
+  refuses a base that does not line up.
+- `make fetch-dtb`: the blob pin was stale. It now fetches from a pinned `raspberrypi/firmware`
+  commit and no longer depends on GNU `stat`.
+- The loader handed XNU the device tree as a physical address. XNU keeps `boot_args.deviceTreeP`
+  as it is given and still reads the tree after the identity map is gone, so the kernel was
+  silent. The tree is handed over at its kernel address, `virtBase + (ADT − physBase)`. Found
+  with the first real kernel under QEMU; `docs/facts.md` and `docs/boot-flow.md` said the
+  opposite and are corrected.
+
+Earlier entries:
+
 ### Added
 
 - Initial repository scaffold: docs, ADRs, CI, devcontainer, AI-agent instructions.

@@ -1,0 +1,14 @@
+# Built by make -C tools/init: the programs, the linker maps and the FAT image.
+dtv-init
+dtv-echo
+dtv-fork
+dtv-exec
+dtv-pipe
+dtv-pthread
+dtv-sh
+launchd
+*.map
+rootfs.img
+rootfs/
+dtv-page
+dtv-page.map

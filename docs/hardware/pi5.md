@@ -6,26 +6,41 @@ a GIC-400 (GICv2) interrupt controller, and an **RP1** southbridge for USB, Ethe
 
 ## Address map
 
-The Linux `bcm2712.dtsi` maps the `soc` node's child address `0x7c000000` to the parent
-`0x10_7c000000`.
+In the tree that built the firmware's device tree (`c9052a63`), a child of `soc@107c000000`
+at offset X is at CPU `0x10_00000000 + X`: the `ranges` of that node is
+`<0x00 0x10 0x00 0x80000000>`. The `rpi-6.6.y` sources write the same addresses out in full.
 
 | Block | Physical address | Notes |
 |---|---|---|
 | RAM | `0x0` … (from firmware FDT) | parse `/memory` |
-| `soc` base | `0x10_7c000000` | `arm-io/ranges` parent base |
-| **Debug UART (UART10 / `_uart0`)** | **`0x10_7d001000`** | PL011, 0x200, IRQ SPI 121 |
+| `soc` base | `0x10_7c000000` | `arm-io/ranges` parent base; the `soc` node spans `0x10_00000000` to `0x10_80000000` |
+| **Debug UART (UART10 / `_uart0`)** | **`0x10_7d001000`** | PL011, 0x200, IRQ SPI 121 in the trees; SPI 120 on the board of the bench (`docs/facts.md`, the bench unit) |
 | **GIC-400 GICD** | **`0x10_7fff9000`** | 0x1000 |
 | **GIC-400 GICC** | **`0x10_7fffa000`** | 0x2000 |
 | GIC-400 GICH | `0x10_7fffc000` | 0x2000 |
 | GIC-400 GICV | `0x10_7fffe000` | 0x2000 |
 | ARM generic timer | `CNTFRQ_EL0`, `CNTV_*` | GIC **INTID 27** (DT PPI 11), virtual timer |
-| **SDHCI `sdio1` (microSD)** | **`0x10_00fff000`** | 0x260 host, IRQ SPI 273 |
+| **SDHCI `sdio1` (microSD)** | **`0x10_00fff000`** | 0x260 host, IRQ SPI 273 (GIC INTID 305, level); second region `cfg` at `0x10_00fff400` (0x200); fixed clock 200 MHz; Linux driver `sdhci-brcmstb.c` |
 | Wi-Fi `sdio2` | `0x10_01100000` | SDHCI, IRQ SPI 274 |
 | Bluetooth `uarta` | `0x10_7d50c000` | `brcm,bcm7271-uart`, IRQ SPI 276 |
 | Firmware mailbox | `0x10_7c013880` | property tags / framebuffer |
 | HDMI0 | `0x10_7c701400` | first of nine `hdmi@7ef00700` ranges; firmware framebuffer is simpler |
 | HDMI1 | `0x10_7c706400` | first of nine `hdmi@7ef05700` ranges |
-| **RP1** | PCIe2 | USB, Ethernet, 40-pin GPIO, UART0 |
+| Bootloader framebuffer | the end of the first RAM bank: `0x3f400000` over the network at 32 bpp, `0x3f800000` from the card and over the network at 16 bpp | 1920×1080; set by the EEPROM bootloader, which alone runs (no `start4.elf`), and live on HDMI after the handoff (2026-12-06); in no node of the device tree, stated in the log of the bootloader (`/chosen/log`), which the loader reads for `boot_args.Video` (`docs/facts.md`, "The framebuffer the bootloader sets", "The log of the bootloader") |
+| **RP1** | `0x1f_00000000` + RP1 offset, 0x410000 wide, once the outbound window is programmed | USB0 `+0x200000`, USB1 `+0x300000`, Ethernet `+0x100000`, GPIO `+0xd0000`, interrupt control `+0x108000`; PCI device `1de4:0001` on `pcie2` |
+| SD `cfg` block of `sdio1` | `0x10_00fff400` | 0x200; `SDIO_CFG_CTRL` +0x00, `SD_PIN_SEL` +0x44, `CQ_CAPABILITY` +0x4c, `MAX_50MHZ_MODE` +0x1ac |
+| SD card power (`sd_vcc_reg`) | AON GPIO 4 | `regulator-fixed` "vcc-sd", 3.3 V, active high |
+| SD IO voltage (`sd_io_1v8_reg`) | AON GPIO 3 | `regulator-gpio` "vdd-sd-io": high is 1.8 V, low is 3.3 V, settling 5000 us |
+| SD card detect | AON GPIO 5 ("SD_CDET_N") | `cd-gpios`, active low; the GPIO block is not an interrupt controller |
+| Always-on GPIO (`gio_aon`) | `0x10_7d517c00` | 0x40; banks of 17 and 6 lines; `brcm,gpio-direct` |
+| SD pin control | `0x10_7d504100`, `0x10_7d510700` | pull-ups on `emmc_cmd`, `emmc_dat0` to `emmc_dat3`, `aon_gpio5` |
+| PCIe root complex 2 (`pcie2`, to RP1) | `0x10_00120000` | 0x9310; 4 lanes, generation 2; SPI 233 and 234; INTA to INTD on SPI 229 to 232 |
+| PCIe root complex 1 (`pcie1`) | `0x10_00110000` | 0x9310; disabled in the firmware's device tree |
+| PCIe root complex 0 (`pcie0`) | `0x10_00100000` | 0x9310; disabled in the firmware's device tree |
+| PCIe RESCAL reset | `0x10_00119500` | 0x10; START +0x00 bit 0, STATUS +0x08 bit 0 |
+| SW_INIT reset controller | `0x10_01504318` | 0x30; banks of 0x18 bytes; line 44 (the PCIe 2 bridge) is bank 1 bit 12 |
+| MSI-X block (`mip0`) | `0x10_00130000` | 0xc0; raises GIC SPIs 128 to 191, edge-triggered; MSI address `0xff_fffff000` |
+| PCIe 2 windows | outbound CPU `0x1f_00000000` to PCIe `0x0`; inbound PCIe `0x10_00000000` to CPU `0x0` (64 GiB), PCIe `0x0` to CPU `0x1f_00000000` (4 MiB), PCIe `0xff_fffff000` to CPU `0x10_00130000` (4 KiB) | from `ranges` and `dma-ranges` |
 
 !!! note "RP1 is not needed for the first boot"
     The **debug UART, HDMI, microSD, Wi-Fi and Bluetooth are on BCM2712**. The **USB-A ports,
@@ -121,6 +136,8 @@ the flag.
 - Raspberry Pi 5 board tree (`uart10` alias, Wi-Fi on `sdio2`, BT on `uarta`):
   <https://github.com/raspberrypi/linux/blob/rpi-6.6.y/arch/arm64/boot/dts/broadcom/bcm2712-rpi-5-b.dts>
 - RP1 I/O controller: <https://www.raspberrypi.com/documentation/computers/io-controllers/rp1.html>
+- The same two trees at the commit that built the firmware's device tree (`c9052a63`, `rpi-6.18.y`): <https://github.com/raspberrypi/linux/blob/c9052a63bb0e133439573d6eb78cfa98c36f19bf/arch/arm64/boot/dts/broadcom/bcm2712.dtsi> and <https://github.com/raspberrypi/linux/blob/c9052a63bb0e133439573d6eb78cfa98c36f19bf/arch/arm64/boot/dts/broadcom/bcm2712-rpi-5-b.dts>;
+- The microSD slot, PCIe and RP1, register by register: [the research note of 2026-12-06](../research/2026-12-06-pi5-storage-pcie-rp1.md)
 - UART configuration and the Pi 5 debug connector:
   <https://www.raspberrypi.com/documentation/computers/configuration.html#configure-uarts>
 - 3-pin debug connector specification:
