@@ -23,6 +23,15 @@ from pathlib import Path
 MAX_NAME = 32
 PAGE = 0x4000
 
+# /chosen/reserved-ranges: the RAM the kernel withholds, as pairs of little-endian
+# u64 (start, length), at most RESERVED_RANGES_MAX, the unused pairs zero. The
+# packer asks for the property empty (tools.payload --upper-bank); the bootloader
+# then widens the kernel's window to the top of the highest /memory bank of the
+# firmware's tree and fills the property with what it withholds, which the kernel
+# never releases (patches/0039). Without the property, nothing changes.
+RESERVED_RANGES_MAX = 8
+RESERVED_RANGES_PAIR = 2 * 8
+
 
 @dataclass(frozen=True)
 class Board:
@@ -156,6 +165,92 @@ def _serialize(node: Node) -> bytes:
     return bytes(out)
 
 
+def _node(adt: bytes, offset: int) -> tuple[list[tuple[str, bytes]], list[int], int]:
+    """The properties, the offsets of the children and the offset right after
+    the node at ``offset`` and its subtree. Raises IndexError on a truncated
+    tree."""
+    nprops, nchildren = struct.unpack_from("<II", adt, offset)
+    pos = offset + 8
+    props: list[tuple[str, bytes]] = []
+    for _ in range(nprops):
+        if len(adt) < pos + MAX_NAME + 4:
+            raise IndexError(pos)
+        prop_name = adt[pos : pos + MAX_NAME].split(b"\0", 1)[0].decode()
+        length = struct.unpack_from("<I", adt, pos + MAX_NAME)[0] & 0x7FFFFFFF
+        pos += MAX_NAME + 4
+        if len(adt) < pos + length:
+            raise IndexError(pos)
+        props.append((prop_name, adt[pos : pos + length]))
+        pos += length + (-length & 3)
+    children: list[int] = []
+    for _ in range(nchildren):
+        children.append(pos)
+        pos = _node(adt, pos)[2]
+    return props, children, pos
+
+
+def _find_node(adt: bytes, names: list[str], offset: int = 0) -> int | None:
+    """The offset of the node at ``names`` under the node at ``offset``, or
+    ``None``. The name of a node is the value of its ``name`` property."""
+    props, children, _ = _node(adt, offset)
+    if not names:
+        return offset
+    for child in children:
+        child_props, _, _ = _node(adt, child)
+        if dict(child_props).get("name") == names[0].encode() + b"\0":
+            return _find_node(adt, names[1:], child)
+    return None
+
+
+def read_prop(adt: bytes, path: str, name: str) -> bytes | None:
+    """The value of the property ``name`` of the node at ``path`` (``"/chosen"``,
+    ``"/cpus/cpu0"``), or ``None`` when the tree lacks the node or the property,
+    or ends inside them."""
+    try:
+        node = _find_node(adt, [part for part in path.split("/") if part])
+        if node is None:
+            return None
+        return dict(_node(adt, node)[0]).get(name)
+    except (IndexError, struct.error, UnicodeDecodeError):
+        return None
+
+
+def reserved_ranges(adt: bytes) -> list[tuple[int, int]] | None:
+    """The pairs of ``/chosen/reserved-ranges`` as the kernel reads them
+    (``pmap_reserved_ranges_init``, patches/0039): ``None`` without the
+    property; else at most RESERVED_RANGES_MAX pairs, up to the first that is
+    all zero."""
+    value = read_prop(adt, "/chosen", "reserved-ranges")
+    if value is None:
+        return None
+    pairs = []
+    count = min(len(value) // RESERVED_RANGES_PAIR, RESERVED_RANGES_MAX)
+    for index in range(count):
+        pair = struct.unpack_from("<QQ", value, index * RESERVED_RANGES_PAIR)
+        if pair == (0, 0):
+            break
+        pairs.append(pair)
+    return pairs
+
+
+def reserved_ranges_text(adt: bytes) -> str:
+    """What ``tools.payload info`` prints of ``/chosen/reserved-ranges``: the
+    pairs the kernel reads and their pages of 16 KiB, or that it is absent."""
+    pairs = reserved_ranges(adt)
+    if pairs is None:
+        return "reserved-ranges: absent"
+    lines = [""]
+    pages = 0
+    for index, (start, length) in enumerate(pairs):
+        # What the bootloader rounds a range to: whole pages.
+        count = -(-(start + length) // PAGE) - start // PAGE
+        pages += count
+        lines.append(f"  [{index}] 0x{start:016x}+0x{length:016x}  {count} pages")
+    what = "empty: nothing withheld" if not pairs else f"{pages} pages"
+    lines[0] = f"reserved-ranges: {len(pairs)} of {RESERVED_RANGES_MAX} pairs, {what}"
+    return "\n".join(lines)
+
+
 def build_adt(
     board: Board,
     dram_base: int = 0x03000000,
@@ -163,11 +258,15 @@ def build_adt(
     cmdline: str = "debug=0xc serial=1 cpus=1 keepsyms=1 -noprogress",
     timebase: int | None = None,
     ramdisk: tuple[int, int] | None = None,
+    reserved_ranges: bool = False,
 ) -> bytes:
     """Build the device tree of a ``board`` for XNU.
 
     ``dram-base``/``dram-size`` describe the kernel window, not the whole RAM.
     The bootloader replaces these with values parsed from the firmware FDT.
+
+    ``reserved_ranges`` adds ``/chosen/reserved-ranges``, empty: the bootloader
+    fills it (see RESERVED_RANGES_MAX). The tree is as before without it.
     """
     if timebase is None:
         timebase = board.timebase_hz
@@ -182,6 +281,8 @@ def build_adt(
     chosen.prop("boot-args", cmdline)
     # XNU's early random wants a non-zero seed; the bootloader replaces this.
     chosen.prop("random-seed", bytes([0xA5]) * 256)
+    if reserved_ranges:
+        chosen.prop("reserved-ranges", bytes(RESERVED_RANGES_MAX * RESERVED_RANGES_PAIR))
     memory_map = chosen.child("memory-map")
     if ramdisk is not None:
         base, size = ramdisk
