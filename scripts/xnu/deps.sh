@@ -13,7 +13,7 @@
 #   sdk/            SDKROOT for the build: links to Xcode's iPhoneOS SDK, two frameworks of the
 #                   macOS SDK, and a real usr/local
 #   lib/kernel/     the archives the kernel links
-#   build/          objects, logs
+#   build/          objects, logs; kernel_private/, the Kernel framework's private headers
 set -euo pipefail
 
 usage() {
@@ -40,10 +40,15 @@ die() { echo "deps: $*" >&2; exit 1; }
 # Apple open source, published by apple-oss-distributions. Licences:
 #   AvailabilityVersions  no licence file in the repository (GitHub detects none)
 #   libdispatch           Apache-2.0 (LICENSE, and the header of every source file)
+#   libpthread            Apple Public Source License 2.0 (the header of kern/kern_support.c,
+#                         kern_synch.c, kern_internal.h, kern_trace.h and synch_internal.h; the
+#                         repository carries no licence file, GitHub detects none)
 AVAILABILITYVERSIONS_URL=https://github.com/apple-oss-distributions/AvailabilityVersions.git
 AVAILABILITYVERSIONS_COMMIT=5d9baee345b3bc72b26c71adc65f94f2d5e9ced2 # AvailabilityVersions-115.4
 LIBDISPATCH_URL=https://github.com/apple-oss-distributions/libdispatch.git
 LIBDISPATCH_COMMIT=ca80d30399cf4854d3b970076f83dde4a6e74e78 # libdispatch-1325.120.2 (the macOS 13 line)
+LIBPTHREAD_URL=https://github.com/apple-oss-distributions/libpthread.git
+LIBPTHREAD_COMMIT=a6c70ca0e544347a0377babf748f831577ec24f9 # libpthread-514.100.2 (2023-06-13)
 
 # fetch NAME URL COMMIT: one commit, without history; kept if it is already at that commit
 fetch() {
@@ -129,6 +134,7 @@ stage1() {
 
     fetch AvailabilityVersions "$AVAILABILITYVERSIONS_URL" "$AVAILABILITYVERSIONS_COMMIT"
     fetch libdispatch "$LIBDISPATCH_URL" "$LIBDISPATCH_COMMIT"
+    fetch libpthread "$LIBPTHREAD_URL" "$LIBPTHREAD_COMMIT"
 
     # usr/local/libexec/availability.pl: bsd/sys/make_symbol_aliasing.sh runs it
     mkdir -p "$LOCAL/libexec" "$LOCAL/include/kernel/os" "$LOCAL/include/os" "$KLIBS"
@@ -155,6 +161,112 @@ stage1() {
     mkdir -p "$LOCAL/include/kernel/platform" "$KLIBS/platform"
 
     log "stage1 done: SDK overlay $OVERLAY"
+}
+
+# --- the kernel half of libpthread ----------------------------------------------------------
+# The components of the exported headers that make up the Kernel framework, in the order the
+# kernel's own compile lines name them (makedefs/MakeInc.def, INCFLAGS_IMPORT).
+FRAME_COMPONENTS=(osfmk bsd libkern iokit pexpert libsa security san)
+
+# KPINCFRAME_UNIFDEF of makedefs/MakeInc.def for PLATFORM=iPhoneOS: the flags installhdrs gives
+# unifdef for the private headers of Kernel.framework, the ones the KDK hands a kernel extension.
+FRAME_UNIFDEF=(
+    -DXNU_PLATFORM_iPhoneOS
+    -UXNU_PLATFORM_MacOSX -UXNU_PLATFORM_DriverKit -UXNU_PLATFORM_iPhoneSimulator
+    -UXNU_PLATFORM_iPhoneNanoSimulator -UXNU_PLATFORM_tvSimulator -UXNU_PLATFORM_AppleTVSimulator
+    -UXNU_PLATFORM_WatchSimulator -UXNU_PLATFORM_iPhoneOSNano -UXNU_PLATFORM_tvOS
+    -UXNU_PLATFORM_AppleTVOS -UXNU_PLATFORM_WatchOS -UXNU_PLATFORM_BridgeOS
+    -UMACH_KERNEL_PRIVATE -UBSD_KERNEL_PRIVATE -UIOKIT_KERNEL_PRIVATE -ULIBKERN_KERNEL_PRIVATE
+    -ULIBSA_KERNEL_PRIVATE -UPEXPERT_KERNEL_PRIVATE -UXNU_KERNEL_PRIVATE
+    -DKERNEL_PRIVATE -DKERNEL -DPRIVATE -UDRIVERKIT -U_OPEN_SOURCE_ -U__OPEN_SOURCE__
+)
+
+# kernel_private_frame HDRS: build/kernel_private, the private headers of the Kernel framework
+# made from the exported headers HDRS; made again when one of them, or the flags, changes
+kernel_private_frame() {
+    local hdrs="$1" dst="$BUILD/kernel_private" stamp="$BUILD/kernel_private.stamp"
+    local d f
+
+    if [ -f "$stamp" ] && [ "$(cat "$stamp")" = "${FRAME_UNIFDEF[*]}" ] &&
+        [ -z "$(find "$hdrs" -type f -newer "$stamp" -print -quit)" ]; then
+        return 0
+    fi
+    log "making the Kernel framework's private headers from $hdrs"
+    rm -rf "$dst"
+    mkdir -p "$dst"
+    for d in "${FRAME_COMPONENTS[@]}"; do
+        cp -R "$hdrs/$d" "$dst/$d"
+    done
+    while IFS= read -r -d '' f; do
+        # unifdef exits 1 when it removed lines and 2 when it could not parse the file
+        if unifdef "${FRAME_UNIFDEF[@]}" "$f" >"$f.unifdef"; then
+            rm -f "$f.unifdef"
+        elif [ $? -eq 1 ]; then
+            mv -f "$f.unifdef" "$f"
+        else
+            die "unifdef failed on ${f#"$dst/"}"
+        fi
+    done < <(find "$dst" -type f -name '*.h' -print0)
+    echo "${FRAME_UNIFDEF[*]}" >"$stamp"
+}
+
+# pthread_kernel ARCH: lib/kernel/libpthread_kern.a, the kernel half of libpthread.  Apple
+# ships it as pthread.kext; a kernel that loads no kext carries it in its image instead
+# (third_party/xnu, bsd/pthread/pthread_static.c).  The three sources are those of the kext
+# target of libpthread.xcodeproj, unchanged.
+#
+# Apple's own settings for them are libpthread's xcodescripts/kext.xcconfig: -Os, gnu11 and the
+# six macros below, and what Xcode compiles a kernel extension with: -mkernel, -nostdinc,
+# -fno-builtin, KERNEL, KERNEL_PRIVATE and PRIVATE.  The headers are the Kernel framework's
+# private ones (kernel_private_frame), not those the kernel's own files are compiled with: the
+# kernel's view declares struct ksyn_waitq_element opaque (bsd/sys/pthread_internal.h) where
+# libpthread defines it.
+#   -Wno-int-conversion, -Wno-sign-conversion, -Wno-implicit-int-conversion
+#                          warnings of today's clang in sources that predate them; the first
+#                          is an error since clang 16
+#   -isysroot, -miphoneos-version-min
+#                          the platform of the kernel (build-xnu.sh), and no warning about a
+#                          sysroot.  TargetConditionals.h, which libpthread includes for
+#                          TARGET_OS_OSX, reads the deployment target; the SDK's usr/include is
+#                          on the path for that header
+#   -g                     its debug information ends in the kernel's dSYM
+pthread_kernel() {
+    local arch="$1" lp="$SRC/libpthread"
+    local frame="$BUILD/kernel_private" obj="$BUILD/pthread"
+    local sdk sdk_version component f
+    local -a cflags objects=()
+
+    sdk="$(xcrun -sdk iphoneos -show-sdk-path)"
+    sdk_version="$(xcrun -sdk iphoneos -show-sdk-version)"
+    kernel_private_frame "$XNU/BUILD/obj/EXPORT_HDRS"
+    mkdir -p "$obj"
+    cflags=(
+        -arch "$arch" -c -Os -g -mkernel -nostdinc -fno-builtin -fno-common -std=gnu11
+        -isysroot "$sdk" -miphoneos-version-min="$sdk_version"
+        -Wno-int-conversion -Wno-sign-conversion -Wno-implicit-int-conversion -Wno-packed
+        -DKERNEL=1 -DKERNEL_PRIVATE=1 -DPRIVATE=1
+        -DXNU_KERNEL_PRIVATE=1 -DMACH_KERNEL_PRIVATE=1 -DABSOLUTETIME_SCALAR_TYPE
+        -DNEEDS_SCHED_CALL_T -D__PTHREAD_EXPOSE_INTERNALS__
+        "-I$lp" "-I$lp/private" "-I$lp/include"
+    )
+    for component in "${FRAME_COMPONENTS[@]}"; do
+        cflags+=("-I$frame/$component")
+    done
+    cflags+=("-I$XNU/EXTERNAL_HEADERS" "-isystem$sdk/usr/include")
+    log "building libpthread_kern.a ($arch)"
+    for f in kern_init kern_support kern_synch; do
+        xcrun clang "${cflags[@]}" -o "$obj/$f.o" "$lp/kern/$f.c"
+        objects+=("$obj/$f.o")
+    done
+    # The symbols of a kext are its own; in a static link they would be the kernel's.  pthread_kern
+    # and current_uthread() are defined on both sides (bsd/pthread/pthread_shims.c,
+    # bsd/kern/kern_proc.c), each pair with a meaning of its own: pthread_kext_register() hands
+    # the callbacks to libpthread's pthread_kern.  Linked into one object that exports nothing
+    # but the start function, the component keeps its own: the rest becomes private to it.
+    printf '_pthread_start\n' >"$obj/exported_symbols"
+    xcrun ld -r -arch "$arch" -o "$obj/libpthread_kern.o" "${objects[@]}" \
+        -exported_symbols_list "$obj/exported_symbols"
+    xcrun libtool -static -o "$KLIBS/libpthread_kern.a" "$obj/libpthread_kern.o"
 }
 
 stage2() {
@@ -188,7 +300,8 @@ stage2() {
     xcrun clang "${cflags[@]}" -o "$obj/firehose_buffer.o" \
         "$SRC/libdispatch/src/firehose/firehose_buffer.c"
     xcrun libtool -static -o "$KLIBS/libfirehose_kernel.a" "$obj/firehose_buffer.o"
-    log "stage2 done: $KLIBS/libfirehose_kernel.a"
+    pthread_kernel "$arch"
+    log "stage2 done: $KLIBS/libfirehose_kernel.a, $KLIBS/libpthread_kern.a"
 }
 
 case "$STAGE" in
