@@ -12,14 +12,34 @@ scripts/apply-patches.sh
 scripts/build-xnu.sh      # macOS with Xcode: the series has to compile too
 ```
 
+The patches are exported from the branch `darwintv` of the clone: one commit per patch, on a
+first commit that holds `0001`–`0034` applied and is never exported. The build output
+(`BUILD/`) stays out of that branch through `.git/info/exclude`.
+
 Rules:
 
 - one logical change per patch,
 - `NNNN-short-description.patch`; 0001–0013 are the build series, the board series starts at 0014,
+  the series ported from the ecosystem at 0035,
 - never let an editor or a hook rewrite a `.patch`: it must stay byte-exact, and the whitespace
   hooks of `.pre-commit-config.yaml` skip this directory,
 - no Apple binaries, IPSWs, kernelcaches or userland,
 - APSL-2.0 for patches derived from XNU; keep Apple's notices,
-- no 175 MB XNU fork in git.
+- no 175 MB XNU fork in git,
+- a patch ported from another project names, in its commit message, the upstream patch (number
+  and subject), its repository and its licence, and what changed for BCM2712 or tvOS; it has a
+  row in the table below, and the code it takes keeps its notice
+  ([ADR 0010](../docs/decisions/0010-port-from-the-ecosystem.md)).
 
 The planned series and dependency order are in `docs/patches.md`.
+
+## Provenance of the ported patches
+
+The upstream patches are raw diffs, without commit headers, in the `xnu/patches/` directory of
+their repository; they are read in the clone that `make refs` keeps under `third_party/refs/`.
+The licence texts are in [`THIRD_PARTY_LICENSES.md`](../THIRD_PARTY_LICENSES.md).
+
+| Ours | Upstream | Repository | Licence | What changed for BCM2712 |
+|---|---|---|---|---|
+| 0035 | none found | — | — | Ours. xnu-on-pi enables FP/SIMD in its own loader too (`loader/start.S`) and has no fix on the kernel's side |
+| 0036 | 0014, `sweet-kernel-hmac-prng` (added by `be61f99`, "xnu: register built-in HMAC-SHA256 PRNG for SWEET"), read at `45263be` | [dipa-studio/ios-sweet](https://github.com/dipa-studio/ios-sweet) | MIT, Copyright (c) 2026 dipa-studio | Guarded by `BCM2837` and `BCM2712` instead of `SWEET`; the functions are `builtin_prng_*`; `write_random()` and `entropy.c` keep `SHA256_Init()` and its siblings, the kernel's own since 0026, where upstream calls the digest directly; the generator index of the generate function is `__assert_only`, since the kernel builds with `-Weverything -Werror` and `assert()` is empty in RELEASE; one `printf()` at the registration, where upstream calls `kprintf()` |

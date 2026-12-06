@@ -21,7 +21,7 @@ this journal.
 | EEPROM bootloader | `086b83e3`, 2026/05/26 16:01:25, `BUILD_TIMESTAMP=1779807685`; never to be updated (`rpi-eeprom-update` would flash a newer release) | factory/previous owner |
 | EEPROM config | `BOOT_UART=1`, `POWER_OFF_ON_HALT=0`, `BOOT_ORDER=0xf12` (upper slot; the lower one keeps `0xf461`): network first, then the SD card | 2026-12-05 23:33, the one EEPROM write |
 | SD card | the DarwinTV card (16 GB: FAT32 `BOOT` with the loader at `0x80000` and a known-good payload, empty HFS+ `TVOS`), put in the board by Anthony on 2026-12-06; the NAS card (NasPi) is out of the board | 2026-12-06 |
-| Power | off since 10:16:37, by the plug, `hil-power off --wait-sd 0` | 2026-12-06 |
+| Power | off since 10:44:52, by the plug, `hil-power off --wait-sd 0` | 2026-12-06 |
 
 ## Experiments
 
@@ -722,6 +722,54 @@ leaves it".
 **The bench as it was left (10:16).** Plug off (alias and MAC verified, 10:16:37); `/srv/tftp`
 empty (`hil-deploy --empty`); `darwintv-netboot.service` inactive, not found.
 
+### 2026-12-06, 10:40–10:44 — patches 0035 and 0036 on the Pi 5
+
+**0035, the `isb` in the kernel (`logs/uart_20261206-104044.log`, power on at 10:40:56.1).**
+Does the kernel still need the loader's enable of FP/SIMD? To know, the loader was built from
+`73c66c7`, the commit before it (`bcf4ffc`): no write of `CPACR_EL1`, linked for `0x80000`
+(`bc98f60a…`). The kernel is `xnu-8796.141.3-2-g94441dc`: the series to 0034 and the `isb`
+(`build/xnu-pi5/kernel.release.bcm2712.step6a-0035`), with `dtv-init` as the RAM disk.
+
+| Time since power on | Event | Line |
+|---|---|---|
+| +19.3 s | TFTP | `TFTP: complete 10269552` |
+| +21.625 s | loader | `DarwinTV loader`; `ram end: 0x000000003f400000` |
+| +25.804 s | XNU | `Darwin Kernel Version 22.6.0: Sun Dec 6 10:14:44 AST 2026; …-2-g94441dc` |
+| +25.85 s | kernel | `vm_page_bootstrap: 60779 free pages, 917 wired pages` |
+| +25.95 s | process 1 | `dtv-init: process 1 is running, pid 1`; `tick 1` 200 ms later, one every 2.003 s to `tick 12` |
+
+With a loader that enables nothing, the kernel prints its banner: the context synchronization
+event after its own write is what this core needs, and the workaround of the loader is no longer
+what makes the kernel start.
+
+**0036, the PRNG (`logs/uart_20261206-104318.log`, power on at about 10:43:25).** The frozen
+loader (`c4f66d4e…`) and the kernel `-3-g5baf519`: the series to 0036
+(`build/xnu-pi5/kernel.release.bcm2712.step6b-0036`).
+
+| Time since power on | Event | Line |
+|---|---|---|
+| +21.615 s | loader | `DarwinTV loader` |
+| +27.027 s | XNU | `Darwin Kernel Version 22.6.0: Sun Dec 6 10:29:47 AST 2026; …-3-g5baf519` |
+| +27.07 s | kernel | `vm_page_bootstrap: 60778 free pages, 918 wired pages` |
+| +27.11 s | kernel | `kernel PRNG: the HMAC-SHA256 DRBG of the kernel image, under one mutex` |
+| +27.38 s | process 1 | `dtv-init: process 1 is running, pid 1`; `tick 1` to `tick 11` |
+
+The PRNG of the kernel installs on the board and its health test passes: one page more wired
+than with 0035, one less free.
+
+**Two runs that tested nothing.**
+- 10:35 (`logs/uart_20261206-103507.log`): `hil run` without `hil setup` first. The service of
+  the netboot had been uninstalled at 10:16, nothing answered the DHCP: `wait for link`, the link
+  up at +7.7 s, four frames received in 45 s, `NETBOOT init failed`, `Boot mode: SD (01)`. The
+  firmware then booted the DarwinTV card (its `config.txt` of 675 bytes, its `payload.bin`).
+- 10:37 (`logs/uart_20261206-103733.log`): the loader of `73c66c7`, linked for `0x80000` with
+  the variable of the Makefile, while `board.h` of that commit still compared with `0x200000`:
+  `DarwinTV: wrong load address; update EEPROM`, then the park. The copy rebuilt with both at
+  `0x80000` is the one of the run above.
+
+**The bench as it was left (10:44).** Plug off (alias and MAC verified, 10:44:52); `/srv/tftp`
+empty (`hil-deploy --empty`); `darwintv-netboot.service` inactive, not found.
+
 ## Dead ends (do not retry)
 
 | Idea | Why not |
@@ -751,6 +799,8 @@ empty (`hil-deploy --empty`); `darwintv-netboot.service` inactive, not found.
 | Wait for the prompt `dtv# ` to judge a boot | The prompt has no end of line: it reaches the capture with the next flush, 13 s later in a 60 s capture. Type a command and wait for its line. |
 | Read the `+rel` column of a capture as a time since power-on | It counts from the start of the capture, and power-on comes about 5 s later: the `boot +s` of the summary is the figure to quote. |
 | Judge a typed text by `--expect` alone | The console of the kernel echoes what was typed, so the text comes back even when no program answers: expect a line only the program prints (`argv[2] = on`, `5 children exited`). |
+| `hil run` without `hil setup` first | `hil run` neither installs nor starts the netboot service. Without it the DHCP has no answer, the firmware waits 45 s and boots the SD card. After a session left neutral: `hil setup`, then `hil run`. |
+| The loader of `73c66c7` with `LOAD_ADDR=0x00080000` on the make command line | Only the link moves: `board.h` of that commit compares with `0x200000` and the image refuses (`wrong load address; update EEPROM`). The variable came with `bcf4ffc`. |
 
 ## Open questions raised on the bench
 

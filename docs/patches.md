@@ -78,10 +78,11 @@ What these change, beyond making the kernel boot:
   of kalloc types is weaker on this kernel than its policy asks.
 - **0017, 0020.** The kernel's random numbers come from the corecrypto HMAC DRBG behind
   `early_random()`, never from the crypto module's generator, and `cc_rand_generate()` answers
-  "no crypto". That generator is never fed the entropy the kernel collects, except by callers of
-  `write_random()`; its seed is what the loader puts in `/chosen/random-seed`, and the loader
-  builds those bytes from the counter and an xorshift. Its only lock is interrupt masking, which
-  holds for one CPU. A kernel that needs more than that needs a PRNG of its own.
+  "no crypto". Its seed is what the loader puts in `/chosen/random-seed`, and the loader
+  builds those bytes from the counter and an xorshift. Until 0035 that DRBG was the generator
+  for the whole life of the kernel, with interrupt masking as its only lock, which holds for one
+  CPU, and nothing fed it the entropy the kernel collects except callers of `write_random()`.
+  0036 gives the kernel a PRNG of its own (the note under 0036, below).
 - **0018.** No trust cache, so nothing is trusted by signature; no wait for an RTC, so the
   calendar starts without one.
 - **0019.** One class for two machines, the Pi 5 and QEMU `virt`: nothing it does differs, the
@@ -125,11 +126,13 @@ What these change, beyond making the kernel boot:
 Left alone on purpose: the `start.s` block that routes the Pi 3's timer. It is Pi 3 hardware
 init, and the BCM2712 takes its timer as a GIC interrupt.
 
-Not left alone on the bench: the same file enables FP/SIMD with one write to `CPACR_EL1` and no
-context synchronization event after it (`osfmk/arm64/start.s:763`), and on the Pi 5 the kernel of
-`patches/0001`–`0030` printed nothing in nine boots. The loader enables FP/SIMD before the jump
-since `bcf4ffc`; 0035 gives the kernel an `isb` of its own, which only the bench can validate
-(`docs/facts.md`, "FP/SIMD at the kernel's entry").
+Not left alone on the bench either: the same file enables FP/SIMD with one write to `CPACR_EL1`
+and no context synchronization event after it (`osfmk/arm64/start.s:763`), and on the Pi 5 the
+kernel of `patches/0001`–`0030` printed nothing in nine boots. The loader enables FP/SIMD before
+the jump since `bcf4ffc`. Since 0035 the kernel makes the event itself; QEMU boots with it or
+without it. The bench validated it on 2026-12-06: with a loader built from `73c66c7`, which
+makes no write to `CPACR_EL1`, the kernel of 0035 printed its banner and ran process 1
+(`logs/uart_20261206-104044.log`; `docs/facts.md`, "FP/SIMD at the kernel's entry").
 
 Result under QEMU (`docs/building-xnu.md`), QEMU 11.1.0, the `virt` machine with `-cpu cortex-a76`:
 
@@ -149,14 +152,104 @@ three threads) and then starts `/bin/dtv-sh`, the shell of the serial console. P
 that holds the bare executable `tools/init/dtv-init` still boots, through mockfs, with process 1
 at 0.41 s. Console input is no longer a patch: it is the boot argument `serial=3`.
 
-## Board series (planned, from 0035)
+## Applied series: ported from the ecosystem (0035–0036)
+
+From 0035 on, each kernel change is first looked for in the series of `ios-sweet` and of
+`Inokinoki/xnu-bcm2711-hackintosh`, and ported when it is there
+([ADR 0010](decisions/0010-port-from-the-ecosystem.md)). A port names its upstream patch in its
+commit message and in the provenance table of `patches/README.md`, and keeps its notice.
+
+| # | Patch | What it does | Ported from |
+|---|---|---|---|
+| 0035 | a context synchronization event after the FP/SIMD enable | `osfmk/arm64/start.s`: an `isb sy` right after the write to `CPACR_EL1` in `common_start`, on the path of the boot CPU and of every CPU that `start_cpu` brings up. QEMU boots with it or without it; the bench validated it on 2026-12-06, with a loader that leaves FP/SIMD disabled | — (ours). xnu-on-pi enables FP/SIMD in its own loader too (`loader/start.S`) and has no fix on the kernel's side |
+| 0036 | a PRNG of the kernel's own | `osfmk/prng/prng_random.c` and `entropy.c`, for `BCM2837` and `BCM2712`: at `EARLY_BOOT`, first rank, the built-in HMAC-SHA256 DRBG is registered as the kernel PRNG through `register_and_init_prng()`, with `entropy_provide()` as its entropy callback and one mutex for every CPU; `entropy_provide()` no longer waits for the crypto module | ios-sweet 0014, `sweet-kernel-hmac-prng` (MIT) |
+
+What these change:
+
+- **0035.** The kernel enables FP/SIMD itself, the way the loader has since `bcf4ffc`: the write,
+  then the event. Under QEMU nothing else changes, since QEMU takes the write without the event.
+  On the Pi 5 the cause of the nine silent boots was read from memory dumps, never captured
+  (`docs/facts.md`, "FP/SIMD at the kernel's entry", confidence B). The bench gave the proof on
+  2026-12-06: with the loader built from `73c66c7`, which predates its own write and makes
+  none, the kernel of this patch printed its banner at boot +25.8 s and ran process 1
+  (`logs/uart_20261206-104044.log`). A secondary CPU takes the same path (`start_cpu`
+  branches to `common_start`) with the `CPACR_EL1` of its own, where the workaround of the
+  loader does not reach: this is why 0038 lists 0035 among its dependencies.
+- **0036.** What changes for random numbers on this kernel:
+  - A PRNG is installed from `EARLY_BOOT` on. `random_cpu_init()` no longer panics on a
+    secondary CPU, and `read_random()` takes a mutex instead of masking interrupts for the whole
+    call.
+  - The generator is still the HMAC-SHA256 DRBG of the kernel image, and its seed is still the
+    SHA-256 of the 64 bytes the loader puts in `/chosen/random-seed`, which the loader builds
+    from the counter and an xorshift. No entropy source was added.
+  - Two things reseed it: `write_random()`, and the entropy the kernel collects itself, which the
+    early DRBG never saw. `entropy_collect()` takes a timebase sample at the end of every IRQ
+    (`sleh_irq()`), and the refresh that `read_random()` does before each generation offers the
+    samples to the DRBG, once 1024 of them have passed the filter and the health tests of the
+    collector and 256 more have come. Nothing measures how much entropy a timer sample holds on
+    this board: the source of the board is 0042.
+  - The two entry points of 0017 that draw, `crypto_random_uniform()` and
+    `crypto_random_generate()`, go to the kernel PRNG now, through `read_frandom()`. Their one
+    caller in the tree is the slot pick of kmem (`kmem_get_next_slot()`), which runs with the
+    kernel map locked; `kmem_get_new_chunk()`, in the same path, already takes the mutex
+    `kmem_meta_lock()` under that lock.
+  - One mutex for every CPU, and the generator may block. That is the contract the tree states
+    for `early_random()` once the kernel PRNG is installed ("this function acquires a
+    per-processor mutex"); the generator of the module has a mutex per generator, so that CPUs
+    draw at the same time (`cckprng.h`), where this one has a single one. The boot under QEMU
+    passes with one CPU; with secondary CPUs (0038) the callers of `early_random()` and
+    `read_frandom()` that hold a spin lock are to be traced.
+  - A failed entropy health test is a panic, as in the upstream patch.
+  - `g_crypto_funcs` stays NULL: `cc_rand_generate()` still answers "no crypto", and SHA-1,
+    SHA-384 and SHA-512 still need the module (0039).
+- **0020** is superseded by 0036: from the registration on, the fallbacks of 0020 in
+  `read_random()` and `write_random()` are dead code. 0020 stays in the series; it is removed in
+  its own commit, with the boot that proves the replacement, as ADR 0010 asks.
+
+Both boots under QEMU end as the board series does; 0036 adds one line to the console:
+
+```text
+kernel PRNG: the HMAC-SHA256 DRBG of the kernel image, under one mutex
+```
+
+### On the bench
+
+Two runs of the coordinator on 2026-12-06, one per kernel, quoted from their logs (`logs/` is
+not in git). The loaders are those named by the notes of the runs.
+
+| Patch | Log | Kernel | Loader |
+|---|---|---|---|
+| 0035 | `logs/uart_20261206-104044.log` | `xnu-8796.141.3-2-g94441dc` | built from `73c66c7`, before its own write to `CPACR_EL1` (`bcf4ffc`) and linked for `0x80000` |
+| 0036 | `logs/uart_20261206-104318.log` | `xnu-8796.141.3-3-g5baf519` | the frozen loader `c4f66d4e` |
+
+```text
+0035, banner at boot + 25.804 s
+Darwin Kernel Version 22.6.0: Sun Dec  6 10:14:44 AST 2026; anthony:xnu-8796.141.3-2-g94441dc/BUILD/obj/RELEASE_ARM64_BCM2712
+vm_page_bootstrap: 60779 free pages, 917 wired pages, (up to 0 of which are delayed free)
+dtv-init: process 1 is running, pid 1, from the RAM disk behind /sbin/launchd
+dtv-init: tick 12
+
+0036, banner at boot + 27.027 s
+Darwin Kernel Version 22.6.0: Sun Dec  6 10:29:47 AST 2026; anthony:xnu-8796.141.3-3-g5baf519/BUILD/obj/RELEASE_ARM64_BCM2712
+vm_page_bootstrap: 60778 free pages, 918 wired pages, (up to 0 of which are delayed free)
+kernel PRNG: the HMAC-SHA256 DRBG of the kernel image, under one mutex
+dtv-init: process 1 is running, pid 1, from the RAM disk behind /sbin/launchd
+dtv-init: tick 11
+```
+
+Neither log has a panic. The kernel of 0035 ran process 1 at boot + 26.0 s and reached its
+twelfth tick at + 48.0 s. The kernel of 0036 printed the line of the PRNG at boot + 27.1 s, ran
+process 1 at + 27.4 s and reached its eleventh tick at + 47.2 s. It wires one page more than
+the kernel of 0035, the page its `__DATA` gained. The first ticks of the log of 0036, the
+sixtieth to the sixty-second, are the kernel of 0035, still running before the power cycle of
+that run.
+
+## Board series (planned, from 0037)
 
 | # | Patch | Depends on | Purpose | Ported from |
 |---|---|---|---|---|
-| 0035 | a context synchronization event after the FP/SIMD enable | — | `osfmk/arm64/start.s` writes `CPACR_EL1` and goes on; the Cortex-A76 of the bench did not apply the write before the next instruction, and the kernel printed nothing in nine boots. Cannot be validated under QEMU, which applies the write at once: the bench decides | — (xnu-on-pi enables FP/SIMD in its own loader too, `loader/start.S`, and has no kernel-side fix) |
-| 0036 | a PRNG of the kernel's own | 0020 | The early DRBG is the permanent generator since 0020, and `random_cpu_init()` panics on a secondary CPU while no PRNG is installed | ios-sweet 0014; Inokinoki 0021  |
 | 0037 | Interrupts for drivers | 0021 | An `IOInterruptController` over the same GIC: SPIs for the UART, SDHCI, display; the choice ADR 0009 defers | Inokinoki 0040 (`BCM2711GIC.cpp`); xnu-on-pi, read: keep the timer and the IPIs in the pexpert handler, add the receive interrupt of the PL011, never write `GICD_IGROUPR` |
-| 0038 | Secondary CPUs | 0036, 0037 | An `IOCPU` for BCM2712 (the kernel links the generic ones of `IOCPU.cpp`), PSCI `CPU_ON`, IPIs; `cpus=` above 1 | ios-sweet 0018, 0065, 0078; Inokinoki 0023 (the boot CPU as an `IOCPU`); xnu-on-pi, read: PSCI `CPU_ON` through a trampoline of the loader, the boot CPU registered first |
+| 0038 | Secondary CPUs | 0035, 0036, 0037 | An `IOCPU` for BCM2712 (the kernel links the generic ones of `IOCPU.cpp`), PSCI `CPU_ON`, IPIs; `cpus=` above 1 | ios-sweet 0018, 0065, 0078; Inokinoki 0023 (the boot CPU as an `IOCPU`); xnu-on-pi, read: PSCI `CPU_ON` through a trampoline of the loader, the boot CPU registered first |
 | 0039 | SHA-1 and SHA-384/512 without the crypto module | 0026, 0033 | `corecrypto_sha1.c` and `corecrypto_sha2.c` still read the table the module never registers | ios-sweet 0032, 0033; Inokinoki 0028, 0029  |
 | 0040 | Apple's user-side libpthread | 0022 | Threads were exercised through the kernel's ABI alone; Apple's libpthread needs headers the public SDK lacks | ios-sweet 0019  |
 | 0041 | a writable root | 0034 | The RAM-disk root is read-only and FAT gives every file one mode | ios-sweet 0029 (unsealed root), 0031 (`rootrw=1`), 0052 (atomic renames) |
