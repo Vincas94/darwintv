@@ -1,3 +1,12 @@
-# Built by make -C tools/init: the RAM disk image of the first process, and the linker map.
+# Built by make -C tools/init: the programs, the linker maps and the FAT image.
 dtv-init
-dtv-init.map
+dtv-echo
+dtv-fork
+dtv-exec
+dtv-pipe
+dtv-pthread
+dtv-sh
+launchd
+*.map
+rootfs.img
+rootfs/
