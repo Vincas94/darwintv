@@ -326,6 +326,19 @@ void boot_handoff(const struct fdt *fdt, uint64_t dtb, const struct payload_info
 	report("adt:     ", adt_pa);
 	report("args:    ", args_pa);
 
+	/* 4b. Floating point and SIMD on, before the kernel enables them itself.
+	 * XNU's start.s enables them with one write to CPACR_EL1 and no context
+	 * synchronization event after it, and the architecture guarantees such a
+	 * change only after one (ARM ARM DDI 0487, "Context synchronization").
+	 * QEMU applies the write at once; the Cortex-A76 of the bench trapped the
+	 * kernel's first SIMD instruction (HIL_JOURNAL.md, E8). FPEN, bits [21:20],
+	 * to 0b11: no trap at EL0 or EL1. The kernel writes the same value. */
+	__asm__ volatile("msr cpacr_el1, %0\n"
+			 "isb"
+			 :
+			 : "r"(UINT64_C(0x300000))
+			 : "memory");
+
 	/* 5. EL1, MMU and caches off: x0 is the physical address of boot_args. */
 	__asm__ volatile("msr daifset, #0xf" : : : "memory");
 	__asm__ volatile("dsb sy; isb" : : : "memory");

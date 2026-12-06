@@ -65,6 +65,19 @@ Branch `hil/pi5-bringup`, 2026-12-05:
   273 (`sdhci-brcmstb.c`), so the microSD driver does not wait for PCIe; RP1 is `1de4:0001` on
   `pcie2`, its interrupts MSI-X through `mip0` on SPIs 128 to 191. Rows added to `docs/facts.md`
   and `docs/hardware/pi5.md`; Q16 and Q23 are partly answered.
+- A read-only probe of the test payload (`bootloader/test/probe.c`, `make testpayload
+  VARIANT=probe`): it prints, one register a line, the state in which the firmware leaves the
+  GIC-400, the core's system registers and, on the Pi 5, the always-on GPIO block, the SDHCI
+  controller with its `cfg` block, the PCIe root complex `pcie2` and its two reset controllers,
+  and writes nothing. The stub built without `VARIANT` is unchanged byte for byte. The GIC lines
+  are checked under QEMU `virt`; the Pi 5 blocks have not run on a board.
+- The loader enables floating point and SIMD at EL1 just before the jump to the kernel, and the
+  test stub prints what it left (`cpacr:`). XNU's `start.s` enables them with one write to
+  `CPACR_EL1` and no context synchronization event after it; QEMU applies the write at once, and
+  on the bench Pi 5 the kernel took an SIMD trap from kernel mode in its first instructions and
+  printed nothing (9 boots, `HIL_JOURNAL.md`). Under QEMU the stub reads `0x300000`.
+- The loader can be built for `0x80000`, the address the Pi 5 firmware gives an arm64 kernel
+  when nothing says otherwise: `make BOARD=pi5 LOAD_ADDR=0x00080000 BUILD_NAME=pi5-0x80000`.
 
 ### Changed
 

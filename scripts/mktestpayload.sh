@@ -7,10 +7,29 @@ set -euo pipefail
 #   make qemu BOARD=qemu-virt-dtb \
 #       QEMU_EXTRA="-initrd build/test-payload-qemu-virt-dtb.bin"
 #   make testpayload BOARD=pi5      # the Pi 5: serve it as payload.bin
+#
+# The argument `probe` (make testpayload VARIANT=probe) adds the read-only
+# probe of bootloader/test/probe.c to the stub and writes
+# build/test-payload-<board>-probe.bin. Without it nothing changes.
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 CROSS_COMPILE="${CROSS_COMPILE:-aarch64-linux-gnu-}"
 BOARD="${BOARD:-qemu-virt-dtb}"
+VARIANT="${1:-}"
+case "$VARIANT" in
+"")
+	SUFFIX=""
+	PROBE_FLAGS=()
+	;;
+probe)
+	SUFFIX="-probe"
+	PROBE_FLAGS=(-DPROBE)
+	;;
+*)
+	echo "error: unknown VARIANT '$VARIANT' (probe, or nothing)" >&2
+	exit 1
+	;;
+esac
 # Payload virt_base (tools/payload/payload.py): the stub is linked there and
 # the bootloader runs it from phys_base + 16 KiB with the MMU off. XNU's own
 # link address (ARM64_LINK_ADDR), so that the test keeps XNU's layout: the
@@ -27,8 +46,9 @@ qemu-virt-dtb)
 	PHYS_BASE=0x43000000
 	;;
 pi5)
-	# bootloader/include/board.h takes the Pi 5 as its default board.
-	BOARD_FLAGS=()
+	# board.h takes the Pi 5 as its default board; the build names it as
+	# bootloader/Makefile does, which probe.c tests.
+	BOARD_FLAGS=(-DBOARD_RASPBERRY_PI_5)
 	PHYS_BASE=0x03000000
 	;;
 *)
@@ -36,21 +56,27 @@ pi5)
 	exit 1
 	;;
 esac
-OUT="$ROOT/build/testpayload/$BOARD"
-PAYLOAD="$ROOT/build/test-payload-$BOARD.bin"
+OUT="$ROOT/build/testpayload/$BOARD$SUFFIX"
+PAYLOAD="$ROOT/build/test-payload-$BOARD$SUFFIX.bin"
 
 CFLAGS=(-std=c11 -O2 -g -Wall -Wextra -Werror -ffreestanding -fno-stack-protector
 	-fno-pic -fno-pie -mgeneral-regs-only -mstrict-align -DLINK_BASE="$VIRT_BASE"
-	${BOARD_FLAGS[@]+"${BOARD_FLAGS[@]}"} -I"$ROOT/bootloader/include")
+	${BOARD_FLAGS[@]+"${BOARD_FLAGS[@]}"} ${PROBE_FLAGS[@]+"${PROBE_FLAGS[@]}"}
+	-I"$ROOT/bootloader/include")
+
+OBJS=("$OUT/stub_start.o" "$OUT/stub_main.o" "$OUT/adt.o" "$OUT/pl011.o")
 
 mkdir -p "$OUT"
 "${CROSS_COMPILE}gcc" "${CFLAGS[@]}" -c "$ROOT/bootloader/test/stub.S" -o "$OUT/stub_start.o"
 "${CROSS_COMPILE}gcc" "${CFLAGS[@]}" -c "$ROOT/bootloader/test/stub.c" -o "$OUT/stub_main.o"
 "${CROSS_COMPILE}gcc" "${CFLAGS[@]}" -c "$ROOT/bootloader/src/adt.c" -o "$OUT/adt.o"
 "${CROSS_COMPILE}gcc" "${CFLAGS[@]}" -c "$ROOT/bootloader/src/pl011.c" -o "$OUT/pl011.o"
+if [ "$VARIANT" = "probe" ]; then
+	"${CROSS_COMPILE}gcc" "${CFLAGS[@]}" -c "$ROOT/bootloader/test/probe.c" -o "$OUT/probe.o"
+	OBJS+=("$OUT/probe.o")
+fi
 "${CROSS_COMPILE}gcc" -T "$ROOT/bootloader/test/linker.ld" -nostdlib -nostartfiles \
-	-Wl,--build-id=none -Wl,--defsym=VIRT_BASE="$VIRT_BASE" \
-	"$OUT/stub_start.o" "$OUT/stub_main.o" "$OUT/adt.o" "$OUT/pl011.o" -o "$OUT/stub.elf"
+	-Wl,--build-id=none -Wl,--defsym=VIRT_BASE="$VIRT_BASE" "${OBJS[@]}" -o "$OUT/stub.elf"
 "${CROSS_COMPILE}objcopy" -O binary "$OUT/stub.elf" "$OUT/stub.bin"
 
 cd "$ROOT"

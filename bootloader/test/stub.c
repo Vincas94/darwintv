@@ -5,12 +5,19 @@
  *   make testpayload
  *   make qemu BOARD=qemu-virt-dtb \
  *       QEMU_EXTRA="-initrd build/test-payload-qemu-virt-dtb.bin"
+ *
+ * With `make testpayload VARIANT=probe` the build adds a read-only probe of
+ * the GIC and, on the Pi 5, of the other blocks the firmware leaves behind
+ * (probe.c); it runs after the checks, before the last line.
  */
 
 #include "adt.h"
 #include "board.h"
 #include "boot_args.h"
 #include "pl011.h"
+#ifdef PROBE
+#include "probe.h"
+#endif
 
 #include <stdint.h>
 
@@ -52,14 +59,18 @@ void stub_main(const struct entry_state *state)
 {
 	uint64_t current_el;
 	uint64_t sctlr;
+	uint64_t cpacr;
 	uint64_t cntfrq;
 
 	__asm__ volatile("mrs %0, CurrentEL" : "=r"(current_el));
 	__asm__ volatile("mrs %0, sctlr_el1" : "=r"(sctlr));
+	/* What the loader left: FPEN, bits [21:20], is 0b11 (0x300000). */
+	__asm__ volatile("mrs %0, cpacr_el1" : "=r"(cpacr));
 	__asm__ volatile("mrs %0, cntfrq_el0" : "=r"(cntfrq));
 
 	pl011_puts(PL011_BASE, "\nDarwinTV test payload\n");
 	line("el:      ", current_el >> 2);
+	line("cpacr:   ", cpacr);
 	line("x0:      ", state->x0);
 	line("x1:      ", state->x1);
 	line("x2:      ", state->x2);
@@ -126,6 +137,11 @@ void stub_main(const struct entry_state *state)
 			line("timebase: ", value);
 		}
 	}
+
+#ifdef PROBE
+	/* Read-only: the state in which the firmware left the next drivers' blocks. */
+	probe_run();
+#endif
 
 	pl011_puts(PL011_BASE, "payload done\n");
 }

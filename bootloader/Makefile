@@ -1,7 +1,13 @@
 # DarwinTV M1 loader.
 #
-#   make BOARD=pi5            -> build/loader8.img at 0x00200000
-#   make BOARD=qemu-raspi4b   -> build/loader8.img at 0x00080000
+#   make BOARD=pi5            -> build/pi5/loader8.img at 0x00200000
+#   make BOARD=qemu-raspi4b   -> build/qemu-raspi4b/loader8.img at 0x00080000
+#
+# The firmware of the bench loads an arm64 kernel at 0x80000 when no armstub
+# and no kernel_address says otherwise; for that path:
+#
+#   make BOARD=pi5 LOAD_ADDR=0x00080000 BUILD_NAME=pi5-0x80000
+#                             -> build/pi5-0x80000/loader8.img
 
 CROSS_COMPILE ?= aarch64-linux-gnu-
 CC := $(CROSS_COMPILE)gcc
@@ -11,25 +17,25 @@ BOARD ?= pi5
 
 ifeq ($(BOARD),qemu-raspi4b)
 BOARD_DEFINE := -DBOARD_QEMU_RASPI4B
-LOAD_ADDR := 0x00080000
+LOAD_ADDR ?= 0x00080000
 else ifeq ($(BOARD),qemu-virt)
 BOARD_DEFINE := -DBOARD_QEMU_VIRT
-LOAD_ADDR := 0x40000000
+LOAD_ADDR ?= 0x40000000
 else ifeq ($(BOARD),qemu-virt-dtb)
 BOARD_DEFINE := -DBOARD_QEMU_VIRT_DTB
-LOAD_ADDR := 0x40080000
+LOAD_ADDR ?= 0x40080000
 else
 BOARD_DEFINE := -DBOARD_RASPBERRY_PI_5
-LOAD_ADDR := 0x00200000
+LOAD_ADDR ?= 0x00200000
 endif
 
-BUILD := build/$(BOARD)
+BUILD := build/$(if $(BUILD_NAME),$(BUILD_NAME),$(BOARD))
 ELF := $(BUILD)/loader.elf
 IMG := $(BUILD)/loader8.img
 
 CFLAGS := -std=c11 -O2 -g -Wall -Wextra -Werror -ffreestanding \
           -fno-stack-protector -fno-pic -fno-pie -mgeneral-regs-only -mstrict-align \
-          $(BOARD_DEFINE) -Iinclude
+          -DLOAD_ADDR=$(LOAD_ADDR)UL $(BOARD_DEFINE) -Iinclude
 LDFLAGS := -T linker.ld -nostdlib -nostartfiles -Wl,--build-id=none \
            -Wl,--no-warn-rwx-segments -Wl,--defsym=LOAD_ADDR=$(LOAD_ADDR)
 

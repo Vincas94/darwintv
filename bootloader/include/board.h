@@ -11,12 +11,10 @@
 #if defined(BOARD_QEMU_RASPI4B)
 #define BOARD_NAME "qemu-raspi4b"
 #define PL011_BASE 0xfe201000UL
-#define LOAD_ADDR 0x00080000UL
 #define PAYLOAD_ADDR 0x08000000UL
 #elif defined(BOARD_QEMU_VIRT)
 #define BOARD_NAME "qemu-virt"
 #define PL011_BASE 0x09000000UL
-#define LOAD_ADDR 0x40000000UL
 #define PAYLOAD_ADDR 0x48000000UL
 #elif defined(BOARD_QEMU_VIRT_DTB)
 /*
@@ -27,13 +25,21 @@
  */
 #define BOARD_NAME "qemu-virt-dtb"
 #define PL011_BASE 0x09000000UL
-#define LOAD_ADDR 0x40080000UL
 #define PAYLOAD_ADDR 0x48000000UL
 #else
 #define BOARD_NAME "raspberry-pi-5"
 #define PL011_BASE 0x107d001000UL
-#define LOAD_ADDR 0x00200000UL
 #define PAYLOAD_ADDR 0x08000000UL
+#endif
+
+/*
+ * The address the loader checks itself against. The build names it
+ * (bootloader/Makefile, LOAD_ADDR); this is the Pi 5 default, 2 MiB, where
+ * kernel_address=0x200000 puts it on the QEMU stand-in. The firmware of the
+ * bench loads an arm64 kernel at 0x80000 when nothing says otherwise.
+ */
+#ifndef LOAD_ADDR
+#define LOAD_ADDR 0x00200000UL
 #endif
 
 #endif /* DARWINTV_BOARD_H */

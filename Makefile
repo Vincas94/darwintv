@@ -14,7 +14,8 @@ help:
 	@echo "  make loader         build bootloader/build/$(BOARD)/loader8.img"
 	@echo "  make qemu           run a loader under QEMU (default BOARD=qemu-raspi4b;"
 	@echo "                      BOARD=qemu-virt-dtb boots it the way the Pi firmware does)"
-	@echo "  make testpayload    handoff test stub (BOARD=qemu-virt-dtb or pi5; see scripts/mktestpayload.sh)"
+	@echo "  make testpayload    handoff test stub (BOARD=qemu-virt-dtb or pi5; VARIANT=probe adds"
+	@echo "                      the read-only probe; see scripts/mktestpayload.sh)"
 	@echo "  make docs           build the MkDocs site"
 	@echo "  make xnu-fetch      fetch XNU $(XNU_VERSION) into third_party/xnu"
 	@echo "  make xnu-patches    apply patches/ to third_party/xnu"
@@ -52,7 +53,7 @@ qemu:
 	./scripts/run-qemu.sh $(if $(filter qemu-%,$(BOARD)),$(BOARD),qemu-raspi4b)
 
 testpayload:
-	./scripts/mktestpayload.sh
+	./scripts/mktestpayload.sh $(VARIANT)
 
 xnu-fetch:
 	./scripts/fetch-xnu.sh $(XNU_VERSION)
