@@ -33,7 +33,6 @@ fact to `docs/facts.md` with a confidence level and close the item here.
 | Q18 | What is the exact `/product` identity of `AppleTV5,3`? | `MobileGestalt`/`PineBoard` need it | Extract `DeviceTree.j42dap.im4p`, decompress the ADT, read `/product` **2026-12-06: the records of `DeviceTree.j42dap.im4p` are decoded (`docs/ipsw.md`): `target-type` `J42d`, `target-sub-type` `J42dAP`, `compatible` `J42dAP`, `AppleTV5,3`, `AppleARM`, `model` `AppleTV5,3`; `board-id` and `chip-id` are empty in the file (`0x34` and `0x7000` per `Restore.plist`). `/product` is not in the file: it is built at boot.** |
 | Q40 | Does tvOS 16.6 reach its home screen on a Pi without Apple's activation, and what does its first setup ask? | `AGENTS.md` forbids activation circumvention; ios-sweet marks its device activated locally and that is not ported | Boot the tvOS userland under QEMU with the logs of `Setup.app`, `mobileactivationd` and `PineBoard`; write down what they ask; decide with Anthony before any local state is written |
 | Q49 | What entropy can the Pi 5 give the kernel's PRNG? | The seed is worth what `/chosen/random-seed` and the timer samples are worth; nothing measures them on this board. **Read 2026-12-06 11:20: the firmware's tree carries `/chosen/rng-seed` (64 bytes) and `kaslr-seed` (8 bytes)** | Measure the jitter of `CNTVCT_EL0` samples from the loader; find the hardware RNG of the SoC in the firmware device tree before citing any address |
-| Q50 | Is the bootloader's framebuffer always at the end of the first bank? | Step E maps it without a description in the tree; the rule has two observations (32 bpp over the network at `0x3f400000`, 16 bpp from the card at `0x3f800000`) | Paint from the card boot at `0x3f800000`, and over the network with `framebuffer_depth=24`; read the `FB0 disp` line each time |
 
 ## P2 — tvOS and long tail
 
@@ -79,6 +78,12 @@ those of [the study](research/2026-12-06-tvos-root-two-roads.md). Gates B0 and B
 Move answered items here with a one-line answer and a link to the fact row. Do not delete the
 history; it is how the next agent knows what was already tried.
 
+- **Q50 — is the bootloader's framebuffer always at the end of the first bank?** Yes in three
+  boots: `0x3f400000` over the network at 32 bpp, `0x3f800000` from the card and over the
+  network at 16 bpp; the firmware ends the first bank where its framebuffer starts and keeps 4 MiB
+  above it. The loader does not need the rule: it reads the framebuffer in the log of the
+  bootloader (`/chosen/log`), and followed it to 16 bpp at 14:10. Closed on 2026-12-06. See
+  `docs/facts.md`, "The framebuffer the bootloader sets" and "The log of the bootloader".
 - **Q37 — how is the upper bank of the Pi 5 given to the kernel?** As one window: the
   payload carries `/chosen/reserved-ranges` (empty, as a mark) and the loader widens the
   window to the top of the highest `/memory` bank, then fills the property with the ranges

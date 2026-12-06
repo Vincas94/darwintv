@@ -10,7 +10,9 @@ prompt `dtv# ` (the entry of 09:20 below); the kernel starts since 10:41 without
 enable of FP/SIMD (patch 0035), and the loader reads the firmware's tree (the entry of 10:58).
 Since 11:11 the HDMI capture has a frame: four bands painted in the bootloader's framebuffer by
 the test stub (the entry of 11:07). Since 12:50 the kernel has the whole memory of the board:
-255,606 free pages, the hole between the banks withheld (the entry of 12:50). Before it, the same night and morning: XNU on the
+255,606 free pages, the hole between the banks withheld (the entry of 12:50); a program has
+written and read 2.5 GiB of it (13:44). Since 14:07 the console of the kernel is on HDMI, in
+the framebuffer of the bootloader that the loader describes (the entry of 13:43). Before it, the same night and morning: XNU on the
 board for the first time (2026-12-06 04:46, after the EEPROM change and the network boot of
 2026-12-05 23:20), and the DarwinTV card booting by itself (08:10).
 
@@ -25,7 +27,7 @@ this journal.
 | EEPROM bootloader | `086b83e3`, 2026/05/26 16:01:25, `BUILD_TIMESTAMP=1779807685`; never to be updated (`rpi-eeprom-update` would flash a newer release) | factory/previous owner |
 | EEPROM config | `BOOT_UART=1`, `POWER_OFF_ON_HALT=0`, `BOOT_ORDER=0xf12` (upper slot; the lower one keeps `0xf461`): network first, then the SD card | 2026-12-05 23:33, the one EEPROM write |
 | SD card | the DarwinTV card (16 GB: FAT32 `BOOT` with the loader at `0x80000` and a known-good payload, empty HFS+ `TVOS`), put in the board by Anthony on 2026-12-06; the NAS card (NasPi) is out of the board | 2026-12-06 |
-| Power | off since 12:51:54, by the plug, `hil-power off --wait-sd 0` | 2026-12-06 |
+| Power | off since 14:19:45, by the plug, `hil-power off --wait-sd 0` | 2026-12-06 |
 
 ## Experiments
 
@@ -914,6 +916,79 @@ are small, and the kernel counts pages without proving that each one answers.
 **The bench as it was left (12:51).** Plug off (alias and MAC verified, 12:51:54); `/srv/tftp`
 empty (`hil-deploy --empty`); `darwintv-netboot.service` inactive, not found.
 
+### 2026-12-06, 13:43–14:19 — the console of the kernel on HDMI; a page of the upper bank
+
+**What was tried.** Step E1 of `NEXT_TASK.md`: the kernel's text console on the framebuffer the
+EEPROM bootloader sets, without a patch of the kernel. XNU reads it in `boot_args.Video`
+(`pexpert/arm/pe_init.c`): a physical address when bit 0 is set, a display of 0 for the console of
+text. The loader had to fill it, and no node of the firmware's tree says where the framebuffer is.
+
+**A page of the upper bank (`logs/uart_20261206-134354.log`, power on at 13:44:02.5).** The new
+`dtv-page` of the RAM disk (mmap of 2560 MiB, each page of 16 KiB written and read back), typed
+at the prompt:
+
+| Time since power on | Event | Line |
+|---|---|---|
+| +40.3 s | XNU | `Darwin Kernel Version 22.6.0`; `vm_page_bootstrap: 255606 free pages` |
+| +52.5 s | typed | `dtv-page\r` |
+| +54.1 s | the program | `dtv-page: wrote 163840 pages of 16 KiB at 280000000, 2560 MiB`, `read them back, 0 wrong`, `ok` |
+
+2.5 GiB written and read in 1.4 s, more than the first bank holds: the upper bank answers (Q37).
+
+**The log of the bootloader is not text (13:43 to 14:03, five boots).** `/chosen/log` names the
+buffer where the bootloader keeps its messages; its line `FB0 disp 1 max-fb 1 1920x1080 stride
+7680 base 0x3f400000` states the framebuffer. The first loader read it as the UART prints it and
+refused the statement. Four more boots put the bytes on the UART, the last as a hex dump
+(`logs/uart_20261206-135819.log`): a file header that starts with `GOLV`, then records of 12
+bytes of header (the time in microseconds, the flags, `00 00 01 00`, little-endian) and the
+text, the next header right after the text. The reader of the records came with two faults of
+its own, each a boot: the search for the next record was bounded by the end of the line, which
+lies inside that header, and the time of the record was read nine bytes late. The rows are in
+`docs/facts.md`.
+
+**The framebuffer handed over (`logs/uart_20261206-140543.log`, power on at 14:05:55.4).** The
+loader `ac9c13f4…`, the kernel `xnu-8796.141.3-6-g9f01424` (0039), the payload `e1a`
+(`4e84d1c3…`: `--upper-bank`, the RAM disk with `dtv-page`, `serial=3`):
+
+| Time since power on | Event | Line |
+|---|---|---|
+| +40.6 s | loader | `fb:      0x000000003f400000 1920x1080x32, stride 7680, from the bootloader's log` |
+| +40.7 s | XNU | `Darwin Kernel Version 22.6.0`, on the serial line as before |
+| | HDMI | `signal`; `logs/screen_20261206-140543.jpg`: the log of the early boot, from the GIC to `debug_log_init`, white on black, the cursor under it |
+
+**The console on HDMI (`logs/uart_20261206-140727.log`, power on at 14:07:35.3).** The same, with
+`serial=2` (payload `e1b`, `bc31748e…`): the serial line keeps the input, the screen takes the
+output. The UART holds the loader's lines and nothing of the kernel's.
+
+| Time since power on | Event | Line |
+|---|---|---|
+| +40.8 s | loader | `fb:      0x000000003f400000 1920x1080x32, stride 7680, from the bootloader's log` |
+| | screen | `BSD root: md0`, `launchd: process 1, pid 1; 4 programs`, the four programs, `launchd: 0 of 4 programs failed`, `dtv-sh: …` |
+| +62.8 s | typed | `dtv-fork\r` |
+| +62.9 s | screen | `dtv# dtv-fork`, `dtv-fork: parent, pid 14`, five children, `5 children exited with their numbers`, `dtv#` |
+
+`logs/screen_20261206-140727.jpg`: the first console of the kernel on the HDMI of the bench.
+
+**Another depth (`logs/uart_20261206-140959.log`, power on at 14:10:11.2).** `framebuffer_depth=16`,
+`framebuffer_width=1280`, `framebuffer_height=720` in `config.txt`: the bootloader sets
+`1920x1080 stride 3840 base 0x3f800000` (the width and the height asked are not honoured), ends
+the first bank at `0x3f800000` and leaves a hole of 8 MiB (`withheld 1 range, 512 pages`); the
+loader prints `fb:      0x000000003f800000 1920x1080x16, stride 3840`; the console is on HDMI, in
+cyan (`logs/screen_20261206-140959.jpg`; `dtv-echo 5 from-the-screen` typed and answered).
+
+**The loader as committed (`logs/uart_20261206-141748.log`, power on at 14:17:56.1).** `cff65f4c…`,
+the loader of `ba9a534` (it differs from `ac9c13f4…` by the quotes of a refusal): `fb:` as at
+14:07, and on the screen `dtv-page: wrote 163840 pages of 16 KiB at 200000000, 2560 MiB`,
+`read them back, 0 wrong`, `ok` (`logs/screen_20261206-141748.jpg`).
+
+**What it does not show.** The screen is the kernel's own console, 8×16 characters: no userland
+program draws in the framebuffer, and no driver of ours exists for the display. The pixel layout
+at 16 bpp is not the one XNU paints (cyan for white). The serial input reaches the shell with
+`serial=2`, but the UART log then holds nothing of the kernel: the bench reads the screen.
+
+**The bench as it was left (14:19).** Plug off (alias and MAC verified, 14:19:45); `/srv/tftp`
+empty (`hil-deploy --empty`); `darwintv-netboot.service` inactive, not found.
+
 ## Dead ends (do not retry)
 
 | Idea | Why not |
@@ -946,6 +1021,8 @@ empty (`hil-deploy --empty`); `darwintv-netboot.service` inactive, not found.
 | `start4.elf` and `fixup4.dat` on the TFTP root, with `kernel=kernel8.img` | Never requested: the EEPROM bootloader starts the kernel itself and sets its own framebuffer. Not a dead end for the display (that framebuffer is live), one for the mailbox. |
 | Read `pas de signal` from `hil-screen` as "nothing on HDMI" | It is said of any all-black frame; the bootloader's framebuffer was there, black. |
 | `hil run` without `hil setup` first | `hil run` neither installs nor starts the netboot service. Without it the DHCP has no answer, the firmware waits 45 s and boots the SD card. After a session left neutral: `hil setup`, then `hil run`. |
+| Read the log of the bootloader (`/chosen/log`) as the text the UART prints | The buffer holds records: 12 bytes of header (a time in microseconds, the flags, `00 00 01 00`), then the text, the next header at once; the UART adds `MESS:…: ` when it prints. Five boots went to learn it: dump the bytes first (`HIL_JOURNAL.md`, entry of 13:43). |
+| Ask the bootloader for another size with `framebuffer_width` and `framebuffer_height` | Not honoured: 1280×720 asked, 1920×1080 set (14:10). `framebuffer_depth` is. |
 | The loader of `73c66c7` with `LOAD_ADDR=0x00080000` on the make command line | Only the link moves: `board.h` of that commit compares with `0x200000` and the image refuses (`wrong load address; update EEPROM`). The variable came with `bcf4ffc`. |
 
 ## Open questions raised on the bench

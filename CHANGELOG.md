@@ -19,6 +19,16 @@ Branch `hil/pi5-bringup`, 2026-12-06:
   Pi 5 at 12:50: `mem 0xfd000000`, `ram end 0x100000000`, `255606 free pages`, the 768 pages of
   the hole between the banks withheld. 21 tests more in `tests/test_loader_fdt.py` (104)
   and ten in `tests/test_upper_bank.py`; `QEMU_MEMORY` in `scripts/run-qemu.sh`.
+- The console of the kernel on the HDMI of the Pi 5, without a patch of the kernel: the loader
+  reads the framebuffer in the log of the bootloader (`/chosen/log`: a `GOLV` head, then records
+  of 12 bytes of header, the time in microseconds, the flags and `0x00010000`, and the text;
+  `fdt_fb_from_log`), refuses one the kernel could allocate, and fills `boot_args.Video`: a
+  physical address with bit 0 set, as `initialize_screen` reads it, and no display. With
+  `serial=3` the screen shows the log of the early boot (14:05); with `serial=2` the console of
+  the kernel is on HDMI and the serial line keeps the input (14:07); at 16 bpp the loader follows
+  the bootloader (14:10). 31 tests more in `tests/test_loader_fdt.py`, with the bytes of the dump.
+- `dtv-page`, a program of the RAM disk: maps 2560 MiB and writes and reads each page of 16 KiB.
+  On the Pi 5 at 13:44: 163,840 pages, 0 wrong, the upper bank under a program (Q37).
 - XNU 0040: the slid window of a native prelink reaches the kexts a prelink keeps above
   `__PRELINK_INFO`; under QEMU a prelinked kext runs its module start (gate B1 of ADR 0011).
 - The ADT carries three facts of `/chosen` that `AppleImage4` of tvOS 16.6 panics without, each

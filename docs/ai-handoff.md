@@ -37,11 +37,15 @@ loader reads the firmware's tree alike everywhere and reports PSCI (`smc`), the 
 interrupt of the console (INTID 153) and the banks; no secondary core enters it (Q39 closed at
 10:58). The framebuffer that the EEPROM bootloader sets (`0x3f400000`, 1920×1080, over the
 network) is live on HDMI after the handoff: the test stub painted four bands there at 11:11, the
-first frame of the bench; `start4.elf` is never loaded, and the kernel has no driver for it.
+first frame of the bench; `start4.elf` is never loaded. The framebuffer is in no node of the
+tree: the loader reads it in the log of the bootloader (`/chosen/log`, records of 12 bytes of
+header and text) and fills `boot_args.Video`; since 14:07 the console of the kernel is on HDMI
+with a boot line `serial=2` (the serial line keeps the input), without a patch of the kernel. No
+driver of the display exists for userland.
 Under QEMU `virt` the same kernel runs the same image to the prompt at boot +0.55 s. The kernel
-has one CPU, the timer's interrupt alone, the whole memory of the board (no program has
-written to a page of the upper bank on purpose yet), no entropy source measured (Q49), and no driver for the SD card, HFS+, the display,
-HID or RP1; the bench types into the shell of the board (`hil-uart --send`, Q38 closed).
+has one CPU, the timer's interrupt alone, the whole memory of the board (`dtv-page` wrote and
+read 2.5 GiB of it on the board at 13:44), no entropy source measured (Q49), and no driver for
+the SD card, HFS+, HID or RP1; the bench types into the shell of the board (`hil-uart --send`, Q38 closed).
 No tvOS root exists; the IPSW of tvOS 16.6 is on the bench Mac (outside the repository, never
 committed), verified and inventoried (`docs/ipsw.md`). Two roads are open for its root
 ([the study](research/2026-12-06-tvos-root-two-roads.md)): Road A copies the system volume

@@ -26,7 +26,7 @@ at offset X is at CPU `0x10_00000000 + X`: the `ranges` of that node is
 | Firmware mailbox | `0x10_7c013880` | property tags / framebuffer |
 | HDMI0 | `0x10_7c701400` | first of nine `hdmi@7ef00700` ranges; firmware framebuffer is simpler |
 | HDMI1 | `0x10_7c706400` | first of nine `hdmi@7ef05700` ranges |
-| Bootloader framebuffer | the end of the first RAM bank: `0x3f400000` over the network (32 bpp), `0x3f800000` from the card (16 bpp) | 1920×1080; set by the EEPROM bootloader, which alone runs (no `start4.elf`), and live on HDMI after the handoff (2026-12-06); not in the device tree (`docs/facts.md`, "The framebuffer the bootloader sets") |
+| Bootloader framebuffer | the end of the first RAM bank: `0x3f400000` over the network at 32 bpp, `0x3f800000` from the card and over the network at 16 bpp | 1920×1080; set by the EEPROM bootloader, which alone runs (no `start4.elf`), and live on HDMI after the handoff (2026-12-06); in no node of the device tree, stated in the log of the bootloader (`/chosen/log`), which the loader reads for `boot_args.Video` (`docs/facts.md`, "The framebuffer the bootloader sets", "The log of the bootloader") |
 | **RP1** | `0x1f_00000000` + RP1 offset, 0x410000 wide, once the outbound window is programmed | USB0 `+0x200000`, USB1 `+0x300000`, Ethernet `+0x100000`, GPIO `+0xd0000`, interrupt control `+0x108000`; PCI device `1de4:0001` on `pcie2` |
 | SD `cfg` block of `sdio1` | `0x10_00fff400` | 0x200; `SDIO_CFG_CTRL` +0x00, `SD_PIN_SEL` +0x44, `CQ_CAPABILITY` +0x4c, `MAX_50MHZ_MODE` +0x1ac |
 | SD card power (`sd_vcc_reg`) | AON GPIO 4 | `regulator-fixed` "vcc-sd", 3.3 V, active high |

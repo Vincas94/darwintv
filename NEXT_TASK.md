@@ -46,8 +46,9 @@ Tu me parles en français ; le code, les commits et la documentation du dépôt 
   sur 8 octets alors qu'il en contrôle l'alignement sur 16 ; l'entrée de `tools/init`
   (`dtv_start.S`, que `init.c` partage depuis) l'aligne. Un seul CPU, un seul interrupt (le
   timer), toute la RAM de la carte donnée au noyau depuis 12:50 (Q37 fermée : `mem 0xfd000000`,
-  255 606 pages libres, le trou de 12 Mio retenu par `0039` ; aucun programme n'a encore écrit
-  dans une page de la banque haute exprès), aucun pilote (SD, HFS+, affichage, HID, RP1).
+  255 606 pages libres, le trou de 12 Mio retenu par `0039` ; `dtv-page` a écrit et relu
+  2,5 Gio, 163 840 pages, 0 erreur, à 13:44), aucun pilote (SD, HFS+, HID, RP1) ; la console du
+  noyau est sur HDMI depuis 14:07 (le chargeur lit le framebuffer dans `/chosen/log`).
   **`0035` (validé au banc à 10:41 avec un chargeur construit avant `bcf4ffc`, qui n'active rien :
   bannière à +25,8 s)** met l'`isb` dans le noyau après l'écriture de `CPACR_EL1` ; le chargeur garde
   son activation. **`0036` (10:43)** donne au noyau un PRNG à lui (porté de ios-sweet 0014, MIT) :
@@ -121,13 +122,17 @@ la propriété, `tools.payload pack --upper-bank` ; au banc à 12:50, `mem 0xfd0
 `ram end 0x100000000`, `vm_page_bootstrap: 255606 free pages`,
 `reserved ranges: 1, 768 pages withheld`, shell qui répond : `logs/uart_20261206-124956.log`) et
 `0040` (`b5d8954` : la fenêtre glissée atteint les kexts au-dessus de `__PRELINK_INFO` ; sous
-QEMU un kext prélié exécute son module start). **En cours à 13:10** : B1 (avec `0040` le boot
-QEMU s'arrête dans `AppleImage4` sur des faits d'arbre qu'un appareil porte et notre ADT non :
-`crypto-hash-method`, puis l'identité de l'appareil ; au plus trois propriétés avant un verdict),
-puis la console du noyau sur HDMI (`boot_args.Video`, sans correctif noyau ; lu dans le noyau :
-`initialize_screen` prend `v_baseAddr` pour une adresse physique si son bit 0 est à un,
-`v_display` à zéro donne le mode texte, et la console va soit à la série soit à l'écran selon le
-bit 0 de `serial=`).
+QEMU un kext prélié exécute son module start), **B1 arrêté** (`071fd2e` : avec `0040` un kext
+prélié exécute son module start ; `AppleImage4` panique quatre fois de suite pour des faits de
+`/chosen` ; trois sont apportés avec les valeurs de l'arbre de l'IPSW, chacun prouvé par un boot
+(`crypto-hash-method`, `mix-n-match-prevention-status`, le nœud `manifest-properties`) ; le
+quatrième, `BNCH`, le haché du nonce de démarrage, n'a aucune source dans l'IPSW : rien n'a été
+écrit, la porte n'est pas passée, Q53 est une décision d'Anthony), **E1 fait** (`87fcbe5`,
+`ba9a534` : `dtv-page` écrit et relit 2,5 Gio au banc ; le chargeur lit le framebuffer dans le
+journal du chargeur de l'EEPROM, `/chosen/log`, qui est fait d'enregistrements de 12 octets
+d'en-tête et de texte, et remplit `boot_args.Video` ; au banc à 14:05 le journal du démarrage est
+sur HDMI, à 14:07 la console du noyau y est, tapée depuis le Mac, à 14:10 le chargeur suit le
+firmware à 16 bpp : `logs/screen_20261206-140543.jpg`, `-140727.jpg`, `-140959.jpg`).
 
 **A0. Le chargeur et le harnais, avant le noyau.** Trois travaux :
 (1) Q39 : le chargeur affiche une réservation du firmware (`0x3fd23240+0x37` par TFTP,
@@ -204,6 +209,20 @@ bandes, `logs/screen_20261206-111148.jpg`) ; l'arbre ne le décrit pas (base = f
 banque ` /memory`, deux observations : Q50 ; la profondeur suit `framebuffer_depth` de
 `config.txt` ; le journal du chargeur est dans l'arbre : `/chosen/log`, `0x3ff23000`, 512 Kio,
 dans le trou). La mailbox du VideoCore n'est donc pas nécessaire pour un affichage.
+**Fait le 2026-12-06 entre 13:43 et 14:19 (E1)** : sans correctif noyau. Lu dans le noyau :
+`initialize_screen` (`osfmk/console/video_console.c`) prend `v_baseAddr` pour une adresse physique
+si son bit 0 est à un et mappe le framebuffer lui-même ; `v_display` à zéro donne la console de
+texte ; la console va soit à la série soit à l'écran selon le bit 0 de `serial=` (un seul à la
+fois), le bit 1 gardant l'entrée série. Le journal du chargeur n'est pas du texte : un en-tête
+`GOLV`, puis des enregistrements de 12 octets d'en-tête (heure en µs, options, `0x00010000`) et de
+texte, collés les uns aux autres (cinq boots pour l'apprendre : `docs/facts.md`, « The log of the
+bootloader »). Le chargeur lit l'enregistrement `FB0 …` (`fdt_fb_from_log`), refuse un framebuffer
+que le noyau pourrait allouer, et remplit `Video` (`ba9a534`). Avec `serial=3` l'écran montre le
+journal du début du boot puis la console reste sur la série ; avec `serial=2` la console du noyau
+est sur HDMI et la ligne série garde l'entrée. À 16 bpp le texte est cyan (disposition des pixels
+que XNU ne peint pas comme il faut). Reste pour E : un pilote du noyau pour qu'un programme
+dessine (IOSurface, IOMobileFramebuffer en rendu logiciel), la disposition à 16 bpp ou forcer
+32 bpp, HID, puis PineBoard.
 
 Critère de fin de mission : l'écran d'accueil de tvOS sur la sortie HDMI du Pi 5, capturé par le
 banc. Si tu n'y arrives pas, un état honnête, documenté et committé vaut mieux qu'un écran noir :
