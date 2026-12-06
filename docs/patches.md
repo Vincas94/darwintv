@@ -343,7 +343,9 @@ The loader prints the ranges next to `mem:` and `ram end:` (`bootloader/src/fdt.
 
 The boots under QEMU (QEMU 11.1.0, `virt`, `cortex-a76`, 2026-12-06), with the FAT image of
 `tools/init/rootfs.img`, the kernel of 0039 and the loader built from the tree of this change. All
-five reach `dtv# `.
+five reach `dtv# `. T2 and T3 were run again with a payload packed by `tools.payload pack
+--upper-bank` itself, and the 2 GiB guest without the property with a payload packed by the changed
+tool without the option: the same lines and the same counts.
 
 | Run | Guest | Payload | Window | Withheld | `vm_page_bootstrap` |
 |---|---|---|---|---|---|
@@ -370,6 +372,24 @@ the root. The hole of the bench is a reserved region in T3; the gap between two 
 the host tests of the reader (`tests/test_loader_fdt.py`, the two boot modes of the bench and a
 model that 300 random trees are checked against).
 
+The kernel's end of the contract also runs on the host (`tests/kernel_ranges_host.c`,
+`tests/test_loader_fdt.py`): the reader and the predicate are copied out of the patch as they stand
+and built with the loader's walker of the ADT (`bootloader/src/adt.c`), which writes in the tree the
+packer builds the ranges the loader named, on the bench, on the regions of T3, on a gap above 4 GiB
+and on one random tree in ten. A first version of the reader compared the 128 bytes of the property
+with the 64 bytes of its table and withheld nothing: T3 showed it under QEMU, and that test fails on
+it.
+
+### On the bench (2026-12-06, 12:50)
+
+`build/netboot/pi5-q37` over the network (`logs/uart_20261206-124956.log`, power on at 12:50:04.6):
+the loader prints `mem:     0x00000000fd000000`, `ram end: 0x0000000100000000`,
+`fdt:     withheld 0x000000003f400000+0x0000000000c00000` and `fdt:     withheld 1 range, 768 pages`;
+the kernel (`xnu-8796.141.3-6-g9f01424`) prints `vm_page_bootstrap: 255606 free pages, 3466 wired
+pages` and `reserved ranges: 1, 768 pages withheld`, then `launchd`, the four programs and the
+shell, where `dtv-fork`, typed from the Mac, ran. Free and wired sum to 259,072, the whole window:
+4.2 times the 60,778 free pages of the window of 964 MiB.
+
 ## Board series (planned, from 0040)
 
 | # | Patch | Depends on | Purpose | Ported from |
@@ -387,7 +407,6 @@ model that 300 random trees are checked against).
 | 0050 | HID | 0049 | `IOHIDFamily` + UART-injected events | ios-sweet 0058  |
 | 0051 | AMFI with entitlements, and AppleKeyStore | 0029 | ios-sweet 0035, 0036 and 0038 replace our 0029, which refuses every entitlement: Apple's launchd needs some | ios-sweet 0035, 0036, 0038, 0040, 0045 (AppleKeyStore and watchdog stand-ins) |
 | 0052 | a sandbox policy | 0051 | Apple's userland expects one where our kernel has none | ios-sweet 0050, 0064 (the permissive policy and `PRIV_WORK_INTERVAL`) |
-| 0053 | the upper bank of memory | — | Q37: the kernel has 964 MiB of the board's 4 GB; how xnu-on-pi describes the banks of a Pi 5 is read, then written | — (xnu-on-pi gives its kernel one contiguous range too: the upper bank is not managed there either) |
 | 0054 | crash reports with a reason | 0048 | Apple's daemons die with a reason that the serial line must show: the bench has no other channel | ios-sweet 0043, 0044, 0066 |
 | 0055 | AES without the crypto module | — | `g_crypto_funcs` is still NULL on ours; their kernel died in `tcp_init` and on `lo0` without it | ios-sweet 0020 |
 | 0056 | a clean restart | 0019 | `PSCI_SYSTEM_RESET` in the `haltRestart` of our expert: the only restart path the reference has for BCM2712, and a clean reboot for the bench | xnu-on-pi, read |
