@@ -7,7 +7,9 @@ Every entry is: commit → symptom (UART) → diagnosis → result. Facts promot
 **Latest milestone reached:** a root shell on the serial console of the Pi 5 (2026-12-06,
 09:43 Atlantic time): XNU, a FAT RAM disk as root, `launchd`, four test programs and the
 prompt `dtv# ` (the entry of 09:20 below); the kernel starts since 10:41 without the loader's
-enable of FP/SIMD (patch 0035), and the loader reads the firmware's tree (the entry of 10:58). Before it, the same night and morning: XNU on the
+enable of FP/SIMD (patch 0035), and the loader reads the firmware's tree (the entry of 10:58).
+Since 11:11 the HDMI capture has a frame: four bands painted in the bootloader's framebuffer by
+the test stub (the entry of 11:07). Before it, the same night and morning: XNU on the
 board for the first time (2026-12-06 04:46, after the EEPROM change and the network boot of
 2026-12-05 23:20), and the DarwinTV card booting by itself (08:10).
 
@@ -22,7 +24,7 @@ this journal.
 | EEPROM bootloader | `086b83e3`, 2026/05/26 16:01:25, `BUILD_TIMESTAMP=1779807685`; never to be updated (`rpi-eeprom-update` would flash a newer release) | factory/previous owner |
 | EEPROM config | `BOOT_UART=1`, `POWER_OFF_ON_HALT=0`, `BOOT_ORDER=0xf12` (upper slot; the lower one keeps `0xf461`): network first, then the SD card | 2026-12-05 23:33, the one EEPROM write |
 | SD card | the DarwinTV card (16 GB: FAT32 `BOOT` with the loader at `0x80000` and a known-good payload, empty HFS+ `TVOS`), put in the board by Anthony on 2026-12-06; the NAS card (NasPi) is out of the board | 2026-12-06 |
-| Power | off since 11:00:06, by the plug, `hil-power off --wait-sd 0` | 2026-12-06 |
+| Power | off since 11:21:16, by the plug, `hil-power off --wait-sd 0` | 2026-12-06 |
 
 ## Experiments
 
@@ -815,6 +817,61 @@ through before.
 **The bench as it was left (11:00).** Plug off (alias and MAC verified, 11:00:06); `/srv/tftp`
 empty (`hil-deploy --empty`); `darwintv-netboot.service` inactive, not found.
 
+### 2026-12-06, 11:07–11:21 — the framebuffer of the bootloader: first pixels on HDMI
+
+**What was tried.** Step E of `NEXT_TASK.md` expects the framebuffer of the VideoCore firmware:
+`start4.elf` and `fixup4.dat` on the boot medium. Both were taken from raspberrypi/firmware at
+`d38af811` (the commit of the DTB), put on the TFTP root with `disable_fw_kms=1` in `config.txt`
+(`build/netboot/pi5-fw`).
+
+**`start4.elf` is not loaded (`logs/uart_20261206-110749.log`, power on at 11:07:57.6).** Fifteen
+`TFTP_GET`: `config.txt`, `pieeprom.sig`, the DTB, `kernel8.img`, `payload.bin`, the overlays,
+`cmdline.txt`, `armstub8-2712.bin`; none for `start4.elf` or `fixup4.dat`. The bootloader started
+`kernel8.img` itself; the kernel of 0036 printed its banner at boot +27.0 s. The framebuffer is
+the bootloader's: its lines are on the UART of every boot since the first,
+
+```
+FB framebuffer_swap 1
+Select resolution HDMI0/2 hotplug 0 max_mode 2
+Select resolution HDMI1/2 hotplug 1 max_mode 2
+FB0 disp 1 max-fb 1 1920x1080 stride 7680 base 0x3f400000
+```
+
+and from the card (`logs/uart_20261206-092252.log`): `1920x1080 stride 3840 base 0x3f800000`.
+`disp 1` is HDMI1, where the capture is plugged (`hotplug 1`). The base is the end of the first
+bank in both modes: the hole between the banks is where the bootloader keeps its framebuffer.
+
+**The paint (`logs/uart_20261206-111148.log`, power on at 11:11:56.6; `logs/screen_20261206-111148.jpg`).**
+A copy of the test stub, built outside the repository, writes four bands (red, green, blue,
+white) at `0x3f400000`, 1920 by 1080 pixels of 32 bits:
+
+| Time since power on | Event | Line |
+|---|---|---|
+| +18.810 s | loader | `DarwinTV loader` |
+| +19.1 s | stub | the probe, `xnu layout: ok` |
+| +22.5 s | stub | `paint: four bands at 0x3f400000` |
+| +23.1 s | stub | `paint: done`: 8.3 MB in 0.6 s, MMU off |
+| | HDMI | `signal; lit=75.00% max=255 mean=126.24`: four bands, red at the top |
+
+The first frame this bench ever saw. The display scans that memory with no firmware running:
+the kernel can draw in it as soon as it maps it.
+
+**The tree (`logs/uart_20261206-111941.log`).** The same stub walks the tree the bootloader
+left at `0x2efec200` (the address of every network boot so far) and prints the nodes of the root
+and the properties of `/chosen`. No node and no property describes the framebuffer; `/chosen`
+carries `rng-seed` (64 bytes), `kaslr-seed` (8 bytes), the log of the bootloader (`0x3ff23000`,
+32 KiB, in the hole), `bootargs`, `stdout-path`, the initrd bounds. The rows are in
+`docs/facts.md`.
+
+**What it settles, and what it does not.** The mailbox of the firmware is not needed for a
+display: the framebuffer exists before the loader runs and survives it. Its base is known by the
+UART line alone; the rule "the end of the first bank" has two observations (Q50), and the depth
+follows `framebuffer_depth` of `config.txt`. `hil-screen` says `pas de signal` of any black
+frame: it did so for two days while the framebuffer was there.
+
+**The bench as it was left (11:21).** Plug off (alias and MAC verified, 11:21:16); `/srv/tftp`
+empty (`hil-deploy --empty`); `darwintv-netboot.service` inactive, not found.
+
 ## Dead ends (do not retry)
 
 | Idea | Why not |
@@ -844,6 +901,8 @@ empty (`hil-deploy --empty`); `darwintv-netboot.service` inactive, not found.
 | Wait for the prompt `dtv# ` to judge a boot | The prompt has no end of line: it reaches the capture with the next flush, 13 s later in a 60 s capture. Type a command and wait for its line. |
 | Read the `+rel` column of a capture as a time since power-on | It counts from the start of the capture, and power-on comes about 5 s later: the `boot +s` of the summary is the figure to quote. |
 | Judge a typed text by `--expect` alone | The console of the kernel echoes what was typed, so the text comes back even when no program answers: expect a line only the program prints (`argv[2] = on`, `5 children exited`). |
+| `start4.elf` and `fixup4.dat` on the TFTP root, with `kernel=kernel8.img` | Never requested: the EEPROM bootloader starts the kernel itself and sets its own framebuffer. Not a dead end for the display (that framebuffer is live), one for the mailbox. |
+| Read `pas de signal` from `hil-screen` as "nothing on HDMI" | It is said of any all-black frame; the bootloader's framebuffer was there, black. |
 | `hil run` without `hil setup` first | `hil run` neither installs nor starts the netboot service. Without it the DHCP has no answer, the firmware waits 45 s and boots the SD card. After a session left neutral: `hil setup`, then `hil run`. |
 | The loader of `73c66c7` with `LOAD_ADDR=0x00080000` on the make command line | Only the link moves: `board.h` of that commit compares with `0x200000` and the image refuses (`wrong load address; update EEPROM`). The variable came with `bcf4ffc`. |
 

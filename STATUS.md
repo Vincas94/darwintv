@@ -38,6 +38,7 @@ from what is assumed, and lists what is blocked on hardware.
 | TFTP DTB | fetched from a pinned firmware commit | `make fetch-dtb`; `raspberrypi/firmware` `d38af811`, blob `8a2e69fd…` |
 | Hardware facts | catalogued with confidence | `docs/facts.md`: the bench unit has its own table, filled on 2026-12-05 and 2026-12-06; the probe payload read the GIC, the SDHCI controller, the PCIe root complex and the AON GPIO on the board on 2026-12-06 at 10:16 (Q5 closed) |
 | The loader on the Pi 5 | **reads the firmware's tree** | since 2026-12-06 10:58: the cells in use, `/psci` (`smc`), the four cores (`0x0` to `0x300`), the interrupt of the console (INTID 153) and the total of the banks (`0xff400000`); no secondary enters it; 83 host tests on the reader (`bootloader/src/fdt.c`, `tests/test_loader_fdt.py`) |
+| Display on the Pi 5 | **first pixels on HDMI** (2026-12-06 11:11) | the framebuffer the EEPROM bootloader sets (`0x3f400000`, 1920×1080, 32 bpp, over the network) stays live after the handoff: the test stub painted four bands and the capture shows them (`logs/screen_20261206-111148.jpg`). `start4.elf` is never loaded; the framebuffer is not in the tree (Q50). No kernel driver yet |
 | Open research | listed | `docs/open-questions.md` |
 | The other ports of XNU | surveyed, cloned, decided | `docs/research/2026-12-06-comparable-projects.md` and three notes; `make refs` clones the references (ignored); ADR 0010 ports the patches of `ios-sweet` from `0035` |
 
@@ -48,8 +49,9 @@ from what is assumed, and lists what is blocked on hardware.
   kernel withholds the unusable ranges).
 - No interrupts for drivers, no secondary CPU, no entropy source measured on the board (Q49).
 - No SDHCI (the firmware leaves the slot powered, the SD clock disabled, nothing signalled:
-  `docs/facts.md`, "microSD controller as the firmware leaves it"), HFS+, framebuffer, HID or RP1
-  driver (the firmware leaves the PCIe link down: Q23).
+  `docs/facts.md`, "microSD controller as the firmware leaves it"), HFS+, framebuffer (the
+  bootloader's is proven live; the kernel does not draw in it), HID or RP1 driver (the firmware
+  leaves the PCIe link down: Q23).
 - No tvOS root image; `PineBoard` has never run.
 
 ## The bench

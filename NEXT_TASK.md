@@ -5,7 +5,7 @@ NEXT_TASK.md à la racine et exécute cette mission »), ou à coller tel quel.
 Écrit le 2026-12-06 après la première nuit sur le banc et l'enquête sur les autres portages ;
 mis à jour le même jour à 11:05 (le shell du Pi 5, l'entrée série vérifiée, le harnais, les
  correctifs 0035 et 0036 validés sur le banc, la sonde, le chargeur corrigé, l'étude de C et
- l'ADR 0011).
+ l'ADR 0011, et le framebuffer du chargeur lu sur le banc ; 11:25).
 
 ---
 
@@ -178,11 +178,16 @@ xnu-on-pi ne la donne pas non plus, c'est à nous de la résoudre) ; SDHCI pour 
 microSD (SPI 273, `sdhci-brcmstb.c`, `docs/research/2026-12-06-pi5-storage-pcie-rp1.md`) ; la
 racine tvOS sur `p2` (« TVOS ») de notre carte, remplie quand je l'ai mise dans le lecteur du Mac.
 
-**E. L'affichage, puis PineBoard.** Un tampon d'image par la mailbox du firmware, puis
-IOSurface/IOMobileFramebuffer en rendu logiciel ; les événements HID ; lancer `PineBoard.app`.
-La mailbox demande le VideoCore : `start4.elf` et `fixup4.dat` sont dans `vc-firmware/` de notre
-carte ; copiés à la racine ils sont chargés au boot (framebuffer disponible, moins de mémoire
-pour le noyau, boot non testé par nous).
+**E. L'affichage, puis PineBoard.** Un pilote du noyau pour le framebuffer du chargeur de
+l'EEPROM, puis IOSurface/IOMobileFramebuffer en rendu logiciel ; les événements HID ; lancer
+`PineBoard.app`. **Lu sur le banc le 2026-12-06 entre 11:07 et 11:21** : `start4.elf` et
+`fixup4.dat` posés à la racine TFTP ne sont pas chargés (le chargeur de l'EEPROM démarre
+`kernel8.img` lui-même) ; lui-même met en place un framebuffer et l'annonce sur l'UART
+(`FB0 disp 1 … 1920x1080 stride 7680 base 0x3f400000` par TFTP, `stride 3840 base 0x3f800000`
+depuis la carte) ; il reste vivant sur HDMI après la passation (le stub de test y a peint quatre
+bandes, `logs/screen_20261206-111148.jpg`) ; l'arbre ne le décrit pas (base = fin de la première
+banque, deux observations : Q50 ; la profondeur suit `framebuffer_depth` de `config.txt`).
+La mailbox du VideoCore n'est donc pas nécessaire pour un affichage.
 
 Critère de fin de mission : l'écran d'accueil de tvOS sur la sortie HDMI du Pi 5, capturé par le
 banc. Si tu n'y arrives pas, un état honnête, documenté et committé vaut mieux qu'un écran noir :
