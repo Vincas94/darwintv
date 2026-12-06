@@ -488,7 +488,28 @@ What `p1` holds, each file checked by its SHA-256 against its source:
 | `vc-firmware/` | `start4.elf`, `fixup4.dat` | `raspberrypi/firmware` `d38af811`: not at the root, so not loaded |
 
 The file system check of `p1` passed and the card was ejected.
-Nothing has run from it yet: the first boot from this card is to be recorded here.
+Anthony put it in the Pi 5 in place of the NAS card and said so before the first boot.
+
+**The first boot from this card (09:09:45, `logs/uart_20261206-090934.log`).** The DHCP + TFTP
+service was not installed, so the bootloader tried the network first and failed, then booted the
+card:
+
+| Time since power on | Event | Line |
+|---|---|---|
+| +5.6 s | boot mode | `Boot mode: NETWORK (02) order f1` |
+| +51.6 s | the card | `Read config.txt bytes 675`, then `bcm2712-rpi-5-b.dtb bytes 79532`, `kernel8.img bytes 20440`, `Loading 'payload.bin' to 0x0 offset 0x8000000` |
+| +52.8 s | loader | `DarwinTV loader` |
+| +58.1 s | XNU | `Darwin Kernel Version 22.6.0` |
+| +58.5 s | panic | `initproc failed to start` (Q36) |
+
+So the card boots as the network boot does, 46 s later: the time the network attempt takes.
+Two things differ from a network boot, both read by the loader: the first bank of `/memory` is
+`0x0+0x3f800000` (`0x3f400000` over the network), and the firmware's small reservation has moved
+(`0x3fd233a0+0x37`).
+The plug was cut at 09:10:48, with `hil-power off --wait-sd 0`: there is no SD OS to shut down
+any more.
+(A first attempt at 09:08 passed an option that `hil-uart` does not have: no capture, and the
+board powered for 5 s.)
 
 What changes for the bench once the card is in the Pi 5:
 

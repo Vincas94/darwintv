@@ -78,6 +78,8 @@ Anthony's Pi 5 on the HIL bench, as its own bootloader reports it. The captures 
 | A boot with XNU over the network | `kernel8.img` loaded at boot +17.8 s, loader banner at +21.7 s, `Darwin Kernel Version 22.6.0` at +27.089 s, panic at +27.457 s | `logs/uart_20261206-044604.log` (04:46:46) | A |
 | First userland process on the Pi 5 | `BSD root: md0`, `load_init_program`, then `dtv-init: process 1 is running, pid pid 1 exited -- exit reason namespace 2 subcode 0xa`, and `panic: initproc failed to start`; the exit is not decoded (Q36) | same | A (the lines); the cause is open |
 | Boot of the NAS OS with the DHCP + TFTP service uninstalled | `Boot mode: NETWORK (02) order f1`, the network attempt fails, then the SD card: `NasPi login:` at boot +141.7 s | `logs/uart_20261206-063921.log` (06:39–06:42) | A |
+| A boot from the DarwinTV card (2026-12-06, 09:09) | the network attempt fails, then the card: `Read config.txt bytes 675` at boot +51.6 s, the loader at +52.8 s, `Darwin Kernel Version 22.6.0` at +58.1 s, the panic of Q36 at +58.5 s | `logs/uart_20261206-090934.log`; the files and their SHA-256 in `HIL_JOURNAL.md`, entry of 08:10 | A |
+| Memory as the firmware describes it, from the card | `/memory`: the first bank is `0x0+0x3f800000` (`0x3f400000` over the network); reserved `0x0+0x80000`, `0x3fd233a0+0x37`, `0x0+0x0`: the small reservation moves with the boot mode | loader `fdt:` lines, same capture | A |
 
 ## Apple TV / tvOS target
 

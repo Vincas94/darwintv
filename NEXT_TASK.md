@@ -26,8 +26,10 @@ Tu me parles en français ; le code, les commits et la documentation du dépôt 
 
 - Branche `hil/pi5-bringup`, une quarantaine de commits au-dessus de `Vincas94/darwintv`
   (`main` = `625d968`).
-  Rien n'a été poussé : je n'ai pas encore créé de fork `elkir0/darwintv`. Ne pousse nulle part
-  sans que je te donne un dépôt, et jamais vers `Vincas94/darwintv`.
+  Le dépôt de sauvegarde est mon Forgejo privé : le remote `forgejo`
+  (`http://forgejo:3000/anthony/darwintv.git`, les deux branches). Pousse-y `hil/pi5-bringup`
+  après chaque étape (`git push forgejo hil/pi5-bringup`). Rien n'est public : pas de GitHub,
+  jamais vers `Vincas94/darwintv` (l'URL de push de `origin` est désactivée).
 - Noyau : `xnu-8796.141.3` + `patches/0001`–`0034`, construit sans KDK par `scripts/build-xnu.sh`
   (`MACHINE_CONFIGS=BCM2712`, pages de 16 Kio, GICv2). Sous QEMU `virt` il démarre jusqu'à un shell
   racine en 0,55 s (`tools/init/rootfs.img`). **Sur le vrai Pi 5 il démarre depuis le 2026-12-06
@@ -48,13 +50,14 @@ Tu me parles en français ; le code, les commits et la documentation du dépôt 
 - Artefacts figés dans `build/xnu-pi5/` (noyaux `kernel.release.bcm2712.step1` à `step4`,
   `payload.step4b.bin`, `loader8.step2c-0x80000.img`, `stub-payload.bin`, `probe-payload.bin`) et
   captures UART dans `logs/` (gitignorés).
-- Une carte microSD à nous est prête depuis le 2026-12-06 (16 Go, `HIL_JOURNAL.md`, entrée de
-  08:10) : `p1` FAT32 « BOOT » avec le chargeur à `0x80000`, le payload du premier boot XNU, le
-  DTB, `config.txt` (`configs/pi5/config-sdcard.txt`), quatre payloads en réserve et le
-  VideoCore dans un sous-dossier ; `p2` HFS+ « TVOS », vide, pour la racine. Je la mets
-  moi-même dans le Pi 5 à la place de la carte NasPi (le matériel, c'est moi) : lis l'UART au
-  début pour savoir quelle carte est en place. Pendant qu'elle y est, `hil-power off` prend
-  `--wait-sd 0`, et la règle « jamais `rpi-eeprom-update` » reste.
+- Une carte microSD à nous est dans le Pi 5 depuis la matinée du 2026-12-06, à la place de la
+  carte NasPi (16 Go, `HIL_JOURNAL.md`, entrées de 08:10 et de 09:09) : `p1` FAT32 « BOOT » avec
+  le chargeur à `0x80000`, le payload du premier boot XNU, le DTB, `config.txt`
+  (`configs/pi5/config-sdcard.txt`), quatre payloads en réserve et le VideoCore dans un
+  sous-dossier ; `p2` HFS+ « TVOS », vide, pour la racine. Son premier boot est prouvé (09:09) :
+  le même que le boot réseau, 46 s plus tard, le temps que le réseau échoue. Lis l'UART au début
+  pour confirmer quelle carte est en place. `hil-power off` prend `--wait-sd 0`, et la règle
+  « jamais `rpi-eeprom-update` » reste.
 - Banc au départ (vérifié le 2026-12-06 à 07:40) : prise coupée (alias et MAC vérifiés), PiKVM
   allumé, service DHCP + TFTP désinstallé, OS du NAS non joignable (Pi 5 éteint). La racine TFTP
   du PiKVM contient encore quatre fichiers périmés du 2026-12-06 01:17 (`bcm2712-rpi-5-b.dtb`,
@@ -78,6 +81,12 @@ tester le « park » par Affinity1, lire la méthode PSCI et le `reg` des CPU da
 firmware, prendre l'INTID de l'UART dans cet arbre, additionner les banques de `/memory` et
 afficher le total. Dans le même temps, la racine TFTP se vide avec un `hil-deploy --empty`
 accompagné de son test.
+(3) L'entrée série (Q38), côté logiciel : Anthony branche le fil TX de l'adaptateur sur la
+broche RX du connecteur debug (UART10). La capture ouvre le port en exclusif sur le PiKVM
+(`hilkit/uart.py`), c'est donc elle qui doit écrire : ajoute à `hil-uart` un `--send TEXT --at SEC`
+(écrit TEXT sur le port SEC secondes après le début de la capture, `\r` traduit), avec un test,
+et documente-le dans `hil_tools/README.md`. Vérifie d'abord l'adaptateur en boucle (son TX sur
+son RX) sans le Pi 5, puis la frappe dans le shell de l'étape A.
 
 **A. Le shell sur le vrai Pi 5 (Q36).** Piste forte, à tester en premier : le processus 1 meurt
 d'un SIGBUS (exit reason namespace 2, sous-code `0xa` = signal 10) juste après sa première
@@ -146,7 +155,8 @@ Pré-autorisé, sans me demander :
 - **Prise Kasa « Piscine projecteur »** du Pi 5 (et aucune autre prise).
 - **Sur le Pi 5, par SSH** : lecture d'informations, `rpi-eeprom-config` en lecture, arrêt propre
   (`poweroff`).
-- **Dépôt local** : branche dédiée, commits signés (`git commit -s`), `HIL_JOURNAL.md`.
+- **Dépôt local** : branche dédiée, commits signés (`git commit -s`), `HIL_JOURNAL.md`, et
+  pousse sur mon Forgejo privé (remote `forgejo`).
 
 Arrête-toi et demande-moi (obligatoire) : réécrire ou repartitionner la carte SD du Pi 5 (`dd`
 compris : elle contient l'OS NasPi et les services du NAS) ; toute écriture EEPROM, y compris
