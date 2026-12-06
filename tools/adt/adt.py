@@ -22,22 +22,71 @@ from pathlib import Path
 
 MAX_NAME = 32
 PAGE = 0x4000
-SOC_BASE = 0x107C000000
-UART_OFFSET = 0x001001000
-UART_SIZE = 0x200
-GIC_REGS = (
-    0x003FF9000,
-    0x1000,
-    0x003FFA000,
-    0x2000,
-    0x003FFC000,
-    0x2000,
-    0x003FFE000,
-    0x2000,
+
+
+@dataclass(frozen=True)
+class Board:
+    """A machine with a PL011 console and a GIC, described the way XNU reads it.
+
+    XNU takes the parent address of the ``/arm-io`` window (the second 64-bit
+    word of its ``ranges``) as the base of the SoC and adds each node's ``reg``
+    offset to it (``pexpert/arm/pe_identify_machine.c``,
+    ``pe_arm_get_soc_base_phys``).  ``uart_reg`` and ``gic_reg`` are therefore
+    offsets into ``soc_base``, not absolute addresses; a ``soc_base`` of 0
+    would mean "no SoC" to XNU, which then finds no console.
+
+    ``timebase_hz`` is a placeholder in the tree: the bootloader replaces
+    ``timebase-frequency`` with ``CNTFRQ_EL0`` before starting the kernel.
+    """
+
+    compatible: str
+    model: str
+    soc_base: int
+    soc_size: int
+    uart_reg: tuple[int, int]
+    gic_reg: tuple[tuple[int, int], ...]
+    gic_compatible: str
+    timebase_hz: int
+
+
+# Raspberry Pi 5 (BCM2712); addresses: docs/hardware/pi5.md.
+PI5 = Board(
+    compatible="brcm,bcm2712",
+    model="Raspberry Pi 5 Model B",
+    soc_base=0x107C000000,
+    soc_size=0x04000000,
+    uart_reg=(0x001001000, 0x200),
+    gic_reg=(
+        (0x003FF9000, 0x1000),
+        (0x003FFA000, 0x2000),
+        (0x003FFC000, 0x2000),
+        (0x003FFE000, 0x2000),
+    ),
+    gic_compatible="arm,gic-400",
+    # Example only: the Pi 5 DTS does not give the ARM generic timer frequency.
+    timebase_hz=54_000_000,
 )
-# Example only: the Pi 5 DTS does not give the ARM generic timer frequency.
-# The loader reads CNTFRQ_EL0; pass its value here when packing a real payload.
-TIMEBASE_HZ = 54_000_000
+
+# QEMU ``-M virt,gic-version=2`` (scripts/run-qemu.sh, BOARD=qemu-virt-dtb), from
+# the device tree QEMU hands out: PL011 at 0x09000000 (0x1000), GIC distributor at
+# 0x08000000 and CPU interface at 0x08010000 (0x10000 each).  The window starts at
+# the lowest of those addresses so that its base is not zero.
+QEMU_VIRT = Board(
+    compatible="linux,dummy-virt",
+    model="QEMU virt machine",
+    soc_base=0x08000000,
+    soc_size=0x02000000,
+    uart_reg=(0x01000000, 0x1000),
+    gic_reg=((0x00000000, 0x10000), (0x00010000, 0x10000)),
+    gic_compatible="arm,cortex-a15-gic",
+    timebase_hz=62_500_000,
+)
+
+BOARDS = {"pi5": PI5, "virt": QEMU_VIRT}
+
+# Timer PPIs in the device tree of both machines: the virtual timer is PPI 11,
+# GIC INTID 27.
+TIMER_VIRTUAL_PPI = 11
 
 
 def u32(value: int) -> bytes:
@@ -107,21 +156,25 @@ def _serialize(node: Node) -> bytes:
     return bytes(out)
 
 
-def pi5_adt(
+def build_adt(
+    board: Board,
     dram_base: int = 0x03000000,
     dram_size: int = 0x0FE000000,
     cmdline: str = "debug=0xc serial=1 cpus=1 keepsyms=1 -noprogress",
-    timebase: int = TIMEBASE_HZ,
+    timebase: int | None = None,
     ramdisk: tuple[int, int] | None = None,
 ) -> bytes:
-    """Build the reference ADT for the Raspberry Pi 5.
+    """Build the device tree of a ``board`` for XNU.
 
-    ``dram_base``/``dram_size`` describe the kernel window, not the whole RAM.
+    ``dram-base``/``dram-size`` describe the kernel window, not the whole RAM.
     The bootloader replaces these with values parsed from the firmware FDT.
     """
+    if timebase is None:
+        timebase = board.timebase_hz
+
     root = Node("device-tree")
-    root.prop("compatible", "brcm,bcm2712")
-    root.prop("model", "Raspberry Pi 5 Model B")
+    root.prop("compatible", board.compatible)
+    root.prop("model", board.model)
 
     chosen = root.child("chosen")
     chosen.prop("dram-base", u64(dram_base))
@@ -147,26 +200,26 @@ def pi5_adt(
 
     arm_io = root.child("arm-io")
     arm_io.prop("device_type", "soc")
-    arm_io.prop("ranges", u64(0) + u64(SOC_BASE) + u64(0x04000000))
+    arm_io.prop("ranges", u64(0) + u64(board.soc_base) + u64(board.soc_size))
 
     uart = arm_io.child("uart0")
     uart.prop("compatible", "arm,pl011")
     uart.prop("AAPL,phandle", u32(1))
-    uart.prop("reg", u64(UART_OFFSET) + u64(UART_SIZE))
+    uart.prop("reg", u64(board.uart_reg[0]) + u64(board.uart_reg[1]))
 
     gic = arm_io.child("gic")
     gic.prop("device_type", "interrupt-controller")
-    gic.prop("compatible", "arm,gic-400")
+    gic.prop("compatible", board.gic_compatible)
     gic.prop("interrupt-controller", "master")
     gic.prop("#interrupt-cells", u32(3))
     gic.prop("AAPL,phandle", u32(2))
-    gic.prop("reg", b"".join(u64(value) for value in GIC_REGS))
+    gic.prop("reg", b"".join(u64(value) for reg in board.gic_reg for value in reg))
 
     timer = arm_io.child("timer")
     timer.prop("device_type", "timer")
     timer.prop("compatible", "arm,armv8-timer")
     timer.prop("interrupt-parent", u32(2))
-    timer.prop("interrupts", u32(1) + u32(11) + u32(0xF08))
+    timer.prop("interrupts", u32(1) + u32(TIMER_VIRTUAL_PPI) + u32(0xF08))
 
     defaults = root.child("defaults")
     defaults.prop("serial-device", u32(1))
@@ -174,14 +227,58 @@ def pi5_adt(
     return root.build()
 
 
+def pi5_adt(
+    dram_base: int = 0x03000000,
+    dram_size: int = 0x0FE000000,
+    cmdline: str = "debug=0xc serial=1 cpus=1 keepsyms=1 -noprogress",
+    timebase: int = PI5.timebase_hz,
+    ramdisk: tuple[int, int] | None = None,
+) -> bytes:
+    """Build the reference ADT for the Raspberry Pi 5."""
+    return build_adt(
+        PI5,
+        dram_base=dram_base,
+        dram_size=dram_size,
+        cmdline=cmdline,
+        timebase=timebase,
+        ramdisk=ramdisk,
+    )
+
+
+def virt_adt(
+    dram_base: int = 0x43000000,
+    dram_size: int = 0x7D000000,
+    cmdline: str = "debug=0xc serial=1 cpus=1 keepsyms=1 -noprogress",
+    timebase: int = QEMU_VIRT.timebase_hz,
+    ramdisk: tuple[int, int] | None = None,
+) -> bytes:
+    """Build the ADT for the QEMU ``virt`` machine.
+
+    The defaults describe the run of ``scripts/run-qemu.sh``: 2 GiB of RAM at
+    ``0x40000000``, the kernel at the ``--phys-base 0x43000000`` the packer
+    needs on this machine.  The bootloader replaces them from the device tree
+    QEMU hands out.
+    """
+    return build_adt(
+        QEMU_VIRT,
+        dram_base=dram_base,
+        dram_size=dram_size,
+        cmdline=cmdline,
+        timebase=timebase,
+        ramdisk=ramdisk,
+    )
+
+
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Build a Raspberry Pi 5 ADT blob")
-    parser.add_argument("--out", type=Path, default=Path("build/pi5.adt"))
+    parser = argparse.ArgumentParser(description="Build an Apple-format device tree for XNU")
+    parser.add_argument("--board", choices=sorted(BOARDS), default="pi5", help="machine")
+    parser.add_argument("--out", type=Path, help="default: build/<board>.adt")
     parser.add_argument("--cmdline", default="debug=0xc serial=1 cpus=1 keepsyms=1 -noprogress")
     parser.add_argument("--dram-base", type=lambda x: int(x, 0), default=0x03000000)
     parser.add_argument("--dram-size", type=lambda x: int(x, 0), default=0x0FE000000)
     parser.add_argument("--ramdisk-base", type=lambda x: int(x, 0), default=None)
     parser.add_argument("--ramdisk-size", type=lambda x: int(x, 0), default=None)
+    parser.add_argument("--timebase", type=lambda x: int(x, 0), default=None)
     args = parser.parse_args(argv)
 
     ramdisk = None
@@ -190,15 +287,18 @@ def main(argv: list[str] | None = None) -> int:
     elif args.ramdisk_base is not None or args.ramdisk_size is not None:
         parser.error("--ramdisk-base and --ramdisk-size must be given together")
 
-    blob = pi5_adt(
+    blob = build_adt(
+        BOARDS[args.board],
         dram_base=args.dram_base,
         dram_size=args.dram_size,
         cmdline=args.cmdline,
+        timebase=args.timebase,
         ramdisk=ramdisk,
     )
-    args.out.parent.mkdir(parents=True, exist_ok=True)
-    args.out.write_bytes(blob)
-    print(f"wrote {args.out} ({len(blob)} bytes)")
+    out = args.out if args.out is not None else Path(f"build/{args.board}.adt")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_bytes(blob)
+    print(f"wrote {out} ({len(blob)} bytes)")
     return 0
 
 
