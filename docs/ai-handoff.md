@@ -13,30 +13,39 @@ breaking the project.
 6. `docs/patches.md` — the kernel plan.
 7. [The other ports of XNU](research/2026-12-06-comparable-projects.md) and
    [ADR 0010](decisions/0010-port-from-the-ecosystem.md) — what is ported and what is written
-   again.
+   again; [the study of the two roads for the root](research/2026-12-06-tvos-root-two-roads.md)
+   and [ADR 0011](decisions/0011-the-root-for-tvos-two-roads.md).
 8. `docs/hardware/test-rig.md` — fill in the actual hardware.
 
 ## Current state in one paragraph
 
-XNU `xnu-8796.141.3` plus `patches/0001`–`0034` builds with Xcode alone, as the `BCM2712`
+XNU `xnu-8796.141.3` plus `patches/0001`–`0036` builds with Xcode alone, as the `BCM2712`
 configuration of the Raspberry Pi 5 (`scripts/build-xnu.sh`), and it **boots on a real Pi 5 to
 a root shell** since 2026-12-06 09:43: through our loader, fetched over the network from the
 PiKVM, it prints its banner, takes its timer interrupt through a GICv2 driver, registers its
 platform expert, mounts a FAT RAM disk as root, and its `launchd` runs four test programs
-(fork, exec, a pipe, threads) before the shell `dtv# `. The first boot (04:46) died there: the
-kernel hands a static executable a stack pointer aligned to eight bytes and checks its
-alignment to sixteen (Q36, closed: the entry point of `tools/init` aligns it). Under QEMU
-`virt` the same kernel runs the same image to the prompt at boot +0.55 s. The kernel has one
-CPU, the timer's interrupt alone, no PRNG, 964 MiB of the board's 4 GB, and no driver for the
-SD card, HFS+, the display, HID or RP1; the bench types into the shell of the board
-(`hil-uart --send`, Q38 closed on 2026-12-06). No tvOS root exists; the IPSW of tvOS 16.6 is on
-the bench Mac (outside the repository, never committed), verified and inventoried
-(`docs/ipsw.md`): its system
-volume is APFS, so its files are to be copied into an HFS+ root of our own. The kernel series
-was derived one panic at a time, and a survey of 2026-12-06 found that `ios-sweet` has 81
-patches on the same tag, under MIT, that run Apple's iOS to its home screen on a phone: from
-`0035`, its patches are ported instead of being derived again (ADR 0010). The three notes of
-2026-12-06 under `docs/research/` say what to take from each port, and `make refs` clones them.
+(fork, exec, a pipe, threads) before the shell `dtv# `. Since 10:41 the kernel needs no help
+for FP/SIMD (0035, its own `isb`, validated with a loader that enables nothing) and since 10:43
+it has a PRNG of its own (0036, the first patch ported from `ios-sweet` under ADR 0010). The
+loader reads the firmware's tree alike everywhere and reports PSCI (`smc`), the four cores, the
+interrupt of the console (INTID 153) and the banks; no secondary core enters it (Q39 closed at
+10:58). The framebuffer that the EEPROM bootloader sets (`0x3f400000`, 1920×1080, over the
+network) is live on HDMI after the handoff: the test stub painted four bands there at 11:11, the
+first frame of the bench; `start4.elf` is never loaded, and the kernel has no driver for it.
+Under QEMU `virt` the same kernel runs the same image to the prompt at boot +0.55 s. The kernel
+has one CPU, the timer's interrupt alone, 964 MiB of the board's 4 GB (Q37: the design is
+written, the window goes to the top of the upper bank and the kernel withholds the unusable
+ranges), no entropy source measured (Q49), and no driver for the SD card, HFS+, the display,
+HID or RP1; the bench types into the shell of the board (`hil-uart --send`, Q38 closed).
+No tvOS root exists; the IPSW of tvOS 16.6 is on the bench Mac (outside the repository, never
+committed), verified and inventoried (`docs/ipsw.md`). Two roads are open for its root
+([the study](research/2026-12-06-tvos-root-two-roads.md)): Road A copies the system volume
+into an HFS+ root of our own (ADR 0010, point 5); Road B prelinks Apple's own kexts from the
+kernelcache, as UniXNU does. [ADR 0011](decisions/0011-the-root-for-tvos-two-roads.md) tries
+Road B behind the gates B0 to B3 and keeps Road A whole; it is proposed, for Anthony to
+confirm. The kernelcache was built from `xnu-8796.143.1`, not from our pin: a measured risk,
+carried by the gates. The notes of 2026-12-06 under `docs/research/` say what to take from each
+port, and `make refs` clones them.
 
 ## Hard rules (short version)
 
