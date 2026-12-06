@@ -9,7 +9,7 @@ Mac (this host) ── WiFi ──► PiKVM (Pi 4) ── USB ──► FT232R �
       │                               │ └──────── HDMI capture stick ◄── Pi 5 HDMI1
       │                               └── eth0 192.168.77.1/24 ── direct cable ──► Pi 5 Ethernet
       │                                   (dnsmasq: DHCP + TFTP, root /srv/tftp)
-      └── WiFi ──► Kasa plug "Piscine projecteur" (Pi 5 power)
+      └── WiFi ──► Kasa plug (alias in hil.env; Pi 5 power)
 ```
 
 ## Setup
@@ -26,7 +26,7 @@ The PiKVM is reached with a dedicated key and a bench-private `known_hosts`:
 
 ```sh
 ssh-keygen -t ed25519 -N "" -f ~/.ssh/darwintv_hil_ed25519
-ssh-keyscan -t ed25519 192.168.1.152 > ~/.ssh/darwintv_hil_known_hosts   # after checking the identity (MAC, API)
+ssh-keyscan -t ed25519 <pikvm-host> > ~/.ssh/darwintv_hil_known_hosts   # after checking the identity (MAC, API)
 # then, once, with the PiKVM root password: rw; append ~/.ssh/darwintv_hil_ed25519.pub to /root/.ssh/authorized_keys; ro
 ```
 

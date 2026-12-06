@@ -250,7 +250,8 @@ Pré-autorisé, sans me demander :
   réseau puis carte SD) : c'est fait, et c'était la seule écriture autorisée.
 - **Pi 4 PiKVM** : pose d'une clé SSH, outils, lecture du port série, captures HDMI,
   configuration statique de `eth0`, un service dnsmasq DHCP + TFTP lié à `eth0` uniquement.
-- **Prise Kasa « Piscine projecteur »** du Pi 5 (et aucune autre prise).
+- **Prise Kasa du Pi 5** : celle que nomment `KASA_ALIAS` et `KASA_MAC` dans
+  `hil_tools/hil.env` (et aucune autre prise).
 - **Notre carte DarwinTV** (16 Go : « BOOT » et « TVOS ») : la réécrire quand je l'ai mise dans
   le lecteur du Mac (la préparer, la formater, y mettre payloads et racine).
 - **Sur un OS du Pi 5, par SSH** (celui de la carte NasPi si elle est revenue) : lecture

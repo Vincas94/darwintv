@@ -36,9 +36,10 @@ this journal.
 ### 2026-12-05 — Phase 0: harness bring-up (upstream `625d968`, branch `hil/pi5-bringup`)
 
 **PiKVM identity.** `~/.ssh/known_hosts` (Anthony's global file) holds three
-keys for `192.168.1.152` (lines 177–179) that no longer match the host. Not
-touched. Identity established independently: ARP MAC `dc:a6:32:73:81:d3` (the
-documented eth0 MAC `…:d2` + 1, same Pi 4), PiKVM API `/api/info` answering
+keys for the PiKVM's own address (lines 177–179) that no longer match the
+host. Not touched. Identity established independently: an ARP MAC with the
+Raspberry Pi OUI, the documented eth0 MAC + 1 of the same Pi 4 (the address
+is kept out of the tree), PiKVM API `/api/info` answering
 `pikvm`, `kvmd 4.213-1`, kernel `6.12.105-1-rpi`. Host key pinned
 (`SHA256:/1Dl2SnNgNBHfZfi+ciCXkeFsCTH9fSq2Eq2cQBP5Jw`) in the bench-private
 `~/.ssh/darwintv_hil_known_hosts`; the tools use `-F none` so the global SSH
@@ -401,7 +402,7 @@ Every boot since prints `AB: P:B C:1` and `Boot mode: NETWORK (02) order f1`.
 **The network boot.** The bootloader is a PXE client: without the PXE vendor option in the DHCP
 offer it logs every `OFFER`, never sends `REQUEST`, and ends in `NETBOOT init failed` (three
 captures before the fix; commit `73c66c7` adds `pxe-service` to the dnsmasq template).
-After it, DHCP answers at +15.8 s and the firmware fetches `89e778fd/config.txt`, `config.txt`,
+After it, DHCP answers at +15.8 s and the firmware fetches `<serial>/config.txt`, `config.txt`,
 `pieeprom.sig`, `bcm2712-rpi-5-b.dtb`, `kernel8.img` and `payload.bin` from the PiKVM:
 `payload.bin`, 10,269,552 bytes, in 2.94 s (04:46:37.670 to 04:46:40.578).
 

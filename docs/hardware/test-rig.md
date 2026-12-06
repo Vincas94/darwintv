@@ -10,7 +10,7 @@ Mac (build host) ── WiFi ──► PiKVM "pikvm" (Pi 4) ── USB ──►
       │                                │ └──────────── HDMI capture stick ◄────── Pi 5 HDMI1
       │                                └── eth0 192.168.77.1/24 ── direct cable ──► Pi 5 Ethernet
       │                                    (dnsmasq: DHCP + TFTP, root /srv/tftp)
-      └── WiFi ──► Kasa HS100 "Piscine projecteur" ──► Pi 5 USB-C power
+      └── WiFi ──► Kasa HS100 (alias in hil.env) ──► Pi 5 USB-C power
 ```
 
 ## Board (DUT)
@@ -19,7 +19,7 @@ Mac (build host) ── WiFi ──► PiKVM "pikvm" (Pi 4) ── USB ──►
 |---|---|
 | Model | Raspberry Pi 5 Model B Rev 1.1, **4 GB** |
 | Board revision | **`c04171`** (bootloader log: `boardrev c04171`; the 8 GB board is `d04171`) |
-| Serial | `89e778fd` (bootloader log), full number `81a4246489e778fd` |
+| Serial | eight hexadecimal digits in the bootloader log, unique to the board; kept out of the tree |
 | RAM | 4 GB: `SDRAM_CONFIG: 15`, `Initialising SDRAM rank 2 total-size: 32Gbit`, `DDR 4267 Mbps dual-rank:1` |
 | EEPROM / bootloader | `086b83e3`, 2026/05/26 16:01:25, `BUILD_TIMESTAMP=1779807685`, `EEPROM ID 0xef4015` |
 | EEPROM config | `BOOT_UART=1`, `POWER_OFF_ON_HALT=0`, `BOOT_ORDER=0xf461` → **`0xf12`** for network boot |
@@ -32,8 +32,8 @@ Mac (build host) ── WiFi ──► PiKVM "pikvm" (Pi 4) ── USB ──►
 
 | Item | Value |
 |---|---|
-| Adapter | Waveshare FT232R (`0403:6001`, serial `BG04FK9W`), plugged on the PiKVM |
-| Device | `/dev/ttyUSB0` on the PiKVM; stable name `/dev/serial/by-id/usb-FTDI_FT232R_USB_UART_BG04FK9W-if00-port0` |
+| Adapter | Waveshare FT232R (`0403:6001`), plugged on the PiKVM |
+| Device | `/dev/ttyUSB0` on the PiKVM; stable name `/dev/serial/by-id/usb-FTDI_FT232R_USB_UART_<serial>-if00-port0` |
 | Chip | FT232R (not a Debug Probe) |
 | Baud | 115200 8N1 verified; 460800/576000 untested |
 | Voltage | 3.3 V only, no VCC |
@@ -53,7 +53,7 @@ Mac (build host) ── WiFi ──► PiKVM "pikvm" (Pi 4) ── USB ──►
 
 | Item | Value |
 |---|---|
-| Smart plug | TP-Link Kasa HS100, alias `"Piscine projecteur "` (trailing space), firmware 1.2.6 |
+| Smart plug | TP-Link Kasa HS100, firmware 1.2.6; its alias (with a trailing space) and MAC are in `hil_tools/hil.env` |
 | Command | `hil_tools/hil-power <on\|off\|cycle>` (`python-kasa`, local port 9999) |
 | Identity check | Alias **and** MAC compared before every action; two other HS100 are on the LAN and must never be driven |
 | Cycle time | 3 s minimum off (PMIC `DA9091` discharge); `--off-for` to wait longer |
@@ -65,8 +65,8 @@ Mac (build host) ── WiFi ──► PiKVM "pikvm" (Pi 4) ── USB ──►
 | Item | Value |
 |---|---|
 | System | Pi 4 under PiKVM, Arch Linux ARM aarch64, kernel `6.12.105-1-rpi`, `kvmd 4.213-1`, Python 3.14.7 |
-| Address | `pikvm.home` = `192.168.1.152` on `wlan0` (default route, metric 50); `vcgencmd get_throttled` = `0x0` |
-| API | `https://192.168.1.152/api/…`, Basic auth, self-signed certificate |
+| Address | a private address on `wlan0` (default route, metric 50), kept out of the tree; `vcgencmd get_throttled` = `0x0` |
+| API | `https://<PiKVM address>/api/…`, Basic auth, self-signed certificate |
 | SSH | `root`, dedicated key `~/.ssh/darwintv_hil_ed25519`, bench-private `~/.ssh/darwintv_hil_known_hosts`, multiplexed |
 | Filesystem | `/` read-only; `rw` / `ro` to switch. The key, the network file and the service persist across `ro` and reboots |
 | Direct link | `eth0` static `192.168.77.1/24`, no gateway, no DNS, configured even without carrier |
