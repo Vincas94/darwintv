@@ -3,7 +3,7 @@
 À faire lire à une nouvelle tâche Zcode dans le dépôt `/Users/anthony/dev/darwinTV` (« lis
 NEXT_TASK.md à la racine et exécute cette mission »), ou à coller tel quel.
 Écrit le 2026-12-06 après la première nuit sur le banc et l'enquête sur les autres portages ;
-mis à jour le même jour à 09:20 (la carte à nous dans le Pi 5, le Forgejo, l'entrée série).
+mis à jour le même jour à 10:15 (le shell du Pi 5, l'entrée série vérifiée, le harnais).
 
 ---
 
@@ -22,7 +22,8 @@ Tu me parles en français ; le code, les commits et la documentation du dépôt 
    (`…-ios-sweet-notes.md`, `…-xnu-on-pi-pi5-notes.md`, `…-hakios-unixnu-notes.md`).
 5. `docs/decisions/0010-port-from-the-ecosystem.md` : la décision qui change la méthode.
 6. `docs/ipsw.md` et `HIL_JOURNAL.md` (les entrées du 2026-12-05 23:20 et du 2026-12-06 : la
-   nuit sur le banc, la carte à nous, son premier boot).
+   nuit sur le banc, la carte à nous, son premier boot, puis le shell et l'entrée série à 09:20
+   et 09:45).
 7. `hil_tools/README.md` avant la première commande sur le banc.
 
 ## 2. Point de départ (vérifie-le avec `git log` et `make check`, ne le récite pas)
@@ -35,12 +36,15 @@ Tu me parles en français ; le code, les commits et la documentation du dépôt 
   jamais vers `Vincas94/darwintv` (l'URL de push de `origin` est désactivée).
 - Noyau : `xnu-8796.141.3` + `patches/0001`–`0034`, construit sans KDK par `scripts/build-xnu.sh`
   (`MACHINE_CONFIGS=BCM2712`, pages de 16 Kio, GICv2). Sous QEMU `virt` il démarre jusqu'à un shell
-  racine en 0,55 s (`tools/init/rootfs.img`). **Sur le vrai Pi 5 il démarre depuis le 2026-12-06
-  04:46** (boot réseau TFTP, chargeur à `0x80000`, FP/SIMD activés par le chargeur) : bannière à
-  +27 s, expert de plateforme, racine sur disque RAM, puis le processus 1 affiche une ligne et
-  sort (`exit reason namespace 2 subcode 0xa`, non décodé : question Q36) → panic
-  `initproc failed to start`. Un seul CPU, un seul interrupt (le timer), 964 Mio de RAM donnés au
-  noyau, pas de PRNG, aucun pilote (SD, HFS+, affichage, HID, RP1).
+  racine en 0,55 s (`tools/init/rootfs.img`). **Sur le vrai Pi 5 il va jusqu'au shell racine
+  `dtv# ` depuis le 2026-12-06 09:43** (boot réseau TFTP, chargeur à `0x80000`, FP/SIMD activés
+  par le chargeur) : avec l'image FAT de 27 Mo, bannière à +40 s, `launchd`, fork, exec, tube,
+  threads, puis le prompt ; avec le seul `dtv-init`, bannière à +27 s et une ligne toutes les
+  2 s. Q36 est fermée : le processus 1 mourait d'un SIGBUS parce que le noyau laisse `sp` aligné
+  sur 8 octets alors qu'il en contrôle l'alignement sur 16 ; l'entrée de `tools/init`
+  (`dtv_start.S`, que `init.c` partage depuis) l'aligne. Un seul CPU, un seul interrupt (le
+  timer), 964 Mio de RAM donnés au noyau, pas de PRNG, aucun pilote (SD, HFS+, affichage, HID,
+  RP1).
 - IPSW de tvOS 16.6 : `/Users/anthony/dev/darwintv-apple/AppleTV5,3_16.6_20M73_Restore.ipsw` (hors du dépôt, 3 887 550 686
   octets, SHA-256 conforme à celui publié), plus son dossier `extract/` (image système, arbre matériel,
   kernelcache). Son volume système est de l'APFS : aucun pilote publié ne le lit, il faut en
@@ -51,8 +55,12 @@ Tu me parles en français ; le code, les commits et la documentation du dépôt 
   sur un téléphone) est la source des correctifs à porter ; xnu-on-pi (aucune licence) est la
   référence pour le matériel du Pi 5 ; HakiOS et UniXNU sont à lire.
 - Artefacts figés dans `build/xnu-pi5/` (noyaux `kernel.release.bcm2712.step1` à `step4`,
-  `payload.step4b.bin`, `loader8.step2c-0x80000.img`, `stub-payload.bin`, `probe-payload.bin`) et
-  captures UART dans `logs/` (gitignorés).
+  `payload.step4b.bin`, `payload.step5b.bin` (le même avec l'entrée alignée : il tourne),
+  `payload.step5.bin` (le noyau et l'image FAT : le shell), `loader8.step2c-0x80000.img` (le
+  chargeur qui a démarré XNU), `stub-payload.bin`, `probe-payload.bin`), les ensembles de boot
+  `build/netboot/pi5-step5b` et `pi5-step5` (chargeur figé, payload, `config.txt`, DTB), et
+  captures UART dans `logs/` (gitignorés ; les lire avec `LC_ALL=C grep -a`, elles ne sont pas
+  en UTF-8).
 - **Deux cartes existent, et je les bouge moi-même.** Dans le Pi 5 depuis la matinée du
   2026-12-06 : la nôtre (16 Go, `HIL_JOURNAL.md`, entrées de 08:10 et 09:09 ;
   `configs/pi5/SD_CARD_README.txt`) : `p1` FAT32 « BOOT » avec le chargeur à `0x80000`, le
@@ -63,49 +71,53 @@ Tu me parles en français ; le code, les commits et la documentation du dépôt 
   pour itérer, passe par TFTP. Hors du Pi 5, rangée par moi : la carte NasPi, l'OS de mon NAS.
   Lis l'UART au début pour savoir quelle carte est en place ; avec la nôtre, `hil-power off`
   prend `--wait-sd 0`.
-- Banc au départ (vérifié le 2026-12-06 à 09:13) : prise coupée (alias et MAC vérifiés), PiKVM
-  allumé, service DHCP + TFTP désinstallé, Pi 5 éteint. La racine TFTP du PiKVM contient encore
-  quatre fichiers périmés du 2026-12-06 01:17 (`bcm2712-rpi-5-b.dtb`, `config.txt`,
-  `kernel8.img`, `payload.bin`) : inoffensifs tant que le service n'est pas installé, et aucun
-  outil ne vide cette racine (à écrire : `hil-deploy --empty`, avec un test).
-  Le fil d'entrée série du connecteur debug (TX de l'adaptateur vers RX du Pi 5) : je le branche,
-  ou il l'est déjà ; à vérifier en me demandant. Le mot de passe de l'API du PiKVM est faible et
-  je m'en fiche (banc local) : ne le signale plus.
+- Banc au départ (vérifié le 2026-12-06 à 10:08) : prise coupée (alias et MAC vérifiés), PiKVM
+  allumé, service DHCP + TFTP désinstallé, **racine TFTP vide** (`hil-deploy --empty`, avec son
+  test : les quatre fichiers périmés de la première nuit ont été supprimés à 09:45). La montre
+  du PiKVM est à l'heure UTC (quatre heures d'avance sur celle du banc).
+  **Le fil d'entrée série du connecteur debug (TX de l'adaptateur vers RX du Pi 5, UART10) est
+  en place et vérifié (10:07)** : Q38 est fermée. `hil-uart --send TEXT --at SEC` (et les mêmes
+  options sur `hil run`) écrit TEXT sur le port SEC secondes après le début de la capture, `\r`
+  étant traduit par Entrée ; la capture garde le port en exclusif, c'est donc elle qui écrit.
+  Exemple qui a tourné : `hil run --settle 4 --wait-sd 0 --send 'dtv-fork\r' --at 52`. Le prompt
+  de l'image FAT arrive 41 s après la mise sous tension par TFTP. `--expect` ne lit que les
+  lignes du Pi, jamais les lignes `>> sent`.
+  Le mot de passe de l'API du PiKVM est faible et je m'en fiche (banc local) : ne le signale plus.
 - Environnement : `./scripts/bootstrap.sh && source .venv/bin/activate && make check` doit passer
   avant que tu changes quoi que ce soit.
 
 ## 3. Le travail, par étapes (dans cet ordre ; ne saute pas une étape sans me le dire)
 
+**Fait le 2026-12-06 avant 10:15** : A (le shell du Pi 5, Q36), A0.3 (`hil-uart --send`, Q38) et
+le `hil-deploy --empty` de A0.2. **En cours à 10:15** : A0.1 (Q39) et la partie chargeur de A0.2,
+puis les premiers correctifs de B (`0035`, `0036`).
+
 **A0. Le chargeur et le harnais, avant le noyau.** Trois travaux :
 (1) Q39 : le chargeur affiche une réservation du firmware (`0x3fd23240+0x37` par TFTP,
 `0x3fd233a0+0x37` depuis la carte : son adresse bouge avec le mode de boot) et donne quand même
-au noyau une plage qui va jusqu'au bout de la banque ; `usable_ram_end()`
-(`bootloader/src/boot.c`) et `fdt_report()` (`fdt.c`) ne lisent pas les enfants de
-`/reserved-memory` avec les mêmes cellules par défaut. Reproduire sous QEMU avec un arbre
-synthétique, ajouter un test, corriger, un boot sur le banc.
+au noyau une plage qui va jusqu'au bout de la banque. Cause lue le 2026-12-06 : `usable_ram_end()`
+(`bootloader/src/boot.c`) lit les enfants de `/reserved-memory` avec deux cellules de taille par
+défaut, `fdt_report()` (`fdt.c`) avec celles de la racine ; dans l'arbre du firmware le nœud
+n'en déclare pas, la réservation tient en trois cellules, et `usable_ram_end()` n'en voit aucune.
+Correctif : une seule fonction qui résout les cellules par héritage, pour les deux. Reste à
+10:15 : relire le correctif, sa reproduction sous QEMU avec un arbre synthétique et son test,
+puis un boot sur le banc qui montre `ram end: 0x3fd23240`.
 (2) Préparer les CPU secondaires et les interruptions côté chargeur, comme la référence :
 tester le « park » par Affinity1, lire la méthode PSCI et le `reg` des CPU dans l'arbre du
 firmware, prendre l'INTID de l'UART dans cet arbre, additionner les banques de `/memory` et
-afficher le total. Dans le même temps, la racine TFTP se vide avec un `hil-deploy --empty`
-accompagné de son test.
-(3) L'entrée série (Q38), côté logiciel : je branche le fil TX de l'adaptateur USB-TTL sur la
-broche RX du connecteur debug (UART10, pas le GPIO : notre noyau ne conduit que cette console).
-La capture ouvre le port en exclusif sur le PiKVM
-(`hilkit/uart.py`), c'est donc elle qui doit écrire : ajoute à `hil-uart` un `--send TEXT --at SEC`
-(écrit TEXT sur le port SEC secondes après le début de la capture, `\r` traduit), avec un test,
-et documente-le dans `hil_tools/README.md`. Vérifie d'abord l'adaptateur en boucle (son TX sur
-son RX) sans le Pi 5, puis la frappe dans le shell de l'étape A.
+afficher le total. **Fait** : la racine TFTP se vide avec `hil-deploy --empty` (commit
+`0863a77`, premier passage réel à 09:45, 15 tests).
+(3) **Fait** : `hil-uart --send TEXT --at SEC` (29 tests hors ligne), l'écriture prouvée sur le
+PiKVM à 10:01, le fil vérifié de bout en bout à 10:03 et 10:07, documenté dans
+`hil_tools/README.md`.
 
-**A. Le shell sur le vrai Pi 5 (Q36).** Piste forte, à tester en premier : le processus 1 meurt
-d'un SIGBUS (exit reason namespace 2, sous-code `0xa` = signal 10) juste après sa première
-ligne, sur la carte et pas sous QEMU ; ios-sweet a eu exactement ce symptôme et l'a corrigé en
-alignant `sp` sur 16 octets à l'entrée de son init (`tools/sweet-init.S`, « QEMU does not
-check ») ; notre `tools/init/dtv_start.S` appelle `main` avec le `sp` laissé par le noyau.
-Donc : les mêmes quatre instructions dans `dtv_start.S` (garder le `sp` d'origine dans un
-registre pour lire `argc`/`argv`), un boot QEMU de régression, puis un boot sur le banc par TFTP.
-Si ça ne suffit pas : instrumenter le runtime de `tools/init` (une ligne de plus par boot), lire
-`bsd/kern/kern_exit.c`. Critère : `dtv# ` sur le port série du Pi 5 ; `ls`/`fork` dès que
-l'entrée série existe (Q38).
+**A. Le shell sur le vrai Pi 5 (Q36) : fait** (commit `d0e9a60`, 09:43). La piste était la bonne,
+avec un écart : le processus 1 du banc est `dtv-init` (`tools/init/init.c`), qui avait un point
+d'entrée en C et ne passait pas par `dtv_start.S`. Le noyau active le contrôle d'alignement de
+`sp` (`SCTLR_EL1.SA0`) et `exec` ne l'aligne que sur 8 octets : le premier accès à la pile
+fallait en SIGBUS. `dtv_start.S` aligne maintenant `sp` et garde l'original pour lire
+`argc`/`argv`, et `init.c` prend ce point d'entrée. Sur le banc : `dtv# ` à +40,6 s, puis
+`dtv-fork` et `dtv-echo` tapés depuis le Mac (`HIL_JOURNAL.md`, entrées de 09:20 et de 09:45).
 
 **B. Le noyau, en portant depuis ios-sweet (ADR 0010).** Un correctif = un commit = un boot QEMU,
 et un boot sur le banc à chaque étape matérielle. L'ordre de travail est la colonne « Ported
@@ -185,8 +197,8 @@ est lancé au moins 4 s avant d'agir sur la prise ; un cycle coupe au moins 3 s 
 vérifie l'alias et la MAC de la prise.
 
 État neutre du banc en fin de travail, chaque fois : le service DHCP + TFTP est désinstallé
-(`./hil_tools/hil setup --uninstall`), la racine TFTP ne contient plus aucun `kernel8.img` ni
-armstub, et la prise est coupée (`./hil_tools/hil-power off --wait-sd 0` avec notre carte dans
+(`./hil_tools/hil setup --uninstall`), la racine TFTP est vide
+(`./hil_tools/hil-deploy --empty` : plus aucun `kernel8.img` ni armstub), et la prise est coupée (`./hil_tools/hil-power off --wait-sd 0` avec notre carte dans
 le Pi 5). Si un jour la carte NasPi est revenue dans le Pi 5, l'ancienne règle s'applique de
 nouveau : un `poweroff` propre du NAS avant de couper, et un dernier boot qui montre
 `NasPi login:`. Ne lance jamais `rpi-eeprom-update -a` ni la mise à jour de firmware proposée
