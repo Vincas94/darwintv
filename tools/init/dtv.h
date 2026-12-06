@@ -42,6 +42,7 @@ enum {
 	SYS_PIPE = 42,
 	SYS_IOCTL = 54,
 	SYS_EXECVE = 59,
+	SYS_MMAP = 197,
 	SYS_POLL = 230,
 	/* The calls of the kernel half of libpthread (bsd/pthread/pthread_shims.c). */
 	SYS_BSDTHREAD_CREATE = 360,
@@ -52,6 +53,9 @@ enum {
 
 /* open() flags (bsd/sys/fcntl.h). */
 enum { O_RDONLY = 0, O_WRONLY = 1, O_RDWR = 2 };
+
+/* mmap(2): protections and flags (bsd/sys/mman.h). */
+enum { PROT_READ = 0x01, PROT_WRITE = 0x02, MAP_PRIVATE = 0x0002, MAP_ANON = 0x1000 };
 
 /* The error of the last system call that failed, 0 after one that succeeded. */
 extern long dtv_err;

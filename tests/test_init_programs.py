@@ -34,7 +34,7 @@ def master_numbers() -> dict[str, int]:
 
 def test_dtv_h_names_its_system_calls():
     names = {match["name"].lower() for match in DTV_ENTRY.finditer(DTV_H.read_text())}
-    assert {"exit", "fork", "execve", "pipe", "wait4", "bsdthread_create"} <= names
+    assert {"exit", "fork", "execve", "pipe", "wait4", "bsdthread_create", "mmap"} <= names
 
 
 @pytest.mark.skipif(not MASTER.exists(), reason="the XNU tree is not fetched")

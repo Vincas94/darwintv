@@ -10,3 +10,5 @@ launchd
 *.map
 rootfs.img
 rootfs/
+dtv-page
+dtv-page.map

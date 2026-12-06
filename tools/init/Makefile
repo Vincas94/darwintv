@@ -31,7 +31,7 @@ dtv-init: init.c dtv_start.S
 
 # The programs of the image: each its own source, the runtime of dtv.c, the entry
 # point of dtv_start.S.
-PROGRAMS = launchd dtv-echo dtv-fork dtv-exec dtv-pipe dtv-pthread dtv-sh
+PROGRAMS = launchd dtv-echo dtv-fork dtv-exec dtv-page dtv-pipe dtv-pthread dtv-sh
 
 $(PROGRAMS): dtv.h dtv.c dtv_start.S
 	$(CC) $(CFLAGS) -Wl,-e,_start $(LDFLAGS) -o $@ $(filter %.c %.S, $^)
@@ -40,6 +40,7 @@ launchd: launchd.c
 dtv-echo: echo.c
 dtv-fork: fork.c
 dtv-exec: exec.c
+dtv-page: page.c
 dtv-pipe: pipe.c
 dtv-pthread: pthread.c dtv_pthread.c dtv_pthread.S dtv_pthread.h
 dtv-sh: sh.c
@@ -53,11 +54,13 @@ rootfs.img: mkrootfs.sh dtv-init $(PROGRAMS)
 	rm -rf $(ROOTFS)
 	mkdir $(ROOTFS) $(ROOTFS)/sbin $(ROOTFS)/bin $(ROOTFS)/dev $(ROOTFS)/etc $(ROOTFS)/tmp
 	cp launchd $(ROOTFS)/sbin/launchd
-	cp dtv-init dtv-echo dtv-fork dtv-exec dtv-pipe dtv-pthread dtv-sh $(ROOTFS)/bin
+	cp dtv-init dtv-echo dtv-fork dtv-exec dtv-page dtv-pipe dtv-pthread dtv-sh \
+		$(ROOTFS)/bin
 	./mkrootfs.sh -s 16m -o $@ $(ROOTFS)
 
 clean:
-	rm -f dtv-init dtv-echo dtv-fork dtv-exec dtv-pipe dtv-pthread dtv-sh launchd *.map
+	rm -f dtv-init dtv-echo dtv-fork dtv-exec dtv-page dtv-pipe dtv-pthread dtv-sh launchd \
+		*.map
 	rm -rf $(ROOTFS) rootfs.img
 
 .PHONY: all clean
