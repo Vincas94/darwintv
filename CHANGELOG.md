@@ -11,6 +11,13 @@ Branch `hil/pi5-bringup`, 2026-12-06:
 
 ### Added
 
+- The loader reads the firmware's tree alike everywhere (the cells of `/memory`, of the children
+  of `/reserved-memory` and of the initrd are inherited from the parent nodes) and reports what a
+  port of the secondary CPUs and of drivers needs: `fdt:     cells`, `/psci` (`smc` on the board),
+  one line per core (`0x0` to `0x300`), the interrupt of the console (`uart intid: 153`) and the
+  total of the banks (`0xff400000`). `mpidr:` and `secondaries entered:` join the banner; a core
+  whose Aff0 or Aff1 is not 0 is kept out of the boot path. First boot on the Pi 5 10:58.
+  `tests/test_loader_fdt.py`: 83 tests on the host, with ASan and UBSan.
 - `hil-uart --send TEXT --at SEC` (and the same flags on `hil run`): the capture types TEXT on
   the Pi 5's console, since it is what holds the serial port. First real write 10:01, Pi 5 off;
   at 10:03 and 10:07 `echo`, `dtv-fork` and `dtv-echo` typed at the prompt of the board ran
@@ -52,6 +59,10 @@ Branch `hil/pi5-bringup`, 2026-12-06:
 
 ### Fixed
 
+- **Q39, the reservation above the range given to XNU:** the range had nothing to fix (the 55
+  bytes sit in the hole above the first bank), and the reader of `/reserved-memory` did read its
+  cells from defaults: it now inherits them from the parent nodes, with the tests that fail on
+  the reader of before (42 of 83).
 - **The shell on the real Pi 5** (2026-12-06, 09:43 Atlantic time): `launchd`, the four test
   programs of the RAM disk and the prompt `dtv# ` on the board's serial port, from a FAT RAM disk
   fetched over the network. Process 1 died of a SIGBUS (Q36): the kernel hands a static

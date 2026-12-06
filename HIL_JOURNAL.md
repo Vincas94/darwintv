@@ -6,7 +6,8 @@ Every entry is: commit → symptom (UART) → diagnosis → result. Facts promot
 
 **Latest milestone reached:** a root shell on the serial console of the Pi 5 (2026-12-06,
 09:43 Atlantic time): XNU, a FAT RAM disk as root, `launchd`, four test programs and the
-prompt `dtv# ` (the entry of 09:20 below). Before it, the same night and morning: XNU on the
+prompt `dtv# ` (the entry of 09:20 below); the kernel starts since 10:41 without the loader's
+enable of FP/SIMD (patch 0035), and the loader reads the firmware's tree (the entry of 10:58). Before it, the same night and morning: XNU on the
 board for the first time (2026-12-06 04:46, after the EEPROM change and the network boot of
 2026-12-05 23:20), and the DarwinTV card booting by itself (08:10).
 
@@ -21,7 +22,7 @@ this journal.
 | EEPROM bootloader | `086b83e3`, 2026/05/26 16:01:25, `BUILD_TIMESTAMP=1779807685`; never to be updated (`rpi-eeprom-update` would flash a newer release) | factory/previous owner |
 | EEPROM config | `BOOT_UART=1`, `POWER_OFF_ON_HALT=0`, `BOOT_ORDER=0xf12` (upper slot; the lower one keeps `0xf461`): network first, then the SD card | 2026-12-05 23:33, the one EEPROM write |
 | SD card | the DarwinTV card (16 GB: FAT32 `BOOT` with the loader at `0x80000` and a known-good payload, empty HFS+ `TVOS`), put in the board by Anthony on 2026-12-06; the NAS card (NasPi) is out of the board | 2026-12-06 |
-| Power | off since 10:44:52, by the plug, `hil-power off --wait-sd 0` | 2026-12-06 |
+| Power | off since 11:00:06, by the plug, `hil-power off --wait-sd 0` | 2026-12-06 |
 
 ## Experiments
 
@@ -768,6 +769,50 @@ than with 0035, one less free.
   `0x80000` is the one of the run above.
 
 **The bench as it was left (10:44).** Plug off (alias and MAC verified, 10:44:52); `/srv/tftp`
+empty (`hil-deploy --empty`); `darwintv-netboot.service` inactive, not found.
+
+### 2026-12-06, 10:58 — the corrected loader on the Pi 5 (Q39 closed)
+
+**What changed in the loader.** One reader of the cells for the three places that need them:
+`fdt_cells()` takes `#address-cells` and `#size-cells` from the node, then from its ancestors,
+then from the root, then from the default, so `/memory`, the children of `/reserved-memory` and
+the initrd are parsed alike. `fdt_ram_limit()`, in `fdt.c`, replaces `usable_ram_end()`. The
+banner has `mpidr:` and `secondaries entered:`; a core whose Aff0 or Aff1 is not 0 stays out of
+the boot path. The report prints the cells in use, `/psci`, one line per core, the interrupt of
+the console with its INTID, and the total of the banks. The reader has its tests on the host
+(`tests/test_loader_fdt.py`: 83, under clang with ASan and UBSan); the reader of before fails
+42 of them.
+
+**The boot (`logs/uart_20261206-105828.log`, power on at 10:58:36.0).** The loader built
+from the tree (`3c54f2ef…`, 26,180 bytes) and the kernel of 0036:
+
+| Time since power on | Event | Line |
+|---|---|---|
+| +21.436 s | loader | `DarwinTV loader`; `mpidr: 0x0000000081000000`; `secondaries entered: 0` |
+| +21.4 s | the tree | `fdt:     cells root 2/2 memory 2/2 reserved 2/2` |
+| | | `fdt:     memory 0x0000000000000000+0x000000003f400000`, `0x0000000040000000+0x00000000c0000000` |
+| | | `fdt:     memory total 0x00000000ff400000` |
+| | | `fdt:     psci method smc compatible arm,psci-1.0 arm,psci-0.2` |
+| | | `fdt:     cpu cpu@0 reg 0x0000000000000000 enable-method psci state absent`, then `cpu@1` `0x100`, `cpu@2` `0x200`, `cpu@3` `0x300` |
+| | | `fdt:     uart serial@7d001000 interrupts 0 121 4 interrupt-cells 3`; `fdt:     uart intid: 153` |
+| +26.876 s | XNU | `Darwin Kernel Version 22.6.0: …-3-g5baf519`; `60778 free pages, 918 wired pages`; the line of the PRNG; process 1; `tick 1` to `tick 11` |
+
+So, measured and no longer read from the file of the tree: the run-time tree declares `2/2`
+everywhere; PSCI is called by `smc`; the four cores are `0x0`, `0x100`, `0x200`, `0x300`; the
+interrupt of the console is SPI 121, INTID 153; the banks sum to `0xff400000`. No secondary
+core enters the loader on this board.
+
+**Q39, closed, and its premise corrected.** The question took the reservation
+`0x3fd23240+0x37` for a range inside the first bank that the loader would hand to XNU. It is
+not: over the network the first bank ends at `0x3f400000`, and the reservation lies above it, in
+the hole below `0x40000000`; from the card, where the bank ends at `0x3f800000`, it lies there
+too (`0x3fd233a0`). The range never covered it, and `ram end` stays at `0x3f400000` with the
+reader corrected. The defect that the question pointed at was real on other trees: the reader of
+`/reserved-memory` took its cells from defaults where `fdt_report()` took the root's; under
+QEMU, on a synthetic tree, the limit now stops at a reservation of three cells that it went
+through before.
+
+**The bench as it was left (11:00).** Plug off (alias and MAC verified, 11:00:06); `/srv/tftp`
 empty (`hil-deploy --empty`); `darwintv-netboot.service` inactive, not found.
 
 ## Dead ends (do not retry)

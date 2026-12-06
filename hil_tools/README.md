@@ -85,6 +85,9 @@ Useful flags:
   neutral at the end of a session (no `kernel8.img` left for the Pi 5 EEPROM to netboot).
 * `hil setup --check` / `--uninstall`: verify without changing; restore the
   original `eth0.network` and remove the service.
+* `hil setup --uninstall` leaves the bench neutral, and `hil run` does not install the service
+  back: a session that starts from the neutral state runs `hil setup` first. Without it nothing
+  answers the DHCP, the firmware waits 45 s and boots the SD card (2026-12-06, 10:35).
 
 ## What `hil setup` changes on the PiKVM
 

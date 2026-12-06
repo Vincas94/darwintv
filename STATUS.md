@@ -37,14 +37,15 @@ from what is assumed, and lists what is blocked on hardware.
 | Pi 5 network boot | **verified on hardware** | DHCP at +15.8 s with the PXE vendor option, then TFTP from the PiKVM: 10 MB in 2.94 s (`docs/network-boot.md`) |
 | TFTP DTB | fetched from a pinned firmware commit | `make fetch-dtb`; `raspberrypi/firmware` `d38af811`, blob `8a2e69fd…` |
 | Hardware facts | catalogued with confidence | `docs/facts.md`: the bench unit has its own table, filled on 2026-12-05 and 2026-12-06; the probe payload read the GIC, the SDHCI controller, the PCIe root complex and the AON GPIO on the board on 2026-12-06 at 10:16 (Q5 closed) |
+| The loader on the Pi 5 | **reads the firmware's tree** | since 2026-12-06 10:58: the cells in use, `/psci` (`smc`), the four cores (`0x0` to `0x300`), the interrupt of the console (INTID 153) and the total of the banks (`0xff400000`); no secondary enters it; 83 host tests on the reader (`bootloader/src/fdt.c`, `tests/test_loader_fdt.py`) |
 | Open research | listed | `docs/open-questions.md` |
 | The other ports of XNU | surveyed, cloned, decided | `docs/research/2026-12-06-comparable-projects.md` and three notes; `make refs` clones the references (ignored); ADR 0010 ports the patches of `ios-sweet` from `0035` |
 
 ## What is not done
 
-- The kernel is given 964 MiB; the upper bank of 3 GiB is not handed over (Q37), and the range
-  runs over a reservation of the firmware: the loader prints `0x3fd23240+0x37` and still ends at
-  `0x3f400000` (Q39).
+- The kernel is given 964 MiB; the upper bank of 3 GiB and the hole's two neighbours are not
+  handed over (Q37; the design is written: the window goes to the top of the upper bank and the
+  kernel withholds the unusable ranges).
 - No interrupts for drivers, no secondary CPU, no entropy source measured on the board (Q49).
 - No SDHCI (the firmware leaves the slot powered, the SD clock disabled, nothing signalled:
   `docs/facts.md`, "microSD controller as the firmware leaves it"), HFS+, framebuffer, HID or RP1

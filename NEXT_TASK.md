@@ -3,7 +3,9 @@
 À faire lire à une nouvelle tâche Zcode dans le dépôt `/Users/anthony/dev/darwinTV` (« lis
 NEXT_TASK.md à la racine et exécute cette mission »), ou à coller tel quel.
 Écrit le 2026-12-06 après la première nuit sur le banc et l'enquête sur les autres portages ;
-mis à jour le même jour à 10:15 (le shell du Pi 5, l'entrée série vérifiée, le harnais).
+mis à jour le même jour à 11:05 (le shell du Pi 5, l'entrée série vérifiée, le harnais, les
+ correctifs 0035 et 0036 validés sur le banc, la sonde, le chargeur corrigé, l'étude de C et
+ l'ADR 0011).
 
 ---
 
@@ -34,7 +36,7 @@ Tu me parles en français ; le code, les commits et la documentation du dépôt 
   (`http://forgejo:3000/anthony/darwintv.git`, les deux branches). Pousse-y `hil/pi5-bringup`
   après chaque étape (`git push forgejo hil/pi5-bringup`). Rien n'est public : pas de GitHub,
   jamais vers `Vincas94/darwintv` (l'URL de push de `origin` est désactivée).
-- Noyau : `xnu-8796.141.3` + `patches/0001`–`0034`, construit sans KDK par `scripts/build-xnu.sh`
+- Noyau : `xnu-8796.141.3` + `patches/0001`–`0036`, construit sans KDK par `scripts/build-xnu.sh`
   (`MACHINE_CONFIGS=BCM2712`, pages de 16 Kio, GICv2). Sous QEMU `virt` il démarre jusqu'à un shell
   racine en 0,55 s (`tools/init/rootfs.img`). **Sur le vrai Pi 5 il va jusqu'au shell racine
   `dtv# ` depuis le 2026-12-06 09:43** (boot réseau TFTP, chargeur à `0x80000`, FP/SIMD activés
@@ -43,13 +45,22 @@ Tu me parles en français ; le code, les commits et la documentation du dépôt 
   2 s. Q36 est fermée : le processus 1 mourait d'un SIGBUS parce que le noyau laisse `sp` aligné
   sur 8 octets alors qu'il en contrôle l'alignement sur 16 ; l'entrée de `tools/init`
   (`dtv_start.S`, que `init.c` partage depuis) l'aligne. Un seul CPU, un seul interrupt (le
-  timer), 964 Mio de RAM donnés au noyau, pas de PRNG, aucun pilote (SD, HFS+, affichage, HID,
-  RP1).
+  timer), 964 Mio de RAM donnés au noyau, aucun pilote (SD, HFS+, affichage, HID, RP1).
+  **`0035` (validé au banc à 10:41 avec un chargeur construit avant `bcf4ffc`, qui n'active rien :
+  bannière à +25,8 s)** met l'`isb` dans le noyau après l'écriture de `CPACR_EL1` ; le chargeur garde
+  son activation. **`0036` (10:43)** donne au noyau un PRNG à lui (porté de ios-sweet 0014, MIT) :
+  la ligne `kernel PRNG:` paraît sur le Pi 5. Aucune source d'entropie n'est mesurée (Q49).
 - IPSW de tvOS 16.6 : `/Users/anthony/dev/darwintv-apple/AppleTV5,3_16.6_20M73_Restore.ipsw` (hors du dépôt, 3 887 550 686
   octets, SHA-256 conforme à celui publié), plus son dossier `extract/` (image système, arbre matériel,
   kernelcache). Son volume système est de l'APFS : aucun pilote publié ne le lit, il faut en
   copier les fichiers dans une racine HFS+ à nous. L'identité de la cible est dans `docs/ipsw.md`
   (`target-type J42d`, `target-sub-type J42dAP`, `model AppleTV5,3`).
+  **Lu le 2026-12-06** (`docs/research/2026-12-06-tvos-root-two-roads.md`) : le kernelcache se
+  décode (`complzss`), c'est un préliage statique de 150 kexts, construit depuis `xnu-8796.143.1`
+  et non depuis notre épinglage ; son volume système fait 6,1 Go (APFS sensible à la casse, cache
+  partagé de 2 Go), 97 % de ses entrées sont à root:wheel. **ADR 0011** (proposée, à me faire
+  confirmer) : la voie B (les kexts d'Apple préliés par le kit XnuPrelink) est essayée derrière
+  quatre portes B0 à B3, la voie A (ADR 0010, point 5) reste entière tant que B2 n'est pas passée.
 - Références clonées (ignorées) dans `third_party/refs/` : `make refs` les remet en place.
   ios-sweet (MIT, même tag XNU, 81 correctifs, iOS 16.7.16 non modifié jusqu'à l'écran d'accueil
   sur un téléphone) est la source des correctifs à porter ; xnu-on-pi (aucune licence) est la
@@ -58,7 +69,11 @@ Tu me parles en français ; le code, les commits et la documentation du dépôt 
   `payload.step4b.bin`, `payload.step5b.bin` (le même avec l'entrée alignée : il tourne),
   `payload.step5.bin` (le noyau et l'image FAT : le shell), `loader8.step2c-0x80000.img` (le
   chargeur qui a démarré XNU), `stub-payload.bin`, `probe-payload.bin`), les ensembles de boot
-  `build/netboot/pi5-step5b` et `pi5-step5` (chargeur figé, payload, `config.txt`, DTB), et
+  `build/netboot/pi5-step5b` et `pi5-step5` (chargeur figé, payload, `config.txt`, DTB) ;
+  de la tâche 2 : les noyaux `kernel.release.bcm2712.step6a-0035` et `step6b-0036`, leurs
+  payloads `payload.step6a-0035-pi5.bin` et `payload.step6b-0036-pi5.bin`, les ensembles
+  `build/netboot/pi5-step6a-0035-prefp` (chargeur sans FP, `/tmp/dtv-A0/loader8.prefp-0x80000.img`),
+  `pi5-step6b-0036` et `pi5-probe`, et
   captures UART dans `logs/` (gitignorés ; les lire avec `LC_ALL=C grep -a`, elles ne sont pas
   en UTF-8).
 - **Deux cartes existent, et je les bouge moi-même.** Dans le Pi 5 depuis la matinée du
@@ -71,7 +86,7 @@ Tu me parles en français ; le code, les commits et la documentation du dépôt 
   pour itérer, passe par TFTP. Hors du Pi 5, rangée par moi : la carte NasPi, l'OS de mon NAS.
   Lis l'UART au début pour savoir quelle carte est en place ; avec la nôtre, `hil-power off`
   prend `--wait-sd 0`.
-- Banc au départ (vérifié le 2026-12-06 à 10:08) : prise coupée (alias et MAC vérifiés), PiKVM
+- Banc au départ (vérifié le 2026-12-06 à 10:45, même état) : prise coupée (alias et MAC vérifiés), PiKVM
   allumé, service DHCP + TFTP désinstallé, **racine TFTP vide** (`hil-deploy --empty`, avec son
   test : les quatre fichiers périmés de la première nuit ont été supprimés à 09:45). La montre
   du PiKVM est à l'heure UTC (quatre heures d'avance sur celle du banc).
@@ -88,9 +103,16 @@ Tu me parles en français ; le code, les commits et la documentation du dépôt 
 
 ## 3. Le travail, par étapes (dans cet ordre ; ne saute pas une étape sans me le dire)
 
-**Fait le 2026-12-06 avant 10:15** : A (le shell du Pi 5, Q36), A0.3 (`hil-uart --send`, Q38) et
-le `hil-deploy --empty` de A0.2. **En cours à 10:15** : A0.1 (Q39) et la partie chargeur de A0.2,
-puis les premiers correctifs de B (`0035`, `0036`).
+**Fait le 2026-12-06 avant 11:05** : A (le shell du Pi 5, Q36), A0.3 (`hil-uart --send`, Q38),
+le `hil-deploy --empty` de A0.2, A0.1 et le chargeur de A0.2 (Q39 fermée à 10:58 : la réservation
+de 55 octets est dans le trou au-dessus de la première banque, jamais dans la plage donnée au
+noyau ; le lecteur hérite désormais des cellules, et le chargeur affiche `cells`, `/psci` (`smc`),
+les quatre cœurs `0x0` à `0x300`, `uart intid: 153`, `memory total 0xff400000`,
+`secondaries entered: 0`), la sonde en lecture seule (Q5 fermée ; `fb4753d`), les correctifs
+`0035` et `0036` de B, validés sur le banc (`fcb05e9`, `a4526b6`), l'étude de C et l'ADR 0011
+(`9879dc6`). **En cours à 11:05** : B0 de la voie B (`0037`, le kit XnuPrelink), puis Q37 (le
+design est fait : la fenêtre va jusqu'au sommet de la banque haute et le noyau retient les plages
+inutilisables d'une propriété de l'ADT).
 
 **A0. Le chargeur et le harnais, avant le noyau.** Trois travaux :
 (1) Q39 : le chargeur affiche une réservation du firmware (`0x3fd23240+0x37` par TFTP,
