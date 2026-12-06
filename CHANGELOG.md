@@ -11,6 +11,16 @@ Branch `hil/pi5-bringup`, 2026-12-06:
 
 ### Added
 
+- XNU 0039, the loader and the packer give the kernel the whole memory of the Pi 5 (Q37): the
+  payload of `tools.payload pack --upper-bank` carries `/chosen/reserved-ranges`, empty, as a mark;
+  the loader widens the kernel's window to the top of the highest bank of the firmware's tree and
+  fills the property with the ranges that lie inside (up to eight, 16 KiB aligned, none within
+  64 MiB of the image); the kernel keeps those pages out of its free lists. First boot on the
+  Pi 5 at 12:50: `mem 0xfd000000`, `ram end 0x100000000`, `255606 free pages`, the 768 pages of
+  the hole between the banks withheld. 21 tests more in `tests/test_loader_fdt.py` (104)
+  and ten in `tests/test_upper_bank.py`; `QEMU_MEMORY` in `scripts/run-qemu.sh`.
+- XNU 0040: the slid window of a native prelink reaches the kexts a prelink keeps above
+  `__PRELINK_INFO`; under QEMU a prelinked kext runs its module start (gate B1 of ADR 0011).
 - XNU 0037 and 0038, the two exports the kit XnuPrelink looks for in a kernel (taken from
   UniXNU's kit, BSD-2-Clause-Patent): with them the kit emits, on the host, an image of our
   kernel prelinked with the 9 kexts of the APFS root set of tvOS 16.6's kernelcache, with no

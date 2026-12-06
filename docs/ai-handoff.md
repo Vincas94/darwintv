@@ -19,7 +19,7 @@ breaking the project.
 
 ## Current state in one paragraph
 
-XNU `xnu-8796.141.3` plus `patches/0001`–`0038` builds with Xcode alone, as the `BCM2712`
+XNU `xnu-8796.141.3` plus `patches/0001`–`0040` builds with Xcode alone, as the `BCM2712`
 configuration of the Raspberry Pi 5 (`scripts/build-xnu.sh`), and it **boots on a real Pi 5 to
 a root shell** since 2026-12-06 09:43: through our loader, fetched over the network from the
 PiKVM, it prints its banner, takes its timer interrupt through a GICv2 driver, registers its
@@ -28,17 +28,18 @@ platform expert, mounts a FAT RAM disk as root, and its `launchd` runs four test
 for FP/SIMD (0035, its own `isb`, validated with a loader that enables nothing) and since 10:43
 it has a PRNG of its own (0036, the first patch ported from `ios-sweet` under ADR 0010),
 and 0037 and 0038 give the prelinking kit the two exports it looks for (gate B0 of ADR 0011
-passed on the host; the first prelinked boot under QEMU reaches the shell and refuses every
-kext: gate B1 is open). The
+passed on the host; since 0040 a prelinked kext runs its module start under QEMU and the boot
+stops on device-tree facts a device carries and our ADT lacks: gate B1 is open). Since 12:50 the
+kernel has the whole memory of the board (Q37 closed: a window of `0xfd000000` from the kernel's
+base, the hole between the banks withheld by 0039, 255,606 free pages). The
 loader reads the firmware's tree alike everywhere and reports PSCI (`smc`), the four cores, the
 interrupt of the console (INTID 153) and the banks; no secondary core enters it (Q39 closed at
 10:58). The framebuffer that the EEPROM bootloader sets (`0x3f400000`, 1920×1080, over the
 network) is live on HDMI after the handoff: the test stub painted four bands there at 11:11, the
 first frame of the bench; `start4.elf` is never loaded, and the kernel has no driver for it.
 Under QEMU `virt` the same kernel runs the same image to the prompt at boot +0.55 s. The kernel
-has one CPU, the timer's interrupt alone, 964 MiB of the board's 4 GB (Q37: the design is
-written, the window goes to the top of the upper bank and the kernel withholds the unusable
-ranges), no entropy source measured (Q49), and no driver for the SD card, HFS+, the display,
+has one CPU, the timer's interrupt alone, the whole memory of the board (no program has
+written to a page of the upper bank on purpose yet), no entropy source measured (Q49), and no driver for the SD card, HFS+, the display,
 HID or RP1; the bench types into the shell of the board (`hil-uart --send`, Q38 closed).
 No tvOS root exists; the IPSW of tvOS 16.6 is on the bench Mac (outside the repository, never
 committed), verified and inventoried (`docs/ipsw.md`). Two roads are open for its root

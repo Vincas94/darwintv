@@ -9,7 +9,8 @@ Every entry is: commit → symptom (UART) → diagnosis → result. Facts promot
 prompt `dtv# ` (the entry of 09:20 below); the kernel starts since 10:41 without the loader's
 enable of FP/SIMD (patch 0035), and the loader reads the firmware's tree (the entry of 10:58).
 Since 11:11 the HDMI capture has a frame: four bands painted in the bootloader's framebuffer by
-the test stub (the entry of 11:07). Before it, the same night and morning: XNU on the
+the test stub (the entry of 11:07). Since 12:50 the kernel has the whole memory of the board:
+255,606 free pages, the hole between the banks withheld (the entry of 12:50). Before it, the same night and morning: XNU on the
 board for the first time (2026-12-06 04:46, after the EEPROM change and the network boot of
 2026-12-05 23:20), and the DarwinTV card booting by itself (08:10).
 
@@ -24,7 +25,7 @@ this journal.
 | EEPROM bootloader | `086b83e3`, 2026/05/26 16:01:25, `BUILD_TIMESTAMP=1779807685`; never to be updated (`rpi-eeprom-update` would flash a newer release) | factory/previous owner |
 | EEPROM config | `BOOT_UART=1`, `POWER_OFF_ON_HALT=0`, `BOOT_ORDER=0xf12` (upper slot; the lower one keeps `0xf461`): network first, then the SD card | 2026-12-05 23:33, the one EEPROM write |
 | SD card | the DarwinTV card (16 GB: FAT32 `BOOT` with the loader at `0x80000` and a known-good payload, empty HFS+ `TVOS`), put in the board by Anthony on 2026-12-06; the NAS card (NasPi) is out of the board | 2026-12-06 |
-| Power | off since 11:21:16, by the plug, `hil-power off --wait-sd 0` | 2026-12-06 |
+| Power | off since 12:51:54, by the plug, `hil-power off --wait-sd 0` | 2026-12-06 |
 
 ## Experiments
 
@@ -870,6 +871,47 @@ follows `framebuffer_depth` of `config.txt`. `hil-screen` says `pas de signal` o
 frame: it did so for two days while the framebuffer was there.
 
 **The bench as it was left (11:21).** Plug off (alias and MAC verified, 11:21:16); `/srv/tftp`
+empty (`hil-deploy --empty`); `darwintv-netboot.service` inactive, not found.
+
+### 2026-12-06, 12:50 — the upper bank given to the kernel (Q37 closed)
+
+**What was tried.** The kernel had one window that stopped at the end of the first bank (964 MiB,
+60,779 free pages), and tvOS with its shared cache needs more. XNU manages one contiguous window
+and numbers its pages by index, so the hole of 12 MiB between the banks cannot be jumped: the
+window goes to the top of the upper bank and the hole is declared instead. Patch 0039 keeps the
+pages of `/chosen/reserved-ranges` out of the free lists; the payload carries the property, empty,
+as a mark (`tools.payload pack --upper-bank`, with `--mem-size 0xfe000000` as the cap); the loader
+widens the window to the top of the highest bank and fills the property (`4c1b472`, `54449e5`,
+`ae11ded`, `b379255`). Five boots under QEMU come first (`docs/patches.md`, the table of 0039).
+
+**The boot (`logs/uart_20261206-124956.log`, power on at 12:50:04.6).** The loader
+`loader8.q37-0x80000.img` (`b94f1506…`), the kernel `xnu-8796.141.3-6-g9f01424` (0039) and the
+payload `payload.q37-pi5.bin` (`41474d15…`: the 16 MiB FAT RAM disk as root, the property in its
+ADT), from `build/netboot/pi5-q37`:
+
+| Time since power on | Event | Line |
+|---|---|---|
+| +17.961 s | payload loading | `Loading 'payload.bin' to 0x00000000 offset 0x8000000` (27,014,416 bytes) |
+| +26.594 s | loader | `DarwinTV loader`; `memory 0x0+0x3f400000`, `0x40000000+0xc0000000`, `memory total 0xff400000` |
+| +40.316 s | the window | `mem:     0x00000000fd000000`, `ram end: 0x0000000100000000` |
+| +40.316 s | the hole | `fdt:     withheld 0x000000003f400000+0x0000000000c00000`, `fdt:     withheld 1 range, 768 pages` |
+| +40.358 s | XNU | `Darwin Kernel Version 22.6.0` |
+| +40.361 s | VM | `pmap_startup() init/release time: 8402 microsec`, `vm_page_bootstrap: 255606 free pages, 3466 wired pages, (up to 0 of which are delayed free)`, `reserved ranges: 1, 768 pages withheld` |
+| +40.534 s | the programs | `dtv-fork: 5 children exited with their numbers`; `launchd: /bin/dtv-fork exited with 0` |
+| +56.616 s | typed | `dtv-fork\r`: 9 bytes |
+| +56.816 s | the shell | `dtv# dtv-fork`, `dtv-fork: parent, pid 14`, five children (`pid 15` to `19`), `5 children exited with their numbers` |
+| +75.647 s | the shell | `dtv# ` |
+
+Free and wired pages add up to 259,072, the `0xfd000000` of the window in pages of 16 KiB: the
+kernel counts 4.2 times the free pages of the window of 964 MiB. The 768 withheld pages are the
+hole, where the bootloader keeps its framebuffer (`0x3f400000`, 8 MiB) and its log (`0x3ff23000`)
+and where the firmware's 55 bytes lie: the kernel will never hand them to a program.
+
+**What it does not show.** The control without the property was run under QEMU, not on the board.
+No program has written to a page of the upper bank on purpose: the test programs of the RAM disk
+are small, and the kernel counts pages without proving that each one answers.
+
+**The bench as it was left (12:51).** Plug off (alias and MAC verified, 12:51:54); `/srv/tftp`
 empty (`hil-deploy --empty`); `darwintv-netboot.service` inactive, not found.
 
 ## Dead ends (do not retry)

@@ -45,7 +45,9 @@ Tu me parles en français ; le code, les commits et la documentation du dépôt 
   2 s. Q36 est fermée : le processus 1 mourait d'un SIGBUS parce que le noyau laisse `sp` aligné
   sur 8 octets alors qu'il en contrôle l'alignement sur 16 ; l'entrée de `tools/init`
   (`dtv_start.S`, que `init.c` partage depuis) l'aligne. Un seul CPU, un seul interrupt (le
-  timer), 964 Mio de RAM donnés au noyau, aucun pilote (SD, HFS+, affichage, HID, RP1).
+  timer), toute la RAM de la carte donnée au noyau depuis 12:50 (Q37 fermée : `mem 0xfd000000`,
+  255 606 pages libres, le trou de 12 Mio retenu par `0039` ; aucun programme n'a encore écrit
+  dans une page de la banque haute exprès), aucun pilote (SD, HFS+, affichage, HID, RP1).
   **`0035` (validé au banc à 10:41 avec un chargeur construit avant `bcf4ffc`, qui n'active rien :
   bannière à +25,8 s)** met l'`isb` dans le noyau après l'écriture de `CPACR_EL1` ; le chargeur garde
   son activation. **`0036` (10:43)** donne au noyau un PRNG à lui (porté de ios-sweet 0014, MIT) :
@@ -112,12 +114,20 @@ les quatre cœurs `0x0` à `0x300`, `uart intid: 153`, `memory total 0xff400000`
 `0035` et `0036` de B, validés sur le banc (`fcb05e9`, `a4526b6`), l'étude de C et l'ADR 0011
 (`9879dc6`), B0 de la voie B (`2cfa3c7`, `ba1136c` : `0037` et `0038` donnent au kit XnuPrelink
 ses deux exports ; sur l'hôte il émet une image préliée de 9 kexts sans liaison non résolue ;
-l'empaqueteur accepte un noyau dont les kexts ne sont pas sous son en-tête). **En cours à 12:20** :
-B1 (le premier boot QEMU de l'image préliée, 12:10, va jusqu'au shell sans panique mais refuse
-chaque kext : « module start pointer is outside of kext range »), Q37 (le chargeur est fait, le
-correctif noyau `0039` est exporté, les tests QEMU sont en cours ; la fenêtre va jusqu'au sommet
-de la banque haute et le noyau retient les plages inutilisables d'une propriété de l'ADT), puis la
-console du noyau sur HDMI (`boot_args.Video`, sans correctif noyau).
+l'empaqueteur accepte un noyau dont les kexts ne sont pas sous son en-tête). **Fait avant 13:10** :
+Q37 fermée (`4c1b472`, `54449e5`, `ae11ded`, `b379255` : `0039` retient les pages de
+`/chosen/reserved-ranges`, le chargeur élargit la fenêtre au sommet de la banque haute et remplit
+la propriété, `tools.payload pack --upper-bank` ; au banc à 12:50, `mem 0xfd000000`,
+`ram end 0x100000000`, `vm_page_bootstrap: 255606 free pages`,
+`reserved ranges: 1, 768 pages withheld`, shell qui répond : `logs/uart_20261206-124956.log`) et
+`0040` (`b5d8954` : la fenêtre glissée atteint les kexts au-dessus de `__PRELINK_INFO` ; sous
+QEMU un kext prélié exécute son module start). **En cours à 13:10** : B1 (avec `0040` le boot
+QEMU s'arrête dans `AppleImage4` sur des faits d'arbre qu'un appareil porte et notre ADT non :
+`crypto-hash-method`, puis l'identité de l'appareil ; au plus trois propriétés avant un verdict),
+puis la console du noyau sur HDMI (`boot_args.Video`, sans correctif noyau ; lu dans le noyau :
+`initialize_screen` prend `v_baseAddr` pour une adresse physique si son bit 0 est à un,
+`v_display` à zéro donne le mode texte, et la console va soit à la série soit à l'écran selon le
+bit 0 de `serial=`).
 
 **A0. Le chargeur et le harnais, avant le noyau.** Trois travaux :
 (1) Q39 : le chargeur affiche une réservation du firmware (`0x3fd23240+0x37` par TFTP,
@@ -191,8 +201,9 @@ l'EEPROM, puis IOSurface/IOMobileFramebuffer en rendu logiciel ; les événement
 (`FB0 disp 1 … 1920x1080 stride 7680 base 0x3f400000` par TFTP, `stride 3840 base 0x3f800000`
 depuis la carte) ; il reste vivant sur HDMI après la passation (le stub de test y a peint quatre
 bandes, `logs/screen_20261206-111148.jpg`) ; l'arbre ne le décrit pas (base = fin de la première
-banque, deux observations : Q50 ; la profondeur suit `framebuffer_depth` de `config.txt`).
-La mailbox du VideoCore n'est donc pas nécessaire pour un affichage.
+banque ` /memory`, deux observations : Q50 ; la profondeur suit `framebuffer_depth` de
+`config.txt` ; le journal du chargeur est dans l'arbre : `/chosen/log`, `0x3ff23000`, 512 Kio,
+dans le trou). La mailbox du VideoCore n'est donc pas nécessaire pour un affichage.
 
 Critère de fin de mission : l'écran d'accueil de tvOS sur la sortie HDMI du Pi 5, capturé par le
 banc. Si tu n'y arrives pas, un état honnête, documenté et committé vaut mieux qu'un écran noir :
