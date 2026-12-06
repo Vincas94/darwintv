@@ -53,6 +53,23 @@ fact to `docs/facts.md` with a confidence level and close the item here.
 | Q30 | Does Pi 5 TFTP firmware load `bcm2712-rpi-5-b.dtb` from the TFTP tree? | The loader needs the firmware DTB for `/memory` | Add the DTB to the TFTP tree; `tcpdump`; serial `dtb:` pointer **2026-12-06: yes. With the PXE vendor option in the DHCP offer, the firmware fetched `bcm2712-rpi-5-b.dtb`, `config.txt`, `pieeprom.sig`, `kernel8.img` and `payload.bin` from the PiKVM (`HIL_JOURNAL.md`, entry of 2026-12-05 23:20).** |
 | Q31 | What is the measured TFTP time for a 15 MB payload? | Stop-and-wait TFTP is not line-rate; current docs have no measurement | Measure after the first network boot; update `docs/network-boot.md` and `docs/facts.md` **2026-12-06: `payload.bin` of 10,269,552 bytes took 2.94 s over the direct Ethernet link (same entry).** |
 
+## P3 — the root for tvOS: the gates of Road B (2026-12-06)
+
+Road B prelinks the kexts of the IPSW's kernelcache and boots the system volume as it is; the
+gates are those of [ADR 0011](decisions/0011-the-root-for-tvos-two-roads.md), the measurements
+those of [the study](research/2026-12-06-tvos-root-two-roads.md). Nothing was built or run yet.
+
+| ID | Question | Why it matters | How to answer |
+|---|---|---|---|
+| Q41 | Does a kernel prelinked with this cache start on BCM2712? | Decides the road | B0 on the host, then B1 under QEMU |
+| Q42 | Do kexts built on `xnu-8796.143.1` agree with the structures of our `141.3`? | The source of 143.1 is not published | Only a boot: a fault in a path of `com.apple.kpi.private` closes Road B |
+| Q43 | What does APFS do without a root hash, and with `UF_COMPRESSED` files? | B2 | A block driver under QEMU, the raw system image, the serial log |
+| Q44 | Does `AppleARMPE` (`IONameMatch` `AppleARM`) take the expert from ours? | The closure of AMFI brings it | Drop its personalities, boot |
+| Q45 | Does the closed AMFI run anything outside the trust caches? | Our helper programs cannot be signed | Boot with the four trust caches of the IPSW |
+| Q46 | Is the HFS+ of ios-sweet and of Inokinoki case-sensitive only? | The root image of Road A | Read ios-sweet 0026 and Inokinoki 0035 |
+| Q47 | Which name passed to `hdiutil create` gives a journaled, case-sensitive HFS+? | ios-sweet journals its root | Try the names; `diskutil info` |
+| Q48 | Does `/private/var` need a data volume? | The system volume holds a skeleton | Read `096-56456-077.dmg` (Q20) |
+
 ## Answered questions
 
 Move answered items here with a one-line answer and a link to the fact row. Do not delete the

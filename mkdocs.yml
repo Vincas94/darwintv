@@ -76,6 +76,7 @@ nav:
       - ios-sweet notes (2026-12-06): research/2026-12-06-ios-sweet-notes.md
       - xnu-on-pi on the Pi 5 (2026-12-06): research/2026-12-06-xnu-on-pi-pi5-notes.md
       - HakiOS, UniXNU and the Pi 4 ports (2026-12-06): research/2026-12-06-hakios-unixnu-notes.md
+      - The root for tvOS, two roads (2026-12-06): research/2026-12-06-tvos-root-two-roads.md
   - Decisions:
       - Index: decisions/README.md
       - "0001 — Fresh repository": decisions/0001-fresh-repo.md

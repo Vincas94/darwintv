@@ -105,11 +105,30 @@ Anthony's Pi 5 on the HIL bench, as its own bootloader reports it. The captures 
 | Restore ramdisk | `096-56444-077.dmg`, 79,691,803 bytes | `BuildManifest.plist` role `RestoreRamDisk` | A |
 | Additional image | `096-56456-077.dmg`, 116,163,007 bytes + `.mtree`/`.root_hash`/`.trustcache` | ZIP central directory | A (existence), C (role) |
 | Device tree | `Firmware/all_flash/DeviceTree.j42dap.im4p`, 16,437 bytes | ZIP central directory | A |
-| Kernelcache | `kernelcache.release.j42d`, 18,961,716 bytes, IM4P `krnl` | ZIP central directory; IM4P header | A (entry), B (encrypted/personalized) |
-| XNU generation | `xnu-8796.141.3` (Darwin 22.6.0) | iOS 16.6 open-source tag; tvOS 16.6 is the same generation (inferred) | B |
+| Kernelcache | `kernelcache.release.j42d`, 18,961,716 bytes, IM4P `krnl`: an OCTET STRING of 18,961,653 bytes at offset 63, payload `complzss` (Apple LZSS), not encrypted. Corrected on 2026-12-06: the row held it encrypted or personalized | ZIP central directory; IM4P header; `docs/research/2026-12-06-tvos-root-two-roads.md`, section 1 | A |
+| Kernel of tvOS 16.6 | built from `xnu-8796.143.1~1` (`RELEASE_ARM64_T7000`), Darwin 22.6.0, 29 June 2023: not our pin `xnu-8796.141.3`. The tag is not published; the three under `xnu-8796` are 8796.101.5, 8796.121.2 and 8796.141.3. Corrected on 2026-12-06: the row said "the same generation (inferred)" | the banner in the decoded kernelcache; the tags of the GitHub API; `docs/research/2026-12-06-tvos-root-two-roads.md`, section 1 | A |
 | UI process | `PineBoard` / `HeadBoard`, with `backboardd` | NewOSXBook tvOS 9 analysis; Apple TV platform docs | B |
 | UI resolution | 1920×1080 for Apple TV HD; 4K for 4K models | Apple TV HD specs | B |
 | Userland arch | arm64 (non-PAC) because A8 is ARMv8.0 | A8 architecture; `dyld` cache archive still to verify | B |
+
+### The kernelcache of tvOS 16.6, read on 2026-12-06
+
+| Fact | Value | Source | Confidence |
+|---|---|---|---|
+| Payload | `complzss` (Apple LZSS), not LZFSE: Adler-32 `0xefbbd5f1`, 38,617,088 bytes decoded from 18,912,117; `compression_tool -decode` refuses it | `docs/research/2026-12-06-tvos-root-two-roads.md`, section 1 | A |
+| Mach-O | `MH_EXECUTE`, `CPU_TYPE_ARM64`, subtype 0, 18 segments: a static prelink, not a fileset; 150 kexts, 6 codeless entries, 7 `com.apple.kpi.*` | same | A |
+| What it holds | APFS 2142.140.9, `hfs.kext` 627.100.6, corecrypto 12.0, AppleMobileFileIntegrity 1.0.5, sandbox 300.0, IOHIDFamily 2.0.0, IOSurface 336.60.1, IOMobileGraphicsFamily 343.0.0, AppleARMPlatform 1.0.2; no `IOGPUFamily`, no cryptex | same | A |
+| Against our kernel | the 7,163 kernel pointers of the APFS root set bind by name to exports of our `RELEASE_ARM64_BCM2712`; `IOSkywalkFamily` imports three `kern_packet_set_fpd_*` that our tree lacks; the layouts behind `com.apple.kpi.private` cannot be checked | same, section 3 | A (the names); C (the layouts) |
+| What the prelinking kit needs | two exports, added by the kit's patches for `xnu-10063` (`osfmk/kern/kalloc.c`, `libkern/c++/OSKext.cpp`: both sites exist in our tree); the five empty prelink segments, which our build already has | same, section 2 | A |
+
+### The system volume of tvOS 16.6, read on 2026-12-06
+
+| Fact | Value | Source | Confidence |
+|---|---|---|---|
+| Shape | 6.1 GB, case-sensitive APFS; 162,198 files, 41,520 directories, 189 symlinks; no xattr, no hard link, ASCII names only | `docs/research/2026-12-06-tvos-root-two-roads.md`, section 5 | A |
+| Owners and modes | 25 uids, 26 gids, 29 pairs; 197,814 of 203,903 entries are root:wheel, 6,026 root:admin, 63 others under `/private/var`; one set-uid root binary (`bin/ps`); `UF_COMPRESSED` on 158,528 files | same | A |
+| Shared cache | 28 files, 2,076,098,560 bytes, in `/System/Library/Caches/com.apple.dyld`; 2 GiB that the kernel must be able to hold (Q37) | same | A |
+| On the bench Mac | `hdiutil attach` mounts the image `noowners`; `-owners on` honours the owners, read-only, without sudo; a plain user creates a case-sensitive HFS+ image that `diskutil` reports not journaled; `mkfs.hfsplus` and `apfs-fuse` are not installed | same | A |
 
 ## XNU interfaces
 
