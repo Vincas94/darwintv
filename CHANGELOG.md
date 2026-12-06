@@ -42,6 +42,15 @@ Branch `hil/pi5-bringup`, 2026-12-06:
   volume holds, and what the records of `DeviceTree.j42dap.im4p` say of the identity of the
   board (`J42d`, `J42dAP`, `AppleTV5,3`).
 
+### Fixed
+
+- **The shell on the real Pi 5** (2026-12-06, 09:43 Atlantic time): `launchd`, the four test
+  programs of the RAM disk and the prompt `dtv# ` on the board's serial port, from a FAT RAM disk
+  fetched over the network. Process 1 died of a SIGBUS (Q36): the kernel hands a static
+  executable a stack pointer aligned to eight bytes, and it checks its alignment to sixteen,
+  which QEMU does not. The entry point of `tools/init` (`dtv_start.S`, now shared by `init.c`)
+  aligns it. `docs/facts.md` has the two source rows and the boot; `HIL_JOURNAL.md` the captures.
+
 ### Changed
 
 - `STATUS.md` and `docs/ai-handoff.md` describe the bench after the night: the EEPROM tries the

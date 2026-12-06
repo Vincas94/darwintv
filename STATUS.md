@@ -1,7 +1,7 @@
 # DarwinTV status
 
-**Snapshot:** 2026-12-06 · **Phase:** pre-alpha · **XNU on a Pi 5:** boots to its first userland
-process (2026-12-06, 04:46 Atlantic time).
+**Snapshot:** 2026-12-06 · **Phase:** pre-alpha · **XNU on a Pi 5:** a root shell on the serial
+console (2026-12-06, 09:43 Atlantic time).
 
 **Test target (HIL bench, branch `hil/pi5-bringup`):** Raspberry Pi 5 Model B, 4 GB, board
 revision `c04171` (rev 1.1, Sony UK), bootloader `086b83e3`, FT232R adapter on the PiKVM's
@@ -31,7 +31,7 @@ from what is assumed, and lists what is blocked on hardware.
 | XNU build | **builds**, no KDK | `scripts/build-xnu.sh -j10 MACHINE_CONFIGS=BCM2712`: `xnu-8796.141.3` + `patches/` on the bench Mac with Xcode 27.2 (`docs/building-xnu.md`) |
 | XNU under QEMU | **root shell** | `RELEASE_ARM64_BCM2712` (10.2 MB, no undefined symbol) on the `virt` machine: the RAM disk `md0` mounted as root, `/sbin/launchd` of the image running four test programs (fork, exec, a pipe, threads), then a shell on the serial console at boot +0.55 s; input through the boot argument `serial=3` (`docs/building-xnu.md`) |
 | XNU patches, board series | 0014–0034 applied | PL011 console, `BCM2712` machine configuration, platform expert, GICv2 timer, libpthread in the kernel, a RAM-disk root, PAN, IOKit matching, MD5 and Apple's msdosfs in the kernel; `docs/patches.md` |
-| XNU on the Pi 5 | **boots; process 1 exits** | 2026-12-06 04:46: `Darwin Kernel Version 22.6.0` at boot +27.089 s, the platform expert, `BSD root: md0`, a first line from process 1, then `pid 1 exited -- exit reason namespace 2 subcode 0xa` and the panic `initproc failed to start` at +27.457 s; one CPU; `logs/uart_20261206-044604.log`, quoted in `HIL_JOURNAL.md` |
+| XNU on the Pi 5 | **root shell** | 2026-12-06 09:43: `Darwin Kernel Version 22.6.0` at boot +40.055 s, `launchd: process 1, pid 1`, the four test programs of the RAM disk (fork, exec, a pipe, threads) and `dtv# ` at +40.6 s, over the network; the same image with the bare `dtv-init` ticks every 2 s (09:41). The process 1 of the first boot (04:46) died of a SIGBUS: the stack pointer's alignment (Q36, closed); `logs/uart_20261206-094209.log`, quoted in `HIL_JOURNAL.md` |
 | tvOS root image | not built | `tools/rootfs/README.md` is the plan; `scripts/make-rootfs.sh` exits 2; the system volume of tvOS 16.6 is APFS, so its files are to be copied into an HFS+ root (`docs/ipsw.md`) |
 | Pi 5 network boot | **verified on hardware** | DHCP at +15.8 s with the PXE vendor option, then TFTP from the PiKVM: 10 MB in 2.94 s (`docs/network-boot.md`) |
 | TFTP DTB | fetched from a pinned firmware commit | `make fetch-dtb`; `raspberrypi/firmware` `d38af811`, blob `8a2e69fd…` |
@@ -41,11 +41,8 @@ from what is assumed, and lists what is blocked on hardware.
 
 ## What is not done
 
-- Process 1 (`dtv-init`) exits right after its first line on the Pi 5 with a SIGBUS (exit reason
-  namespace 2, subcode `0xa`), not proven for certain (Q36): there is no shell on the board
-  while this lasts. Lead of 2026-12-06: ios-sweet met the same SIGBUS on the phone and not under
-  QEMU, and fixed it by aligning `sp` to 16 bytes at the entry of its init; ours
-  (`tools/init/dtv_start.S`) does not.
+- The shell of the board is read and not typed into: the bench has never sent a byte to the
+  Pi 5's console (Q38), so `ls` and `fork` at the prompt wait for the wire of the serial input.
 - The kernel works around nothing itself: the `isb` after the FP/SIMD enable is still to be
   written in XNU (`patches/0035`); only the bench can validate it.
 - The kernel is given 964 MiB; the upper bank of 3 GiB is not handed over (Q37), and the range
@@ -66,8 +63,9 @@ to autonomous testing: power cycles, the `BOOT_ORDER` write, and risks on the ca
 What ran and where the bench was left is in `HIL_JOURNAL.md`.
 On 2026-12-06 a card of its own was prepared for DarwinTV (a 16 GB card: a FAT32 boot volume
 with the loader and a known-good payload, an empty HFS+ volume for the root; `HIL_JOURNAL.md`,
-the entry of 08:10), to replace the NAS card in the board; which card is in the Pi 5 is read on
-the UART at the start of a session (`DarwinTV loader` against the lines of the NAS OS).
+the entry of 08:10), and it is in the Pi 5 since the morning; the NAS card is out of the board.
+Which card is in the Pi 5 is still read on the UART at the start of a session (`DarwinTV
+loader` against the lines of the NAS OS: the entry of 09:20 shows the boot).
 
 What the night settled, and what stays:
 
@@ -82,15 +80,17 @@ What the night settled, and what stays:
 
 ## Immediate task queue
 
-1. **The board, before the kernel series:** the stack alignment of `tools/init/dtv_start.S` for
-   the exit of process 1 (Q36), as in the init of ios-sweet; the `ram end` of the loader, which
-   runs over a reservation of the firmware (Q39); one more line a boot over TFTP if it persists.
+1. **The loader and the serial input, before the kernel series:** the `ram end` of the loader,
+   which runs over a reservation of the firmware (Q39); what the loader reads of the firmware
+   tree for the cores, PSCI and the UART's interrupt (A0 of `NEXT_TASK.md`); the wire and the
+   typing into the shell (Q38). The stack alignment of process 1 (Q36) is closed.
 2. **Port from the ecosystem** (ADR 0010): the plan of `docs/patches.md` from `0035`, with the
    upstream number beside each patch: the `isb`, the PRNG, driver interrupts, secondary CPUs,
    HFS+, SHA-1 and SHA-384/512, AMFI with entitlements.
 3. **The tvOS root**: copy the files of the APFS system volume into an HFS+ root, with the
-   identity of `AppleTV5,3` in the ADT, following the recipe of ios-sweet.
-4. **The upper bank** (Q37) and **console input** (Q38).
+   identity of `AppleTV5,3` in the ADT, following the recipe of ios-sweet; a short study first
+   (what UniXNU takes from the kernelcache against a root of our own).
+4. **The upper bank** (Q37) and **the storage** (SDHCI, then the root on the card).
 5. **Fact pass:** replace every `C` row of `docs/facts.md` that the board can answer.
 6. **macOS build job in CI:** `.github/workflows/xnu.yml` only applies the series on Linux.
 

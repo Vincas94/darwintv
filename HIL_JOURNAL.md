@@ -4,25 +4,24 @@ Running log of the hardware-in-the-loop bring-up. Newest experiment last.
 Every entry is: commit → symptom (UART) → diagnosis → result. Facts promoted to
 `docs/facts.md` are marked **A** and cite their serial log.
 
-**Latest milestone reached:** none yet on hardware. Off the board, the loader's
-XNU handoff is done and checked under QEMU with the real kernel (commits
-`71ec6ec`, `b92eaaa`, `b864bd2`), the Pi 5 network-boot set with a test stub
-is built, and the `BCM2712` kernel boots under QEMU to a first userland
-process: banner, platform expert, the timer's interrupt (`6b711cd`, `76ee13a`),
-a RAM disk as root and a static program as process 1 (`f6c97f2`, `2ebc641`).
-The bench was handed to the night run on 2026-12-05: the NasPi card is back,
-the `BOOT_ORDER` change and the first boots are its E8.
+**Latest milestone reached:** a root shell on the serial console of the Pi 5 (2026-12-06,
+09:43 Atlantic time): XNU, a FAT RAM disk as root, `launchd`, four test programs and the
+prompt `dtv# ` (the entry of 09:20 below). Before it, the same night and morning: XNU on the
+board for the first time (2026-12-06 04:46, after the EEPROM change and the network boot of
+2026-12-05 23:20), and the DarwinTV card booting by itself (08:10).
 
 **Bench:** see `docs/hardware/test-rig.md`; tools in `hil_tools/` (`README.md`).
+The PiKVM keeps UTC: its file times and logs are four hours ahead of the Atlantic times of
+this journal.
 
 ## State of the DUT
 
 | Item | Value | Since |
 |---|---|---|
-| EEPROM bootloader | `086b83e3`, 2026/05/26 16:01:25, `BUILD_TIMESTAMP=1779807685` | factory/previous owner |
-| EEPROM config | `BOOT_UART=1`, `POWER_OFF_ON_HALT=0`, `BOOT_ORDER=0xf461` | target: `0xf12` |
-| SD card | **removed** by Anthony on 2026-12-05 to protect the NasPi OS | 2026-12-05 |
-| Power | off since 16:32:01, by the plug; no power action until the card is back | 2026-12-05 |
+| EEPROM bootloader | `086b83e3`, 2026/05/26 16:01:25, `BUILD_TIMESTAMP=1779807685`; never to be updated (`rpi-eeprom-update` would flash a newer release) | factory/previous owner |
+| EEPROM config | `BOOT_UART=1`, `POWER_OFF_ON_HALT=0`, `BOOT_ORDER=0xf12` (upper slot; the lower one keeps `0xf461`): network first, then the SD card | 2026-12-05 23:33, the one EEPROM write |
+| SD card | the DarwinTV card (16 GB: FAT32 `BOOT` with the loader at `0x80000` and a known-good payload, empty HFS+ `TVOS`), put in the board by Anthony on 2026-12-06; the NAS card (NasPi) is out of the board | 2026-12-06 |
+| Power | off since 09:43:26, by the plug, `hil-power off --wait-sd 0` | 2026-12-06 |
 
 ## Experiments
 
@@ -519,6 +518,94 @@ What changes for the bench once the card is in the Pi 5:
 - `hil-power off` has no SD OS to shut down: it needs `--wait-sd 0`.
 - With the DHCP + TFTP service uninstalled, the bootloader fails on the network and boots this
   card: the loader banner, then the kernel, then the panic `initproc failed to start` (Q36).
+
+### 2026-12-06, 09:20–09:46 — the shell on the Pi 5 (Q36 closed)
+
+Commit under test `cfbf5a6`, with one change of `tools/init` that is not committed yet at the
+time of the boots. The kernel and the loader are the images of the night: the loader
+`c4f66d4e…` (the one on the card) and the kernel of the fourth step `eb10259b…`; only what
+the first process does at its entry changes.
+
+**Which card is in the board (`logs/uart_20261206-092252.log`, power on at 09:22:44.6).**
+One boot with the service uninstalled, to read the card before touching anything: the network
+attempt fails, then `Read config.txt bytes 675` at boot +51.391 s and `DarwinTV loader` at
++52.652 s: the DarwinTV card. The report of the loader: `reserved 0x3fd233a0+0x37` and
+`ram end: 0x3f800000` (Q39). `Darwin Kernel Version 22.6.0` at +57.920 s, then the panic of
+Q36 at +58.371 s, as at 09:09. Plug off at 09:25:59.
+
+**The cause of Q36, read in the sources.** The exit reason is a signal: `OS_REASON_SIGNAL` is
+2 and the code is 10, SIGBUS. The kernel writes `SCTLR_EL1_DEFAULT` at its start, which sets
+`SA0` and `SA`, the checks of the stack pointer's alignment; a user access relative to a stack
+pointer that is not a multiple of 16 is an SP alignment fault, and `handle_sp_align()` turns it
+into `EXC_BAD_ACCESS`, hence SIGBUS. QEMU makes no such check. And `exec_copyout_strings()`
+leaves `sp` at `argc`, a multiple of eight and no more. So a static executable entered with
+`sp` eight bytes off a multiple of 16 runs until its first SP-relative access, then dies:
+`dtv-init` printed its string constants and died in `putnum()`, on the first byte of its
+stack buffer, which is where its line was cut. ios-sweet had met the same death and the same
+cure (`tools/sweet-init.S` of the local clone).
+
+**The fix.** `tools/init/dtv_start.S`, the entry point, keeps the stack pointer the kernel
+left in a register, aligns `sp` to 16 and reads `argc`, `argv` and `envp` through the saved
+one. `init.c` had an entry point of its own, a C function: it now takes the same entry point
+and provides `main()` and `dtv_exit()`. Under QEMU the change proves nothing (no check
+there): both images, the bare `dtv-init` and the FAT volume, boot as before to `tick 1` and
+`dtv# `.
+
+**The payload of the night with the fix (`logs/uart_20261206-094031.log`, power on at
+09:40:36.8).** `build/xnu-pi5/payload.step5b.bin` (`a1c64890…`, 10,269,552 bytes: the kernel
+of the fourth step and `dtv-init`), over the network:
+
+| Time since power on | Event | Line |
+|---|---|---|
+| +16.41 s | TFTP | `payload.bin` asked for; `TFTP: complete 10269552` at +19.37 s: 2.96 s, 3.47 MB/s |
+| +21.562 s | loader | `DarwinTV loader`; `ram end: 0x3f400000` |
+| +26.948 s | XNU | `Darwin Kernel Version 22.6.0` |
+| +27.10 s | process 1 | `dtv-init: process 1 is running, pid 1, from the RAM disk behind /sbin/launchd` |
+| +27.30 s | ticks | `dtv-init: tick 1`, then one every 2.003 s to `tick 12` at the end of the capture |
+
+The same kernel, the same loader and the same program as at 04:46, and the line that was cut
+comes whole: Q36 is closed.
+
+**The FAT root (`logs/uart_20261206-094209.log`, power on at 09:42:21.0).**
+`build/xnu-pi5/payload.step5.bin` (`974110b7…`, 27,014,000 bytes: the same kernel and
+`tools/init/rootfs.img` `ae7a8ece…`, 16 MiB):
+
+| Time since power on | Event | Line |
+|---|---|---|
+| +16.39 s | TFTP | `payload.bin`: `TFTP: complete 27014000` at +24.19 s: 7.80 s, 3.46 MB/s |
+| +26.465 s | loader | `DarwinTV loader` |
+| +40.055 s | XNU | `Darwin Kernel Version 22.6.0` |
+| +40.317 s | process 1 | `launchd: process 1, pid 1; 4 programs` |
+| +40.32 s | the programs | `dtv-fork`: 5 children with their numbers; `dtv-echo`: `argc 3`, `argv[2] = second program`, `envp[0] = DTV=from-exec`; `dtv-pipe`: `read "ping"`, `ok`; `dtv-pthread`: 3 threads, `0 of 3 threads failed` |
+| +40.39 s | launchd | `launchd: 0 of 4 programs failed; adopting what is left`; `the shell is pid 13` |
+| +40.6 s | the shell | `dtv# ` |
+
+So fork, exec with its arguments and its environment, a pipe and threads run on the board,
+and the shell waits on the serial console. The prompt has no end of line: it reached the
+capture with its last flush, 13 s later. `ram end: 0x3f400000` (Q39), `mem 0x3c400000`: the
+kernel still has 964 MiB. Plug off at 09:43:26, `hil-power off --wait-sd 0`.
+
+**Two measurements aside.**
+
+- The kernel goes from its banner to process 1 in 0.15 s (bare `dtv-init`) or 0.26 s (the FAT
+  volume) on the board, as under QEMU. What makes the boot long is before and around it: 16 s
+  for the firmware to reach the network, 5.4 s in the loader for 10 MB and 13.6 s for 27 MB.
+- The loader validates the payload with a CRC32 computed byte by byte with the caches off
+  (`payload_crc()`, `bootloader/src/payload.c`): about 0.48 s per MB, which is that difference.
+  A table by four bits or a slice-by-8 would cut it; no payload of the plan needs it before
+  the kernel carries HFS+ and the crypto code.
+
+**Not done on the board:** nothing was typed into the shell (Q38: the wire from the adapter's
+TX to the RX pin of the Pi 5 is not connected, as far as the harness shows), and the loader
+still hands XNU the 55 bytes the firmware reserved (Q39).
+
+**The bench as it was left (09:46).**
+
+- Plug off (alias and MAC verified).
+- `/srv/tftp` on the PiKVM is empty: the first real run of `hil-deploy --empty` removed the
+  three sets it held (the stale files of 2026-12-05 21:17, which the PiKVM's clock shows as
+  01:17, and the two of this entry).
+- `darwintv-netboot.service`: inactive, not found (uninstalled by `hil setup --uninstall`).
 
 ## Dead ends (do not retry)
 

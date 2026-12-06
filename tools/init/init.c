@@ -97,17 +97,33 @@ putnum(int fd, long value)
 	}
 }
 
-/* The entry point: C names take one underscore on Darwin, so this is _start, the
- * symbol the linker is told to start with (LC_UNIXTHREAD). */
+/* dtv_exit: what the entry point calls with what main() returns.  The call is
+ * made until the kernel takes it. */
 void
-start(void);
+dtv_exit(long code) __attribute__((noreturn));
 
 void
-start(void)
+dtv_exit(long code)
+{
+	long err;
+
+	for (;;) {
+		(void)scall(SYS_EXIT, code, 0, 0, &err);
+	}
+}
+
+/* main: what the entry point of dtv_start.S calls.  The stack it starts with is
+ * aligned there; this program takes no argument and reads none of the three. */
+int
+main(int argc, char **argv, char **envp)
 {
 	long err;
 	long fd;
 	long tick = 0;
+
+	(void)argc;
+	(void)argv;
+	(void)envp;
 
 	fd = scall(SYS_OPEN, (long)"/dev/console", O_WRONLY, 0, &err);
 	if (fd < 0) {

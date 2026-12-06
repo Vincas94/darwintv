@@ -12,9 +12,10 @@
 # linker signs it ad hoc (it does not by itself for a static executable without
 # libSystem).
 #
-# init.c is alone with its own entry point: it is the RAM disk of a payload that
-# has no file system (tools/payload pack --ramdisk tools/init/dtv-init).  The
-# others share dtv.c and the entry point of dtv_start.S, and live on a FAT image.
+# init.c is alone, with the entry point of dtv_start.S and without dtv.c: it is
+# the RAM disk of a payload that has no file system (tools/payload pack --ramdisk
+# tools/init/dtv-init).  The others share dtv.c and the same entry point, and
+# live on a FAT image.
 
 SDKVERSION ?= $(shell xcrun -sdk iphoneos -show-sdk-version)
 SDKROOT ?= $(shell xcrun -sdk iphoneos -show-sdk-path)
@@ -25,8 +26,8 @@ CFLAGS = -target arm64-apple-ios$(SDKVERSION) -isysroot $(SDKROOT) -O2 -Wall -We
 LDFLAGS = -nostdlib -static -Wl,-adhoc_codesign -Wl,-map,$@.map
 
 # The first target is the one `make` builds here: the RAM disk of the bare payload.
-dtv-init: init.c
-	$(CC) $(CFLAGS) -Wl,-e,_start $(LDFLAGS) -o $@ $<
+dtv-init: init.c dtv_start.S
+	$(CC) $(CFLAGS) -Wl,-e,_start $(LDFLAGS) -o $@ $^
 
 # The programs of the image: each its own source, the runtime of dtv.c, the entry
 # point of dtv_start.S.

@@ -19,15 +19,17 @@ breaking the project.
 ## Current state in one paragraph
 
 XNU `xnu-8796.141.3` plus `patches/0001`–`0034` builds with Xcode alone, as the `BCM2712`
-configuration of the Raspberry Pi 5 (`scripts/build-xnu.sh`), and it **boots on a real Pi 5**
-since 2026-12-06 04:46: through our loader, fetched over the network from the PiKVM, it prints
-its banner at boot +27 s, takes its timer interrupt through a GICv2 driver, registers its
-platform expert, mounts a RAM disk as root and starts a first process, which prints one line
-and exits with a reason that is not decoded (Q36); the kernel then panics (`initproc failed to
-start`). Under QEMU `virt` the same kernel runs a whole test userland to a root shell at boot
-+0.55 s (fork, exec, a pipe, threads, input through the boot argument `serial=3`). The kernel
-has one CPU, the timer's interrupt alone, no PRNG, 964 MiB of the board's 4 GB, and no driver
-for the SD card, HFS+, the display, HID or RP1. No tvOS root exists; the IPSW of tvOS 16.6 is on
+configuration of the Raspberry Pi 5 (`scripts/build-xnu.sh`), and it **boots on a real Pi 5 to
+a root shell** since 2026-12-06 09:43: through our loader, fetched over the network from the
+PiKVM, it prints its banner, takes its timer interrupt through a GICv2 driver, registers its
+platform expert, mounts a FAT RAM disk as root, and its `launchd` runs four test programs
+(fork, exec, a pipe, threads) before the shell `dtv# `. The first boot (04:46) died there: the
+kernel hands a static executable a stack pointer aligned to eight bytes and checks its
+alignment to sixteen (Q36, closed: the entry point of `tools/init` aligns it). Under QEMU
+`virt` the same kernel runs the same image to the prompt at boot +0.55 s. The kernel has one
+CPU, the timer's interrupt alone, no PRNG, 964 MiB of the board's 4 GB, and no driver for the
+SD card, HFS+, the display, HID or RP1; nothing has been typed into the shell of the board
+(Q38). No tvOS root exists; the IPSW of tvOS 16.6 is on
 the bench Mac (outside the repository, never committed), verified and inventoried
 (`docs/ipsw.md`): its system
 volume is APFS, so its files are to be copied into an HFS+ root of our own. The kernel series
@@ -62,16 +64,17 @@ patches on the same tag, under MIT, that run Apple's iOS to its home screen on a
 
 ## The bench
 
-The bench is a Pi 5 whose SD card holds the owner's NAS OS, a PiKVM that serves DHCP and TFTP
-and captures the UART and the HDMI, and one smart plug. `hil_tools/README.md` is the reference;
-`HIL_JOURNAL.md` holds every run. What an agent must know before the first command:
+The bench is a Pi 5 (the DarwinTV card in its slot since 2026-12-06; the owner's NAS card,
+NasPi, is out of the board), a PiKVM that serves DHCP and TFTP and captures the UART and the
+HDMI, and one smart plug. `hil_tools/README.md` is the reference; `HIL_JOURNAL.md` holds every
+run. What an agent must know before the first command:
 
 - Everything that identifies the bench is in the gitignored `hil_tools/hil.env`. Never edit the
   user's `~/.ssh/config` or `~/.ssh/known_hosts`.
 - The EEPROM tries the network first: whatever the PiKVM's TFTP root serves as `kernel8.img`
-  replaces the NAS boot. So a run starts with `./hil_tools/hil setup` and ends with the TFTP
-  root emptied of `kernel8.img` and armstubs, `./hil_tools/hil setup --uninstall`, and the plug
-  off (`./hil_tools/hil-power off`).
+  replaces the card's boot. So a run starts with `./hil_tools/hil setup` and ends with the TFTP
+  root emptied (`./hil_tools/hil-deploy --empty`: no `kernel8.img`, no armstub),
+  `./hil_tools/hil setup --uninstall`, and the plug off (`./hil_tools/hil-power off --wait-sd 0`).
 - `hil-uart` is started at least 4 s before the plug is acted on; `hil-power cycle` keeps the
   plug off for at least 3 s; `hil-power off` shuts the NAS OS down over SSH first, and needs
   `--wait-sd 0` when a DarwinTV image is running.
