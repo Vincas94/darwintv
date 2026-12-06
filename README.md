@@ -32,11 +32,20 @@
 
 DarwinTV is an independent, reproducible bring-up of Apple's open-source **XNU** kernel on the
 **Raspberry Pi 5** (BCM2712, 4× Cortex-A76), with the **tvOS 16 userland** as the eventual
-payload. It is the natural next step after:
+payload. Its own ground is tvOS, the Pi 5 and a bench that measures a real board; for the kernel
+it builds on what these projects already solved
+([the survey of 2026-12-06](docs/research/2026-12-06-comparable-projects.md),
+[ADR 0010](docs/decisions/0010-port-from-the-ecosystem.md)):
 
-- [`ios-sweet`](https://github.com/dipa-studio/ios-sweet) — iOS 16 on a Redmi Note 10 Pro,
-- [HakiOS](https://github.com/oosexgang/hakios-xnu-kernel) — XNU on a POCO X5 Pro,
-- [`xnu-on-pi`](https://github.com/tansanrao/xnu-on-pi) — XNU on a Raspberry Pi 4, with a newer BCM2712 branch.
+- [`ios-sweet`](https://github.com/dipa-studio/ios-sweet) — Apple's unmodified iOS 16.7.16 to the
+  home screen of a Redmi Note 10 Pro, on the same XNU tag as here (MIT): the kernel patches that
+  are ported here were written there,
+- [HakiOS](https://github.com/oosexgang/hakios-xnu-kernel) — a Linux-like XNU tree that runs iOS
+  and Darwin 26/27 on Qualcomm phones,
+- [`xnu-on-pi`](https://github.com/tansanrao/xnu-on-pi) — XNU on the Raspberry Pi 4 and the Pi 5,
+  with a userland of its own,
+- [UniXNU](https://github.com/UniXNU/UniXNU) — iOS and macOS through UEFI on Qualcomm devices; a
+  Pi 4 port has begun.
 
 ## What this is not
 

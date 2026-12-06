@@ -72,6 +72,10 @@ nav:
       - XNU 8796 boot contract (2026-12-05): research/2026-12-05-xnu-8796-boot-contract.md
       - xnu-on-pi reference (2026-12-05): research/2026-12-05-xnu-on-pi-reference.md
       - Pi 5 storage, PCIe and RP1 (2026-12-06): research/2026-12-06-pi5-storage-pcie-rp1.md
+      - The other ports of XNU (2026-12-06): research/2026-12-06-comparable-projects.md
+      - ios-sweet notes (2026-12-06): research/2026-12-06-ios-sweet-notes.md
+      - xnu-on-pi on the Pi 5 (2026-12-06): research/2026-12-06-xnu-on-pi-pi5-notes.md
+      - HakiOS, UniXNU and the Pi 4 ports (2026-12-06): research/2026-12-06-hakios-unixnu-notes.md
   - Decisions:
       - Index: decisions/README.md
       - "0001 — Fresh repository": decisions/0001-fresh-repo.md
@@ -83,4 +87,5 @@ nav:
       - "0007 — Test strategy": decisions/0007-test-strategy.md
       - "0008 — Ethernet-first": decisions/0008-ethernet-first.md
       - "0009 — BCM2712 backport": decisions/0009-bcm2712-backport.md
+      - "0010 — Port from the ecosystem": decisions/0010-port-from-the-ecosystem.md
   - Contributing: contributing.md

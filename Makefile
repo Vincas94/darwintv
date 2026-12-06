@@ -5,7 +5,7 @@ BOARD ?= pi5
 XNU_VERSION ?= xnu-8796.141.3
 KERNEL ?= build/kernel.development.bcm2712
 
-.PHONY: help bootstrap check lint test fmt docs loader qemu testpayload xnu-fetch xnu-patches fetch-dtb netboot publish-netboot payload hw-smoke clean
+.PHONY: help bootstrap check lint test fmt docs loader qemu testpayload xnu-fetch xnu-patches fetch-dtb refs netboot publish-netboot payload hw-smoke clean
 
 help:
 	@echo "DarwinTV"
@@ -63,6 +63,9 @@ xnu-patches:
 
 fetch-dtb:
 	./scripts/fetch-dtb.sh
+
+refs:
+	./scripts/fetch-refs.sh
 
 payload:
 	./scripts/mkpayload.sh $(KERNEL)

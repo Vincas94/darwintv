@@ -11,44 +11,74 @@ breaking the project.
 4. `AGENTS.md` — hard rules.
 5. `ARCHITECTURE.md` and `docs/boot-flow.md`.
 6. `docs/patches.md` — the kernel plan.
-7. `docs/hardware/test-rig.md` — fill in the actual hardware.
+7. [The other ports of XNU](research/2026-12-06-comparable-projects.md) and
+   [ADR 0010](decisions/0010-port-from-the-ecosystem.md) — what is ported and what is written
+   again.
+8. `docs/hardware/test-rig.md` — fill in the actual hardware.
 
 ## Current state in one paragraph
 
-The host tools, docs, CI, and a freestanding loader exist. On a real board the loader checks its
-runtime address, saves the firmware DTB pointer, prints `CNTFRQ_EL0`, installs exception
-vectors, sets `VPIDR_EL2`/`VMPIDR_EL2`, drops to EL1, reads the firmware device tree
-(`/memory`, `/reserved-memory`, `/chosen`), validates the payload, copies its segments, patches
-the ADT, builds `boot_args` and jumps to the entry with `x0` = physical `boot_args`. All of that
-is checked under QEMU with a test stub; none of it has run on a Pi 5 yet. Apple's tag ships a
-BCM2837 port; the newer `xnu-on-pi` branch is a BCM2712 backport reference (ADR 0009, one
-kernel generation ahead of the pin).
-`xnu-8796.141.3` plus `patches/0001`–`0030` builds with Xcode alone, no KDK (`scripts/build-xnu.sh`,
-about 1.5 min), as the `BCM2712` configuration of the Raspberry Pi 5. Under QEMU `virt` that kernel
-boots through the loader, prints its banner, has a platform expert, takes its timer interrupt
-through a GICv2 driver, mounts a RAM disk as root and runs a static program as process 1. Not
-done: IOKit matching, which never completes (two waits of 30 s per boot); a root with more than
-one file; console input; interrupts for drivers; secondary CPUs; and the kernel's random numbers
-come from the early generator for good. `STATUS.md` and `HIL_JOURNAL.md` say where the bench and
-the port stand. The immediate work is step 4 of the port (`patches/0031` onward): IOKit matching,
-a file system with many files on the RAM disk, console input and a static shell under QEMU; the
-first boots on the Pi 5 are recorded in the journal.
+XNU `xnu-8796.141.3` plus `patches/0001`–`0034` builds with Xcode alone, as the `BCM2712`
+configuration of the Raspberry Pi 5 (`scripts/build-xnu.sh`), and it **boots on a real Pi 5**
+since 2026-12-06 04:46: through our loader, fetched over the network from the PiKVM, it prints
+its banner at boot +27 s, takes its timer interrupt through a GICv2 driver, registers its
+platform expert, mounts a RAM disk as root and starts a first process, which prints one line
+and exits with a reason that is not decoded (Q36); the kernel then panics (`initproc failed to
+start`). Under QEMU `virt` the same kernel runs a whole test userland to a root shell at boot
++0.55 s (fork, exec, a pipe, threads, input through the boot argument `serial=3`). The kernel
+has one CPU, the timer's interrupt alone, no PRNG, 964 MiB of the board's 4 GB, and no driver
+for the SD card, HFS+, the display, HID or RP1. No tvOS root exists; the IPSW of tvOS 16.6 is on
+the bench Mac (outside the repository, never committed), verified and inventoried
+(`docs/ipsw.md`): its system
+volume is APFS, so its files are to be copied into an HFS+ root of our own. The kernel series
+was derived one panic at a time, and a survey of 2026-12-06 found that `ios-sweet` has 81
+patches on the same tag, under MIT, that run Apple's iOS to its home screen on a phone: from
+`0035`, its patches are ported instead of being derived again (ADR 0010). The three notes of
+2026-12-06 under `docs/research/` say what to take from each port, and `make refs` clones them.
 
 ## Hard rules (short version)
 
 - **Never commit Apple binaries.** No IPSW, DMG, kernelcache, IM4P payload, device tree, userland,
-  keys or certificates.
-- **No activation/DRM circumvention.**
+  keys or certificates. The IPSW and what is extracted from it stay outside the repository: a test
+  refuses any `.ipsw`, `.dmg` or `.im4p` file under its root, ignored or not.
+- **No activation/DRM circumvention**, and nothing in this repository talks to Apple's servers.
 - **Do not invent facts.** Every address, clock, IRQ or register claim needs a row in
   `docs/facts.md` with a source and confidence.
+- **Copy no code without a licence** (ADR 0010). `ios-sweet` (MIT) and
+  `Inokinoki/xnu-bcm2711-hackintosh` (Apache-2.0, on our tag) are ported with their notice and
+  their upstream number; `xnu-on-pi` declares no licence, so it is
+  read and written again, and so are HakiOS (MIT, and APSL-2.0 for its kernel parts) and UniXNU
+  (BSD-2-Clause-Patent). What their code says of the Pi 5 is a lead at confidence `C` until the
+  device tree, a datasheet or a serial log confirms it.
 - **Do not run destructive hardware commands.** No `dd` to a device, no EEPROM writes, no
-  repartitioning without an explicit human confirmation.
+  repartitioning without an explicit human confirmation. The one EEPROM write of the project was
+  made on 2026-12-05; never run `rpi-eeprom-update` on the Pi 5 of the bench.
 - **QEMU before hardware.** If a change cannot be tested under QEMU, say exactly what hardware
   test is required.
 - **Kernel changes go in `patches/`**, one logical change per patch, exported with
   `git format-patch`.
 - **Do not change the XNU pin** (`xnu-8796.141.3`) without an ADR.
 - **Do not add a dependency** without updating `pyproject.toml`, `scripts/bootstrap.sh`, and CI.
+
+## The bench
+
+The bench is a Pi 5 whose SD card holds the owner's NAS OS, a PiKVM that serves DHCP and TFTP
+and captures the UART and the HDMI, and one smart plug. `hil_tools/README.md` is the reference;
+`HIL_JOURNAL.md` holds every run. What an agent must know before the first command:
+
+- Everything that identifies the bench is in the gitignored `hil_tools/hil.env`. Never edit the
+  user's `~/.ssh/config` or `~/.ssh/known_hosts`.
+- The EEPROM tries the network first: whatever the PiKVM's TFTP root serves as `kernel8.img`
+  replaces the NAS boot. So a run starts with `./hil_tools/hil setup` and ends with the TFTP
+  root emptied of `kernel8.img` and armstubs, `./hil_tools/hil setup --uninstall`, and the plug
+  off (`./hil_tools/hil-power off`).
+- `hil-uart` is started at least 4 s before the plug is acted on; `hil-power cycle` keeps the
+  plug off for at least 3 s; `hil-power off` shuts the NAS OS down over SSH first, and needs
+  `--wait-sd 0` when a DarwinTV image is running.
+- `./hil_tools/hil-deploy` with no argument deploys `build/netboot/darwintv`: always name the
+  set (`./hil_tools/hil-deploy --help`).
+- The loader is built at `0x80000` for the stock path of the firmware
+  (`make -C bootloader BOARD=pi5 LOAD_ADDR=0x00080000 BUILD_NAME=pi5-0x80000`).
 
 ## Definition of done
 
@@ -69,24 +99,28 @@ For a fact/research change:
 
 1. Check `docs/facts.md` first.
 2. Check `docs/open-questions.md` — someone may have tried it.
-3. Prefer a primary source: DTS line, datasheet, XNU source, measured serial log, inspected file.
-4. If you cannot answer, add/keep it in `docs/open-questions.md` with a concrete test. Do not
+3. Check the notes under `docs/research/`: another port may have solved it.
+4. Prefer a primary source: DTS line, datasheet, XNU source, measured serial log, inspected file.
+5. If you cannot answer, add/keep it in `docs/open-questions.md` with a concrete test. Do not
    invent a number to "unblock" yourself.
-5. If a source contradicts a fact, fix the fact and note the contradiction in the commit.
+6. If a source contradicts a fact, fix the fact and note the contradiction in the commit.
 
 ## Where to write
 
-- New research: `docs/research/YYYY-MM-DD-short-title.md`.
+- New research: `docs/research/YYYY-MM-DD-short-title.md`, and a line in the navigation of
+  `mkdocs.yml`.
 - New fact: `docs/facts.md`.
 - New unknown: `docs/open-questions.md`.
 - New decision: `docs/decisions/NNNN-title.md` and the index.
 - New hardware detail: `docs/hardware/pi5.md` + `docs/facts.md`.
+- A run on the bench: `HIL_JOURNAL.md`.
 
 ## Testing protocol
 
-- L0: `pytest`, `ruff`, `shellcheck`, `clang-format`, `mkdocs --strict`.
-- L1: QEMU `raspi4b` for GIC/PL011/timer; `qemu-virt` for generic ARM64.
-- L2: Pi 5 smoke via TFTP/FAT, serial marker, power cycle.
+- L0: `pytest`, `ruff`, `shellcheck`, `clang-format`, `mkdocs --strict` (`make check`).
+- L1: QEMU `virt` with the `BCM2712` kernel: the shell of `tools/init/rootfs.img` is the
+  regression test of the kernel (`docs/building-xnu.md`).
+- L2: Pi 5 over TFTP, UART capture, power cycle (`docs/network-boot.md`).
 - L3: driver-specific hardware runs, batched, with logs.
 - L4: full tvOS `PineBoard`, milestone only.
 
@@ -103,3 +137,5 @@ See `docs/testing.md` for the exact commands.
 
 Record the question in `docs/open-questions.md`, state what you tried, and leave the repo in a
 building state. A precise unknown is more useful than a confident guess.
+After five boots that fail on the same panic or the same hang, stop patching blind: compare
+with the Linux sources of the Pi 5 and with the reference ports, instrument, and write it down.

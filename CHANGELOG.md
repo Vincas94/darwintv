@@ -7,6 +7,47 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+Branch `hil/pi5-bringup`, 2026-12-06:
+
+### Added
+
+- XNU boots on a real Pi 5 (04:46 Atlantic time): through the loader over the network, the kernel
+  prints its banner at boot +27 s, registers its platform expert, mounts a RAM disk as root and
+  starts a first process, which exits with a reason that is not decoded (Q36).
+  `HIL_JOURNAL.md` has the entry of the night (the EEPROM change, the network boot, nine boots
+  without a line from the kernel, the first XNU boot) and `docs/facts.md` fourteen rows measured
+  on the board: the timer at 54 MHz, `CTR_EL0`, the ID registers, the memory banks, the GIC, the
+  load address `0x80000`, the PXE option, the boot timings.
+- BCM2712 port, fourth step (`patches/0031`–`0034`): IOKit matching completes, the platform
+  expert registers itself, MD5 and Apple's msdosfs are built into the kernel.
+- `tools/init`: a userland of our own for the RAM disk (`launchd`, a shell, test programs, a
+  runtime on raw syscalls) and `tools/init/rootfs.img`, a FAT volume. Under QEMU the kernel boots
+  to the prompt `dtv#` at boot +0.55 s; console input is the boot argument `serial=3`.
+- [The survey of the other ports of XNU](docs/research/2026-12-06-comparable-projects.md) and
+  three notes (ios-sweet; xnu-on-pi on the Pi 5; HakiOS, UniXNU and the Pi 4 ports): what each
+  solved, under which licence, and what DarwinTV takes.
+- `NEXT_TASK.md`: the prompt that resumes the work in a new task, with the state of the
+  board, the rules of the bench and the order of the steps.
+- `make refs` (`scripts/fetch-refs.sh`): clones the seven reference repositories into
+  `third_party/refs/` (ignored), at the commits the notes were written from.
+- ADR 0010: the patches of `ios-sweet` (MIT) are ported from `0035` instead of being derived
+  again; a source without a licence is read and written again. It supersedes point 4 of ADR 0001.
+- The IPSW of tvOS 16.6 is on the bench Mac (`../darwintv-apple/`, outside the repository), with its SHA-256 equal to the
+  published one. `docs/ipsw.md` tells how to mount its system volume read-only on a Mac, what the
+  volume holds, and what the records of `DeviceTree.j42dap.im4p` say of the identity of the
+  board (`J42d`, `J42dAP`, `AppleTV5,3`).
+
+### Changed
+
+- `STATUS.md` and `docs/ai-handoff.md` describe the bench after the night: the EEPROM tries the
+  network first, the loader runs at `0x80000`, the NAS OS boots again when nothing is served.
+- `docs/patches.md`: the fourth step is applied and the board series is planned from `0035`,
+  starting with the `isb` the kernel still lacks after its FP/SIMD enable.
+- `hil eeprom check` reads the installed bootloader release, and the dnsmasq template carries the
+  PXE option the EEPROM bootloader needs to send its `REQUEST`.
+- The research note on storage: the PERSTB mask of the Pi 5 is `0x4`, and a 0 in a direction bit
+  of the AON GPIO block means output.
+
 Branch `hil/pi5-bringup`, 2026-12-05:
 
 ### Added

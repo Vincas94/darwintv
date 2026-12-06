@@ -151,21 +151,32 @@ at 0.41 s. Console input is no longer a patch: it is the boot argument `serial=3
 
 ## Board series (planned, from 0035)
 
-| # | Patch | Depends on | Purpose |
-|---|---|---|---|
-| 0035 | a context synchronization event after the FP/SIMD enable | — | `osfmk/arm64/start.s` writes `CPACR_EL1` and goes on; the Cortex-A76 of the bench did not apply the write before the next instruction, and the kernel printed nothing in nine boots. Cannot be validated under QEMU, which applies the write at once: the bench decides |
-| 0036 | a PRNG of the kernel's own | 0020 | The early DRBG is the permanent generator since 0020, and `random_cpu_init()` panics on a secondary CPU while no PRNG is installed |
-| 0037 | Interrupts for drivers | 0021 | An `IOInterruptController` over the same GIC: SPIs for the UART, SDHCI, display; the choice ADR 0009 defers |
-| 0038 | Secondary CPUs | 0036, 0037 | An `IOCPU` for BCM2712 (the kernel links the generic ones of `IOCPU.cpp`), PSCI `CPU_ON`, IPIs; `cpus=` above 1 |
-| 0039 | SHA-1 and SHA-384/512 without the crypto module | 0026, 0033 | `corecrypto_sha1.c` and `corecrypto_sha2.c` still read the table the module never registers |
-| 0040 | Apple's user-side libpthread | 0022 | Threads were exercised through the kernel's ABI alone; Apple's libpthread needs headers the public SDK lacks |
-| 0041 | a writable root | 0034 | The RAM-disk root is read-only and FAT gives every file one mode |
-| 0042 | entropy from the board | 0036 | A PRNG fed by the board, in place of the seed the loader builds |
-| 0043 | SDHCI | 0037 | microSD block device; no QEMU model, hardware only |
-| 0044 | HFS+ | 0043 | tvOS root mount; `bsd/hfs` is not in the published tree |
-| 0045 | launchd and the shared cache | 0034, 0036 | Apple's userland from a tvOS IPSW: needs entitlements, which 0029 refuses |
-| 0046 | Display | 0045 | `MiniIOSurface`, `MiniIOMobileFramebuffer` (adapted) |
-| 0047 | HID | 0046 | `IOHIDFamily` + UART-injected events |
+| # | Patch | Depends on | Purpose | Ported from |
+|---|---|---|---|---|
+| 0035 | a context synchronization event after the FP/SIMD enable | — | `osfmk/arm64/start.s` writes `CPACR_EL1` and goes on; the Cortex-A76 of the bench did not apply the write before the next instruction, and the kernel printed nothing in nine boots. Cannot be validated under QEMU, which applies the write at once: the bench decides | — (xnu-on-pi enables FP/SIMD in its own loader too, `loader/start.S`, and has no kernel-side fix) |
+| 0036 | a PRNG of the kernel's own | 0020 | The early DRBG is the permanent generator since 0020, and `random_cpu_init()` panics on a secondary CPU while no PRNG is installed | ios-sweet 0014; Inokinoki 0021  |
+| 0037 | Interrupts for drivers | 0021 | An `IOInterruptController` over the same GIC: SPIs for the UART, SDHCI, display; the choice ADR 0009 defers | Inokinoki 0040 (`BCM2711GIC.cpp`); xnu-on-pi, read: keep the timer and the IPIs in the pexpert handler, add the receive interrupt of the PL011, never write `GICD_IGROUPR` |
+| 0038 | Secondary CPUs | 0036, 0037 | An `IOCPU` for BCM2712 (the kernel links the generic ones of `IOCPU.cpp`), PSCI `CPU_ON`, IPIs; `cpus=` above 1 | ios-sweet 0018, 0065, 0078; Inokinoki 0023 (the boot CPU as an `IOCPU`); xnu-on-pi, read: PSCI `CPU_ON` through a trampoline of the loader, the boot CPU registered first |
+| 0039 | SHA-1 and SHA-384/512 without the crypto module | 0026, 0033 | `corecrypto_sha1.c` and `corecrypto_sha2.c` still read the table the module never registers | ios-sweet 0032, 0033; Inokinoki 0028, 0029  |
+| 0040 | Apple's user-side libpthread | 0022 | Threads were exercised through the kernel's ABI alone; Apple's libpthread needs headers the public SDK lacks | ios-sweet 0019  |
+| 0041 | a writable root | 0034 | The RAM-disk root is read-only and FAT gives every file one mode | ios-sweet 0029 (unsealed root), 0031 (`rootrw=1`), 0052 (atomic renames) |
+| 0042 | entropy from the board | 0036 | A PRNG fed by the board, in place of the seed the loader builds | xnu-on-pi `b80a4ff`, read: the RNG200 protocol, an `entropy-source` node and the kernel reader |
+| 0043 | SDHCI | 0037 | microSD block device; no QEMU model, hardware only | Inokinoki 0038 (`bcm2837_sd.c`: the controller of the Pi 3 and 4, not the Pi 5's)  |
+| 0044 | HFS+ | 0043 | tvOS root mount; `bsd/hfs` is not in the published tree | ios-sweet 0026; Inokinoki 0035  |
+| 0045 | launchd and the shared cache | 0034, 0036, 0044, 0048, 0049 | Apple's userland from a tvOS IPSW, on the HFS+ root of 0044, with the entitlements of 0048 and the policy of 0049 first | ios-sweet 0029, 0031, 0052 for the root; 0059 and 0061 for the identity and the display size |
+| 0046 | Display | 0045 | `MiniIOSurface`, `MiniIOMobileFramebuffer` (adapted) | ios-sweet 0046, 0056; Inokinoki 0047 to 0049  |
+| 0047 | HID | 0046 | `IOHIDFamily` + UART-injected events | ios-sweet 0058  |
+| 0048 | AMFI with entitlements, and AppleKeyStore | 0029 | ios-sweet 0035, 0036 and 0038 replace our 0029, which refuses every entitlement: Apple's launchd needs some | ios-sweet 0035, 0036, 0038, 0040, 0045 (AppleKeyStore and watchdog stand-ins) |
+| 0049 | a sandbox policy | 0048 | Apple's userland expects one where our kernel has none | ios-sweet 0050, 0064 (the permissive policy and `PRIV_WORK_INTERVAL`) |
+| 0050 | the upper bank of memory | — | Q37: the kernel has 964 MiB of the board's 4 GB; how xnu-on-pi describes the banks of a Pi 5 is read, then written | — (xnu-on-pi gives its kernel one contiguous range too: the upper bank is not managed there either) |
+| 0051 | crash reports with a reason | 0045 | Apple's daemons die with a reason that the serial line must show: the bench has no other channel | ios-sweet 0043, 0044, 0066 |
+| 0052 | AES without the crypto module | — | `g_crypto_funcs` is still NULL on ours; their kernel died in `tcp_init` and on `lo0` without it | ios-sweet 0020 |
+| 0053 | a clean restart | 0019 | `PSCI_SYSTEM_RESET` in the `haltRestart` of our expert: the only restart path the reference has for BCM2712, and a clean reboot for the bench | xnu-on-pi, read |
+
+The column "Ported from" names the patch of `ios-sweet` (MIT) or of `Inokinoki/xnu-bcm2711-hackintosh"`
+(Apache-2.0, on our tag) that answers the row, or what is read in `xnu-on-pi` and written again
+([ADR 0010](decisions/0010-port-from-the-ecosystem.md)); `—` means that none was found.
+The notes of 2026-12-06 under `docs/research/` describe each one.
 
 Console input is not in the table: the boot argument `serial=3` starts the kernel's own reader of
 the UART (`docs/facts.md`, "Console input on BCM2712").

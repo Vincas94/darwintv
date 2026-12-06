@@ -1,0 +1,194 @@
+# Mission DarwinTV, tâche 2 : de « XNU démarre sur le Pi 5 » à tvOS
+
+À coller telle quelle dans une nouvelle tâche Zcode, dans le dépôt `/Users/anthony/dev/darwinTV`.
+Écrit le 2026-12-06, après la première nuit sur le banc et l'enquête sur les autres portages.
+
+---
+
+MISSION : FAIRE TOURNER tvOS 16.6 (PineBoard) SUR UN RASPBERRY PI 5, À PARTIR DE L'ÉTAT ACTUEL
+DE DARWINTV, AVEC LE BANC HIL EXISTANT ET EN RÉUTILISANT CE QUE LES AUTRES PORTAGES ONT DÉJÀ RÉSOLU.
+
+Tu travailles dans `/Users/anthony/dev/darwinTV` (branche `hil/pi5-bringup`), sur le Mac du banc.
+Tu me parles en français ; le code, les commits et la documentation du dépôt restent en anglais.
+
+## 1. Lis d'abord, dans cet ordre
+
+1. `AGENTS.md` (règles du dépôt), puis `STATUS.md` et `docs/ai-handoff.md` : l'état réel.
+2. `docs/facts.md` et `docs/open-questions.md`.
+3. `docs/patches.md` : les 34 correctifs appliqués et le plan à partir de `0035`.
+4. `docs/research/2026-12-06-comparable-projects.md`, puis les trois notes du même jour
+   (`…-ios-sweet-notes.md`, `…-xnu-on-pi-pi5-notes.md`, `…-hakios-unixnu-notes.md`).
+5. `docs/decisions/0010-port-from-the-ecosystem.md` : la décision qui change la méthode.
+6. `docs/ipsw.md` et `HIL_JOURNAL.md` (l'entrée du 2026-12-05, 23:20).
+7. `hil_tools/README.md` avant la première commande sur le banc.
+
+## 2. Point de départ (vérifie-le avec `git log` et `make check`, ne le récite pas)
+
+- Branche `hil/pi5-bringup`, une quarantaine de commits au-dessus de `Vincas94/darwintv`
+  (`main` = `625d968`).
+  Rien n'a été poussé : je n'ai pas encore créé de fork `elkir0/darwintv`. Ne pousse nulle part
+  sans que je te donne un dépôt, et jamais vers `Vincas94/darwintv`.
+- Noyau : `xnu-8796.141.3` + `patches/0001`–`0034`, construit sans KDK par `scripts/build-xnu.sh`
+  (`MACHINE_CONFIGS=BCM2712`, pages de 16 Kio, GICv2). Sous QEMU `virt` il démarre jusqu'à un shell
+  racine en 0,55 s (`tools/init/rootfs.img`). **Sur le vrai Pi 5 il démarre depuis le 2026-12-06
+  04:46** (boot réseau TFTP, chargeur à `0x80000`, FP/SIMD activés par le chargeur) : bannière à
+  +27 s, expert de plateforme, racine sur disque RAM, puis le processus 1 affiche une ligne et
+  sort (`exit reason namespace 2 subcode 0xa`, non décodé : question Q36) → panic
+  `initproc failed to start`. Un seul CPU, un seul interrupt (le timer), 964 Mio de RAM donnés au
+  noyau, pas de PRNG, aucun pilote (SD, HFS+, affichage, HID, RP1).
+- IPSW de tvOS 16.6 : `/Users/anthony/dev/darwintv-apple/AppleTV5,3_16.6_20M73_Restore.ipsw` (hors du dépôt, 3 887 550 686
+  octets, SHA-256 conforme à celui publié), plus son dossier `extract/` (image système, arbre matériel,
+  kernelcache). Son volume système est de l'APFS : aucun pilote publié ne le lit, il faut en
+  copier les fichiers dans une racine HFS+ à nous. L'identité de la cible est dans `docs/ipsw.md`
+  (`target-type J42d`, `target-sub-type J42dAP`, `model AppleTV5,3`).
+- Références clonées (ignorées) dans `third_party/refs/` : `make refs` les remet en place.
+  ios-sweet (MIT, même tag XNU, 81 correctifs, iOS 16.7.16 non modifié jusqu'à l'écran d'accueil
+  sur un téléphone) est la source des correctifs à porter ; xnu-on-pi (aucune licence) est la
+  référence pour le matériel du Pi 5 ; HakiOS et UniXNU sont à lire.
+- Artefacts figés dans `build/xnu-pi5/` (noyaux `kernel.release.bcm2712.step1` à `step4`,
+  `payload.step4b.bin`, `loader8.step2c-0x80000.img`, `stub-payload.bin`, `probe-payload.bin`) et
+  captures UART dans `logs/` (gitignorés).
+- Banc au départ (vérifié le 2026-12-06 à 07:40) : prise coupée (alias et MAC vérifiés), PiKVM
+  allumé, service DHCP + TFTP désinstallé, OS du NAS non joignable (Pi 5 éteint). La racine TFTP
+  du PiKVM contient encore quatre fichiers périmés du 2026-12-06 01:17 (`bcm2712-rpi-5-b.dtb`,
+  `config.txt`, `kernel8.img`, `payload.bin`) : inoffensifs tant que le service n'est pas
+  installé, et aucun outil ne vide cette racine (à écrire : `hil-deploy --empty`, avec un test).
+  Au boot précédent du NAS, l'arrêt propre n'a pas été confirmé sur l'UART : lire
+  `journalctl -b -1` sur le NAS à la première occasion (lecture seule).
+- Environnement : `./scripts/bootstrap.sh && source .venv/bin/activate && make check` doit passer
+  avant que tu changes quoi que ce soit.
+
+## 3. Le travail, par étapes (dans cet ordre ; ne saute pas une étape sans me le dire)
+
+**A0. Le chargeur, avant le noyau.** Deux défauts relevés dans les notes de xnu-on-pi :
+(1) Q39 : le chargeur affiche la réservation du firmware `0x3fd23240+0x37` et donne quand même au
+noyau une plage qui va jusqu'à `0x3f400000` ; `usable_ram_end()` (`bootloader/src/boot.c`) et
+`fdt_report()` (`fdt.c`) ne lisent pas les enfants de `/reserved-memory` avec les mêmes cellules
+par défaut. Reproduire sous QEMU avec un arbre synthétique, ajouter un test, corriger, un boot
+par TFTP.
+(2) Préparer les CPU secondaires et les interruptions côté chargeur, comme la référence :
+tester le « park » par Affinity1, lire la méthode PSCI et le `reg` des CPU dans l'arbre du
+firmware, prendre l'INTID de l'UART dans cet arbre, additionner les banques de `/memory` et
+afficher le total. Dans le même temps, la racine TFTP se vide avec un `hil-deploy --empty`
+accompagné de son test.
+
+**A. Le shell sur le vrai Pi 5 (Q36).** Piste forte, à tester en premier : le processus 1 meurt
+d'un SIGBUS (exit reason namespace 2, sous-code `0xa` = signal 10) juste après sa première
+ligne, sur la carte et pas sous QEMU ; ios-sweet a eu exactement ce symptôme et l'a corrigé en
+alignant `sp` sur 16 octets à l'entrée de son init (`tools/sweet-init.S`, « QEMU does not
+check ») ; notre `tools/init/dtv_start.S` appelle `main` avec le `sp` laissé par le noyau.
+Donc : les mêmes quatre instructions dans `dtv_start.S` (garder le `sp` d'origine dans un
+registre pour lire `argc`/`argv`), un boot QEMU de régression, puis un boot par TFTP. Si ça ne
+suffit pas : instrumenter le runtime de `tools/init` (une ligne de plus par boot), lire
+`bsd/kern/kern_exit.c`. Critère : `dtv# ` sur le port série du Pi 5 ; `ls`/`fork` dès que
+l'entrée série existe (Q38).
+
+**B. Le noyau, en portant depuis ios-sweet (ADR 0010).** Un correctif = un commit = un boot QEMU,
+et un boot sur le banc à chaque étape matérielle. L'ordre de travail est la colonne « Ported
+from » du plan de `docs/patches.md` et la section 8 de la note ios-sweet : `0035` le `isb` après
+l'activation FP/SIMD dans `start.s` ; le PRNG du noyau (ios-sweet 0014) ; HFS+ avec les droits
+et l'écriture (0026, 0029, 0031, 0052) ; AMFI avec droits (0035, 0036, 0038) qui remplace notre
+0029 ; AES et SHA (0020, 0032, 0033) ; AppleKeyStore et le watchdog (0038, 0040, 0045) ; la
+politique sandbox (0050, 0064) ; les rapports de plantage (0043, 0044, 0066) ; les interruptions
+pour les pilotes ; l'affichage (0046, 0056) ; HID (0058) ; les CPU secondaires par PSCI
+(0018, 0065, 0078) en dernier. Deuxième source, sur notre propre tag :
+`Inokinoki/xnu-bcm2711-hackintosh` (Apache-2.0, Pi 4), dont les correctifs répondent un à un à
+notre plan (PRNG 0021, CPU de boot en `IOCPU` 0023, SHA 0028–0029, HFS+ 0035, carte SD 0038,
+contrôleur GIC-400 0040). Chaque correctif porté garde le numéro d'origine et sa licence dans son
+message et dans `patches/README.md` ; ce qu'un projet sans
+licence a montré est réécrit, et ses adresses restent des faits de confiance `C` jusqu'à ce que
+le device tree, une datasheet ou une capture série les confirment.
+
+**C. La racine tvOS.** D'abord une étude courte, écrite dans `docs/research/` : UniXNU prélève les
+kexts d'Apple depuis le kernelcache de l'IPSW avec sa trust cache, ce qui donne à la fois APFS,
+les droits, corecrypto et le sandbox, là où notre 0029 refuse tout droit ; c'est peut-être une
+voie plus courte qu'une racine reconstruite. Sinon : monter l'image système en lecture seule
+(`docs/ipsw.md`), en copier les
+fichiers dans une racine HFS+ (`tools/rootfs/`), avec le `launchd` d'Apple, le cache dyld partagé
+et les ajustements d'ios-sweet (`tools/mkiosroot.sh`, `sweet-root-tweaks.py`,
+`patch-launchd-plist.py`) adaptés à tvOS 16.6 ; écrire l'identité `AppleTV5,3` dans l'ADT. Sous
+QEMU : `launchd` d'Apple démarre. Puis sur le Pi 5 (la racine ne tient pas dans un disque RAM :
+stockage réel nécessaire, voir D).
+Règle, ici plus qu'ailleurs : **pas de contournement d'activation ni de DRM**. ios-sweet marque
+son appareil « activé » localement (ce qu'il appelle Hactivation) : ça se lit, ça ne se porte
+pas. Si tvOS bloque sur son activation ou sa configuration initiale, écris ce que disent les
+journaux de `Setup.app`, `mobileactivationd` et `PineBoard` (Q40) et demande-moi avant d'écrire
+le moindre état local.
+
+**D. La mémoire et le stockage.** Donner la banque haute de 3 Gio au noyau (Q37 : la référence
+xnu-on-pi ne la donne pas non plus, c'est à nous de la résoudre) ; SDHCI pour la
+microSD (SPI 273, `sdhci-brcmstb.c`, `docs/research/2026-12-06-pi5-storage-pcie-rp1.md`) ; la
+racine tvOS sur une carte à nous.
+
+**E. L'affichage, puis PineBoard.** Un tampon d'image par la mailbox du firmware, puis
+IOSurface/IOMobileFramebuffer en rendu logiciel ; les événements HID ; lancer `PineBoard.app`.
+
+Critère de fin de mission : l'écran d'accueil de tvOS sur la sortie HDMI du Pi 5, capturé par le
+banc. Si tu n'y arrives pas, un état honnête, documenté et committé vaut mieux qu'un écran noir :
+dis ce qui bloque et ce qu'il faudrait (matériel, câblage, décision de ma part).
+
+## 4. Le banc HIL : ce que tu fais seul, et ce qui t'arrête
+
+Pré-autorisé, sans me demander :
+
+- **Pi 5 cible** : déploiement des fichiers de boot sur la racine TFTP du PiKVM, cycles
+  d'alimentation, redémarrages. L'EEPROM a été écrite une fois (le 2026-12-05, `BOOT_ORDER=0xf12`,
+  réseau puis carte SD) : c'est fait, et c'était la seule écriture autorisée.
+- **Pi 4 PiKVM** : pose d'une clé SSH, outils, lecture du port série, captures HDMI,
+  configuration statique de `eth0`, un service dnsmasq DHCP + TFTP lié à `eth0` uniquement.
+- **Prise Kasa « Piscine projecteur »** du Pi 5 (et aucune autre prise).
+- **Sur le Pi 5, par SSH** : lecture d'informations, `rpi-eeprom-config` en lecture, arrêt propre
+  (`poweroff`).
+- **Dépôt local** : branche dédiée, commits signés (`git commit -s`), `HIL_JOURNAL.md`.
+
+Arrête-toi et demande-moi (obligatoire) : réécrire ou repartitionner la carte SD du Pi 5 (`dd`
+compris : elle contient l'OS NasPi et les services du NAS) ; toute écriture EEPROM, y compris
+`rpi-eeprom-update` et revenir à `0xf461` ; fuses OTP ; tensions PMIC ou overclocking ; modifier
+la box ou une autre machine du LAN ; toucher aux services du NAS ; piloter une autre prise ;
+brancher ou débrancher un câble, une carte (décisions physiques : c'est moi qui bouge le matériel) ;
+créer un compte en ligne ; pousser du code vers un dépôt qui n'est pas le mien.
+
+Règles du harnais : quatre outils non interactifs dans `./hil_tools/` (`hil-power`, `hil-uart`,
+`hil-screen`, `hil-deploy`) ; aucun secret ni adresse dans un script commité (tout vient de
+`./hil_tools/hil.env`, gitignoré) ; tu ne modifies jamais mes fichiers SSH globaux ; `hil-uart`
+est lancé au moins 4 s avant d'agir sur la prise ; un cycle coupe au moins 3 s ; `hil-power`
+vérifie l'alias et la MAC de la prise.
+
+État neutre du banc en fin de travail, chaque fois : le service DHCP + TFTP est désinstallé
+(`./hil_tools/hil setup --uninstall`), la racine TFTP ne sert plus aucun `kernel8.img` ni armstub,
+le dernier boot a montré le NAS OS démarrer (`NasPi login:`) ou le Pi 5 est éteint proprement, et
+la prise est coupée (`./hil_tools/hil-power off`). Ne lance jamais `rpi-eeprom-update -a` ni la
+mise à jour de firmware proposée par l'OS du NAS : le paquet installé est plus récent que le
+chargeur et flinguerait une nouvelle version.
+
+## 5. Méthode
+
+- **QEMU avant le matériel.** Ce qui ne se teste pas sous QEMU se dit explicitement, avec le test
+  matériel exact.
+- **Les règles d'`AGENTS.md` du dépôt sont des règles dures** : jamais de binaire Apple dans git
+  (l'IPSW, ses extraits et tout ce qui en sort reste hors du dépôt, dans `~/dev/darwintv-apple/` : un test refuse tout `.ipsw`, `.dmg` ou `.im4p` sous la racine, ignoré ou non), pas de
+  contournement d'activation ni de DRM, rien ne parle aux serveurs Apple, aucun fait matériel
+  inventé (chaque adresse, IRQ ou registre a sa ligne dans `docs/facts.md` avec source et
+  confiance), un changement logique par correctif exporté par `git format-patch`, `make check`
+  vert, un test pour tout nouveau code Python hôte.
+- **Boucle** : état de l'art (les notes de recherche) → hypothèse → correctif et build → QEMU →
+  `hil-deploy` → `hil-uart` → `hil-power cycle` → `hil-screen` → analyse → `HIL_JOURNAL.md`,
+  `docs/facts.md`, `docs/open-questions.md`, `CHANGELOG.md`, `STATUS.md`. Commits Conventional,
+  petits, signés `-s`.
+- **Anti-blocage** : après 5 échecs consécutifs sur le même panic ou le même blocage, arrête de
+  patcher à l'aveugle : compare avec les sources Linux du Pi 5 et les portages de référence,
+  instrumente, écris-le dans `docs/open-questions.md`.
+- **Sous-agents** : je veux que le travail lourd soit délégué (modèles : `complex-task` pour
+  le noyau, les pilotes, le débogage ; `simple-task` pour les recherches ciblées, la doc, une
+  commande connue). La nuit dernière a épuisé le quota de 5 h à 06:48 : donne à chaque agent une
+  tâche étroite (objectif, fichiers, règles, vérification, format du compte rendu), interdis-lui
+  de committer, et ne confie le banc (une ressource exclusive) qu'à un seul agent à la fois, toi
+  seul coordonnant. Les constructions complètes de XNU (1,5 min) et les boots ne se font pas en
+  boucle sans raison.
+- **Fin de mission** : banc neutre (ci-dessus), `make check` vert, tout committé, Pi 5 éteint.
+
+## 6. Rapport final
+
+Ce qui a changé (commits), ce qui marche sur QEMU, ce qui marche sur le vrai Pi 5 (avec les
+captures), ce qui bloque et pourquoi, l'état exact du banc (prise, carte SD, EEPROM, racine TFTP,
+service), et ce que tu me conseilles de changer au banc ou au matériel.
