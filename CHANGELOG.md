@@ -46,6 +46,16 @@ Branch `hil/pi5-bringup`, 2026-12-05:
 - `tools/adt/adt.py` takes a board: `--board pi5` (the default) or `--board virt`; the tests
   parse the tree and check what XNU reads before its first panic.
 - The loader prints `CTR_EL0` (`ctr:`), the cache line sizes the kernel assumes for the board.
+- BCM2712 port, third step (`patches/0022`–`0030`): the kernel half of libpthread linked into the
+  kernel image (`scripts/xnu/deps.sh` builds it from Apple's published libpthread), mockfs built,
+  a RAM disk as root, a static executable as the first process, and the fixes the boot needed on
+  the way (no Fast Open without the crypto module, SHA-256 from the kernel's own corecrypto, PAN).
+  Under QEMU `virt` the kernel mounts the RAM disk, runs `/sbin/launchd` and a static program
+  prints as process 1.
+- `tools.payload pack --ramdisk FILE`: the RAM disk as the last segment of the payload, named in
+  the ADT as the root device; `--board virt|pi5` chooses the addresses and the timebase.
+- `tools/init/dtv-init`: a static arm64 program (`make -C tools/init`) that opens the console and
+  ticks; the first userland process of the port.
 
 ### Changed
 
@@ -58,9 +68,9 @@ Branch `hil/pi5-bringup`, 2026-12-05:
 - `check-yaml` checks syntax only: it could not build mkdocs-material's `!!python/name:` tag.
 - `trailing-whitespace` and `end-of-file-fixer` skip `patches/`: they rewrote the 13 patch files
   in place (blank context lines of a unified diff are one space long).
-- The board patch series is planned from `patches/0022`. `docs/patches.md` lists the build series
-  (0001–0013) and the first two steps of the board series (0014–0021), and puts the console before
-  the interrupt controller, because the kernel banner needs no interrupt.
+- The board patch series is planned from `patches/0031`. `docs/patches.md` lists the build series
+  (0001–0013) and the three steps of the board series (0014–0030), and puts IOKit matching
+  before the interrupt controller, because no driver matches while it never completes.
 - `scripts/build-xnu.sh`: a make variable that names one of its settings (`MACHINE_CONFIGS=BCM2712`
   for instance) can be given as an argument; the board define of the library the script compiles
   itself follows the first machine configuration.

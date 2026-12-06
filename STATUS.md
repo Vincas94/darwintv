@@ -26,8 +26,8 @@ from what is assumed, and lists what is blocked on hardware.
 | HIL bench harness | works on the real bench | `hil_tools/`: `hil-power`, `hil-uart` and `hil-screen` were exercised on the bench on 2026-12-05; `hil-deploy status` reads the PiKVM's TFTP root (still empty: no set pushed yet) |
 | XNU patches, build series | 0001–0013 applied | what makes the published tree compile and link; none of it is Pi 5 work (`docs/patches.md`) |
 | XNU build | **builds**, no KDK | `scripts/build-xnu.sh -j8 [MACHINE_CONFIGS=BCM2712]`: `xnu-8796.141.3` + `patches/` on the bench Mac with Xcode 27.2; about 1.5 min a configuration (`docs/building-xnu.md`) |
-| XNU under QEMU | **`bsd_init` reached** | `RELEASE_ARM64_BCM2712` (10.1 MB, no undefined symbol) on the `virt` machine: its GIC line, `Darwin Kernel Version`, a platform expert, the timer's interrupt taken (QEMU's own exception trace), `bsd_init`, then the pthread panic (`docs/building-xnu.md`, "Boot it under QEMU") |
-| XNU patches, board series | 0014–0021 applied | PL011 console, `BCM2712` machine configuration, platform expert, random numbers without the crypto module, GICv2 timer; `docs/patches.md` |
+| XNU under QEMU | **process 1 reached** | `RELEASE_ARM64_BCM2712` (10.2 MB, no undefined symbol) on the `virt` machine: its GIC line, `Darwin Kernel Version`, a platform expert, the timer's interrupt taken (QEMU's own exception trace), the RAM disk `md0` mounted as root, `load_init_program`, and a static program running as process 1 (`docs/building-xnu.md`, "Boot it under QEMU") |
+| XNU patches, board series | 0014–0030 applied | PL011 console, `BCM2712` machine configuration, platform expert, random numbers without the crypto module, GICv2 timer, the pthread kernel component, a RAM-disk root, what the first process needs; `docs/patches.md` |
 | tvOS IPSW extraction | researched, not automated | `docs/ipsw.md`; `OS`/DeviceTree roles verified from the ZIP |
 | tvOS root image | not built | `tools/rootfs/README.md` is the plan; `scripts/make-rootfs.sh` exits 2 |
 | Pi 5 network boot | host and PiKVM ready, not hardware-tested | `docs/network-boot.md`; DHCP + TFTP provisioned on the PiKVM (`hil setup`), set pushed with `hil-deploy`; EEPROM `BOOT_ORDER=0xf12` not applied yet |
@@ -38,9 +38,11 @@ from what is assumed, and lists what is blocked on hardware.
 
 ## What is not done
 
-- The `BCM2712` kernel stops under QEMU in `bsd_init`, at the pthread panic: it has no pthread
-  kernel component. No interrupt reaches it but the timer's, and nothing starts a secondary CPU
-  (`patches/0022-*.patch` onward, `docs/patches.md`).
+- IOKit matching never completes on the `BCM2712` kernel under QEMU: two waits of 30 s per boot
+  come back empty although the platform expert exists, so no driver can match (`patches/0031`
+  onward, Q35).
+- The root is a RAM disk that holds one static executable; there is no console input. No
+  interrupt reaches the kernel but the timer's, and nothing starts a secondary CPU.
 - No XNU kernel has run on a Pi 5 yet.
 - No crypto module: `read_random()` draws from the early generator for good, seeded by the
   loader; nothing can be code-signed.
@@ -68,8 +70,8 @@ bench was left is in `HIL_JOURNAL.md`.
 ## Immediate task queue
 
 1. **First boot on the Pi 5:** the sequence above, delegated for the night of 2026-12-05.
-2. **BCM2712, step 3:** the pthread kernel component in the kernel, then a RAM-disk root and a
-   first userland process under QEMU (`patches/0022` onward).
+2. **BCM2712, step 4:** IOKit matching, then a root with many files, console input and a static
+   shell under QEMU (`patches/0031` onward).
 3. **Fact pass:** replace every `C` confidence row in `docs/facts.md` that the board can answer.
 4. **macOS build job in CI:** `.github/workflows/xnu.yml` only applies the series on Linux.
 

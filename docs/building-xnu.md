@@ -1,11 +1,12 @@
 # Building XNU
 
 !!! note "Status"
-    Built and run here on 2026-12-05: `xnu-8796.141.3` plus `patches/0001`–`0021` compiles, with
-    Xcode alone and no KDK, into the `BCM2712` configuration of the Raspberry Pi 5, and boots
-    under QEMU to `bsd_init`: banner, platform expert, timer interrupt through the GIC. It stops
-    at a pthread panic: the pthread kernel component, interrupts for drivers and secondary CPUs
-    are not done. No CI job builds it. `STATUS.md` says where things stand.
+    Built and run here on 2026-12-05 and 2026-12-06: `xnu-8796.141.3` plus `patches/0001`–`0030`
+    compiles, with Xcode alone and no KDK, into the `BCM2712` configuration of the Raspberry Pi 5,
+    and boots under QEMU to a first userland process: banner, platform expert, timer interrupt
+    through the GIC, a RAM disk as root, a static program as process 1. Not done: IOKit matching
+    (it never completes), a root with many files, console input, interrupts for drivers, secondary
+    CPUs. No CI job builds it. `STATUS.md` says where things stand.
 
 ## Why macOS
 
@@ -90,56 +91,57 @@ already has:
 That is the only in-tree example of XNU on a non-Apple SoC. BCM2837 leaves the 4 KiB granule and
 carries no `-mcpu`, so clang targets `apple-m1`.
 
-`patches/0014`–`0021` add the board beside it, in two steps (`docs/patches.md` has each one):
+`patches/0014`–`0030` add the board beside it, in three steps (`docs/patches.md` has each one):
 the machine configuration (`-mcpu=cortex-a76`, 16 KiB pages, 4 CPUs), a PL011 console that takes
-its address from the device tree, three fixes the published tree needs to reach its banner, then
+its address from the device tree, three fixes the published tree needs to reach its banner; then
 a platform expert, the kernel's random numbers without the crypto module, and the timer's
-interrupt through a GICv2 driver. The kernel is still loaded at a base that sits in a 32 MiB
-block as its link base does (`0x03000000`; `docs/facts.md`, "Bootstrap image map").
+interrupt through a GICv2 driver; then the pthread kernel component, a RAM disk as root and what
+the first process needs. The kernel is still loaded at a base that sits in a 32 MiB block as its
+link base does (`0x03000000`; `docs/facts.md`, "Bootstrap image map").
 
-Not done, in the order the boot meets them: the pthread kernel component (`bsd_init` panics
-without it), interrupts for drivers, secondary CPUs. The kernel must also be loaded with
-`boot_args.deviceTreeP` as a kernel address (`docs/facts.md`).
+Not done, in the order the boot meets them: IOKit matching, which never completes (two waits of
+30 s per boot); a root with many files (mockfs holds one executable); console input; interrupts
+for drivers; secondary CPUs. The kernel must also be loaded with `boot_args.deviceTreeP` as a
+kernel address (`docs/facts.md`).
 
 ### Boot it under QEMU
 
-The `virt` machine stands in for the board: Cortex-A76, GICv2, PL011, and an ADT that
-`tools.adt.adt` writes for it.
+The `virt` machine stands in for the board: Cortex-A76, GICv2, PL011, and an ADT that the packer
+writes for it. The RAM disk is the first userland program, `tools/init/dtv-init`, which the
+packer puts behind the kernel and names in the ADT as the root device.
 
 ```sh
 scripts/build-xnu.sh -j8 MACHINE_CONFIGS=BCM2712
-.venv/bin/python -m tools.adt.adt --board virt --out build/xnu-virt/virt.adt
+make -C tools/init
 .venv/bin/python -m tools.payload pack \
     --kernel third_party/xnu/BUILD/obj/RELEASE_ARM64_BCM2712/kernel.release.bcm2712 \
-    --phys-base 0x43000000 --mem-size 0x7D000000 --adt build/xnu-virt/virt.adt \
+    --phys-base 0x43000000 --mem-size 0x7D000000 --board virt --ramdisk tools/init/dtv-init \
+    --cmdline "debug=0xc serial=1 cpus=1 keepsyms=1 -noprogress rd=md0 allow_static_exec" \
     --out build/xnu-virt/payload.bin
 export CROSS_COMPILE="$PWD/hil_tools/cross/bin/aarch64-linux-gnu-"   # a Mac only
 make qemu BOARD=qemu-virt-dtb QEMU_EXTRA="-initrd build/xnu-virt/payload.bin"
 ```
 
-`tools.adt.adt` prints a harmless `RuntimeWarning` before its `wrote ...` line. QEMU never exits
-by itself: run it in the background, read the log, kill it.
+QEMU never exits by itself: run it in the background, read the log, kill it. Do not wait for the
+word `FAULT`: the kernel's own line `... VM_PAGER_FREEZER_DEFAULT ...` contains it.
 
-What comes out today (QEMU 11.1.0), after the loader's own lines:
+What comes out (QEMU 11.1.0), after the loader's own lines:
 
 ```text
 BCM2712: GICv2 distributor 0x8000000, CPU interface 0x8010000: up to 288 interrupts, 4 CPU interfaces, security extensions 0; timer interrupt 27 on the IRQ line
 Darwin Kernel Version 22.6.0: ...; .../RELEASE_ARM64_BCM2712
-pmap_startup() init/release time: 7324 microsec
-vm_page_bootstrap: 126838 free pages, 1162 wired pages, (up to 0 of which are delayed free)
 ...
-MAC Framework successfully initialized
-mcache: 1 CPU(s), 64 bytes CPU cache line size
-mbinit: done [64 MB total pool size, (42/21) split]
-panic(cpu 0 caller 0xfffffff007591130): pthread kernel extension not loaded (function table is NULL). @pthread_shims.c:318
+BSD root: md0, major 1, minor 0
+IOSecureBSDRoot: no platform expert has matched; the root device md0 is not authenticated
+load_init_program: attempting to load /sbin/launchd
+dtv-init: process 1 is running, pid 1, from the RAM disk behind /sbin/launchd
+dtv-init: tick 1
 ```
 
-What precedes the panic shows that the handoff works with a real kernel: the layout, `boot_args`,
-the device tree, 16 KiB pages (the page counts of the `vm_page_bootstrap` line add up to the
-memory size at 16384 bytes a page), the platform, and `bsd_init`. The panic itself is about the
-pthread kext, which a kernel without kexts does not have. QEMU's own exception trace (`-d int`)
-shows the IRQ the kernel takes before that panic; deadlines programmed through the debugger fire
-on time (`HIL_JOURNAL.md`, E7).
+The root is mounted about 30 s after the kernel's early lines, and process 1 starts 30 s later:
+those are the two IOKit waits. Before the patches of the third step the boot ended at the pthread
+panic. QEMU's own exception trace (`-d int`) shows the timer IRQ the kernel takes, and deadlines
+programmed through the debugger fire on time (`HIL_JOURNAL.md`, E7).
 
 ### The newer BCM2712 reference branch
 
@@ -194,11 +196,13 @@ builds `boot_args` behind it and jumps. Checked under QEMU with the test stub an
 
 ## Step 5 — boot
 
-- QEMU `virt` first (`BOARD=qemu-virt-dtb`): done up to `bsd_init`; the pthread panic ends the
-  boot.
-- Pi 5 via TFTP (`docs/network-boot.md`); on the bench, the `hil_tools/` loop. Not run.
-- Boot args: `debug=0xc serial=1 cpus=1 keepsyms=1 -noprogress`.
-- Success: XNU banner, platform expert, `bsd_init`, then a root or a panic with a useful log.
+- QEMU `virt` first (`BOARD=qemu-virt-dtb`): done up to process 1 (commands under "Boot it under
+  QEMU").
+- Pi 5 via TFTP (`docs/network-boot.md`); on the bench, the `hil_tools/` loop (`HIL_JOURNAL.md`).
+- Boot args: `debug=0xc serial=1 cpus=1 keepsyms=1 -noprogress`, then `rd=md0 allow_static_exec`
+  when the payload carries the RAM disk.
+- Success: XNU banner, platform expert, the root mounted, `load_init_program`, then a first line
+  from process 1.
 
 ## CI on a macOS runner (plan)
 

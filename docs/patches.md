@@ -34,11 +34,12 @@ Two of these change behaviour and are written down so that they are not forgotte
 - **0013.** A kext that needs one of the 35 removed symbols will not link against this kernel.
   The list is in the patch.
 
-## Applied series: board (0014–0021)
+## Applied series: board (0014–0030)
 
-The BCM2712 port as it stands, in two steps. The first (0014–0018) goes from a kernel that builds
+The BCM2712 port as it stands, in three steps. The first (0014–0018) goes from a kernel that builds
 to one that prints its banner; the second (0019–0021) goes from the banner to `bsd_init`, with
-the timer's interrupt delivered by the GIC. Each of 0016 to 0021 answered a panic or a hang,
+the timer's interrupt delivered by the GIC; the third (0022–0030) goes from there to a first
+userland process, started from a RAM disk. Each patch from 0016 on answered a panic or a hang,
 measured under QEMU.
 
 | # | Patch | What it does |
@@ -51,6 +52,15 @@ measured under QEMU.
 | 0019 | a platform expert in the kernel | `iokit/Kernel/arm/BCM2712PlatformExpert.cpp`, an `IODTPlatformExpert`, with its entry in `iokit/KernelConfigTables.cpp`: matched by the root `compatible`, `brcm,bcm2712` and `linux,dummy-virt`. Its `start()` announces the CPU count with `ml_set_max_cpus()` |
 | 0020 | the early DRBG stays the generator | `osfmk/prng/prng_random.c`: `read_random()` and `write_random()` use it when no PRNG was installed, with interrupts masked around it |
 | 0021 | GICv2 brings the timer's interrupt to `rtclock_intr()` | `pexpert/arm/pe_gicv2.c`, called from `pe_arm_init_interrupts()`: the controller and the interrupt come from the device tree; one handler for every IRQ of the boot CPU |
+| 0022 | the kernel half of libpthread in the kernel image | `bsd/pthread/pthread_static.c` calls `pthread_start()` at start-up for the boards without kexts; `scripts/xnu/deps.sh` builds it from Apple's published libpthread, at `libpthread-514.100.2` |
+| 0023 | no TCP Fast Open without the crypto module | `bsd/netinet/tcp_subr.c`: without the module there is no key, so Fast Open stays off |
+| 0024 | mockfs builds for the boards without kexts | `config/MASTER` (`MOCKFS` under `nos_arm_pmap`) and three build fixes |
+| 0025 | a RAM-disk root when no platform expert has matched | `iokit/bsddev/IOKitBSDInit.cpp`: `IOSecureBSDRoot()` no longer dereferences a NULL platform expert; the memory device `rd=` names is mounted, logged as not authenticated; any other root is a panic |
+| 0026 | SHA-256 from the kernel's own corecrypto | `libkern/crypto/corecrypto_sha2.c`: the three `SHA256_*` functions use `ccsha256_di()` when no table is registered |
+| 0027 | no memory-backed shortcut on a 64-bit kernel | `bsd/miscfs/mockfs/mockfs_vfsops.c`: the shortcut was written for a 32-bit kernel with 4 KiB pages |
+| 0028 | a static executable under `allow_static_exec` | `bsd/kern/mach_loader.c`: a RELEASE kernel refuses static executables; that boot-arg lets one through |
+| 0029 | an AMFI interface for the boards without its kext | `bsd/kern/amfi_static.c`: no entitlement, ever; a program that carries any is refused at exec |
+| 0030 | the core of BCM2712 enforces PAN | `pexpert/pexpert/arm64/board_config.h` declares `__ARM_PAN_AVAILABLE__`, so `copyio()` clears PAN around its copies |
 
 What these change, beyond making the kernel boot:
 
@@ -67,8 +77,8 @@ What these change, beyond making the kernel boot:
   `write_random()`; its seed is what the loader puts in `/chosen/random-seed`, and the loader
   builds those bytes from the counter and an xorshift. Its only lock is interrupt masking, which
   holds for one CPU. A kernel that needs more than that needs a PRNG of its own.
-- **0018.** No trust cache, so nothing can be code-signed; no wait for an RTC, so the calendar
-  starts without one.
+- **0018.** No trust cache, so nothing is trusted by signature; no wait for an RTC, so the
+  calendar starts without one.
 - **0019.** One class for two machines, the Pi 5 and QEMU `virt`: nothing it does differs, the
   addresses being in the tree. It announces as many CPUs as the tree has, so it is right only
   with `cpus=1`.
@@ -77,29 +87,54 @@ What these change, beyond making the kernel boot:
   timer is taken as an IRQ, not a FIQ (note of 2026-12-05 under ADR 0009). An interrupt the
   handler does not expect is acknowledged and counted, not disabled.
 
+- **0022.** The pthread function table is linked into the kernel image, from a libpthread chosen
+  by date and by what compiles against this tree (`libpthread-514.100.2`); whether it is the
+  pthread of iOS 16.6 is not established.
+- **0023.** `net.inet.tcp.fastopen` stays a plain integer: set by root on a kernel without the
+  crypto module, the next Fast Open cookie panics.
+- **0025.** The RAM disk of `rd=md0` is never authenticated: it is what the loader copied, checked
+  by a CRC32.
+- **0026.** SHA-384 and SHA-512 still need the crypto module.
+- **0028.** Under `allow_static_exec` the kernel runs any well-formed arm64 static executable.
+- **0029.** The largest relaxation of the series. A program without entitlements runs whatever
+  signed it: no MAC policy is registered for the signature, so no trust is looked up. Before the
+  patch the kernel crashed at the same place; nothing validated signatures then either. A program
+  with any entitlement is refused; the trust-cache and CoreEntitlements entry points stay NULL, so
+  a path that needs one panics.
+- **0030.** PAN stays enforced; the kernel reaches a process's memory only from `copyio()`. The
+  Cortex-A76 has it, and QEMU's model enforces it; the Pi 5's own `ID_AA64MMFR1_EL0.PAN` has not
+  been read.
+
 Left alone on purpose: the `start.s` block that routes the Pi 3's timer. It is Pi 3 hardware
 init, and the BCM2712 takes its timer as a GIC interrupt.
 
-Result under QEMU (`docs/building-xnu.md`): the banner, then `bsd_init`, then
+Result under QEMU (`docs/building-xnu.md`):
 
 ```text
-panic(cpu 0 caller 0xfffffff007591130): pthread kernel extension not loaded (function table is NULL). @pthread_shims.c:318
+BSD root: md0, major 1, minor 0
+IOSecureBSDRoot: no platform expert has matched; the root device md0 is not authenticated
+load_init_program: attempting to load /sbin/launchd
+dtv-init: process 1 is running, pid 1, from the RAM disk behind /sbin/launchd
 ```
 
-## Board series (planned, from 0022)
+The RAM disk is `tools/init/dtv-init`, which ticks every two seconds. IOKit matching never
+completes on this board: two waits of 30 s come back empty although the platform expert exists.
 
-| # | Patch | Files | Depends on | Purpose |
-|---|---|---|---|---|
-| 0022 | pthread kernel component | `bsd/kern/pthread_shims.c`, a start-up hook; the kernel half of Apple's published libpthread | 0021 | `pthread_init()` panics without it, and process creation dereferences its table |
-| 0023 | Interrupts for drivers | an `IOInterruptController` over the same GIC | 0021 | SPIs for the UART, SDHCI, display; the choice ADR 0009 defers |
-| 0024 | Secondary CPUs | an `IOCPU` provider, PSCI through TF-A | 0022 | `cpus=` above 1. `random_cpu_init()` refuses a second CPU while the early DRBG is the generator |
-| 0025 | Entropy | a PRNG in the kernel, fed by the board | 0020 | Replaces the permanent early DRBG |
-| 0026 | mockfs + static userland | `bsd/miscfs/mockfs/*`, build config | 0022 | First `launchd`/shell from RAM |
-| 0027 | SDHCI | new `bsd/dev/arm64`/IOKit driver, ADT node | 0023 | microSD block device |
-| 0028 | HFS+ | config + Apple's open-source HFS+ | 0027 | tvOS root mount |
-| 0029 | Display | `MiniIOSurface`, `MiniIOMobileFramebuffer` (adapted) | 0026 | `backboardd`/`PineBoard` display |
-| 0030 | HID | `IOHIDFamily` + UART-injected events | 0029 | Input for bring-up |
-| 0031 | Security stubs | permissive AMFI/sandbox, `AppleKeyStore` stub | 0026 | Userland daemons start |
+## Board series (planned, from 0031)
+
+| # | Patch | Depends on | Purpose |
+|---|---|---|---|
+| 0031 | IOKit matching completes | 0030 | The platform expert never reaches the matched state: two waits of 30 s per boot, and no drivers until it does |
+| 0032 | A root with many files | 0030 | A real file system on the RAM disk, so that init execs other programs; then `fork`, `exec`, `pthread_create` in userland |
+| 0033 | Console input | 0032 | The UART readable from userland, and a static shell on the serial console |
+| 0034 | Interrupts for drivers | 0021 | An `IOInterruptController` over the same GIC: SPIs for the UART, SDHCI, display; the choice ADR 0009 defers |
+| 0035 | Secondary CPUs | 0032 | `cpus=` above 1; needs a real PRNG first (`random_cpu_init()` refuses a second CPU) |
+| 0036 | Entropy | 0020 | A PRNG in the kernel, fed by the board, to replace the permanent early DRBG |
+| 0037 | SDHCI | 0034 | microSD block device; no QEMU model, hardware only |
+| 0038 | HFS+ | 0037 | tvOS root mount |
+| 0039 | launchd and the shared cache | 0032, 0036 | Apple's userland from a tvOS IPSW: needs entitlements, which 0029 refuses |
+| 0040 | Display | 0039 | `MiniIOSurface`, `MiniIOMobileFramebuffer` (adapted) |
+| 0041 | HID | 0040 | `IOHIDFamily` + UART-injected events |
 
 This plan changes with what each boot shows; the dependency order is the part to keep. What a
 boot shows about the core itself (no PPL on this core, for instance) is fixed as it appears.

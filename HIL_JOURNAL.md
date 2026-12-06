@@ -7,10 +7,11 @@ Every entry is: commit → symptom (UART) → diagnosis → result. Facts promot
 **Latest milestone reached:** none yet on hardware. Off the board, the loader's
 XNU handoff is done and checked under QEMU with the real kernel (commits
 `71ec6ec`, `b92eaaa`, `b864bd2`), the Pi 5 network-boot set with a test stub
-is built, and the `BCM2712` kernel reaches `bsd_init` under QEMU: banner,
-platform expert and the timer's interrupt (`6b711cd`, `76ee13a`). The bench
-was handed to the night run on 2026-12-05: the NasPi card is back, the
-`BOOT_ORDER` change and the first boots are its E8.
+is built, and the `BCM2712` kernel boots under QEMU to a first userland
+process: banner, platform expert, the timer's interrupt (`6b711cd`, `76ee13a`),
+a RAM disk as root and a static program as process 1 (`f6c97f2`, `2ebc641`).
+The bench was handed to the night run on 2026-12-05: the NasPi card is back,
+the `BOOT_ORDER` change and the first boots are its E8.
 
 **Bench:** see `docs/hardware/test-rig.md`; tools in `hil_tools/` (`README.md`).
 
@@ -282,7 +283,9 @@ board patches 0014–0018 (E6), `b864bd2` the loader hands the device tree
 over at its kernel address, `22c29ec` the loader prints `CTR_EL0`,
 `5ac112e` the ADT writer takes a board, `7afee93` the build script takes
 its board as an argument, `07200cf` the documentation of step 1, `76ee13a`
-the patches 0019–0021 (E7).
+the patches 0019–0021 (E7), `6235310` the documentation of step 2,
+`f6c97f2` the patches 0022–0030 and the pthread kernel library (E9),
+`2ebc641` the RAM disk in the payload and `tools/init/dtv-init` (E9).
 
 **Ready for the board:** `build/netboot/darwintv/` = `kernel8.img` (loader,
 20,296 bytes, kept as `build/xnu-pi5/loader8.step1.img`), `config.txt`
@@ -292,7 +295,10 @@ the patches 0019–0021 (E7).
 bytes). For the boot after that, `build/xnu-pi5/payload.step2.bin`: the
 `BCM2712` kernel of E7, 10,135,840 bytes, to be copied as `payload.bin`
 (`payload.step1.bin` is the one before it, if step 2 stops too early on
-the board). The TFTP root of the PiKVM is `/srv/tftp` with
+the board). Then `build/xnu-pi5/payload.step3.bin`: the kernel of E9 with
+its RAM disk, 10,202,800 bytes, 11 segments, command line
+`debug=0xc serial=1 cpus=1 keepsyms=1 -noprogress rd=md0 allow_static_exec`.
+The TFTP root of the PiKVM is `/srv/tftp` with
 no prefix: only `BOOT_ORDER` is to change in the EEPROM, so nothing else
 from `configs/pi5/eeprom-netboot.conf` applies (no `TFTP_IP`, no
 `TFTP_PREFIX_STR`).
@@ -327,6 +333,48 @@ from `configs/pi5/eeprom-netboot.conf` applies (no `TFTP_IP`, no
    its first number), then the GIC line and `Darwin Kernel Version` on the
    UART (M1b), and however far the kernel gets on the board.
 
+### 2026-12-06, 23:20–02:10 — the kernel's third step, under QEMU
+
+A sub-agent did it on the XNU tree while the bench agent had the Pi 5 (E8).
+Nothing here touched the plug.
+
+**E9 — QEMU, "loader → BCM2712 kernel → RAM-disk root → process 1".**
+The kernel of `patches/0001`–`0030`, built with the command of E7
+(10,167,072 bytes, **0 undefined symbol**), with the first userland program
+as the RAM disk of the payload:
+
+    make -C tools/init
+    .venv/bin/python -m tools.payload pack \
+        --kernel third_party/xnu/BUILD/obj/RELEASE_ARM64_BCM2712/kernel.release.bcm2712 \
+        --phys-base 0x43000000 --mem-size 0x7D000000 --board virt \
+        --ramdisk tools/init/dtv-init \
+        --cmdline "debug=0xc serial=1 cpus=1 keepsyms=1 -noprogress rd=md0 allow_static_exec" \
+        --out build/xnu-virt/payload.bin
+    make qemu BOARD=qemu-virt-dtb QEMU_EXTRA="-initrd build/xnu-virt/payload.bin"
+
+Result (QEMU 11.1.0), after the GIC line and the banner of E7:
+
+    BSD root: md0, major 1, minor 0
+    IOSecureBSDRoot: no platform expert has matched; the root device md0 is not authenticated
+    load_init_program: attempting to load /sbin/launchd
+    dtv-init: process 1 is running, pid 1, from the RAM disk behind /sbin/launchd
+    dtv-init: tick 1
+
+**Diagnosis, one patch per stop** (`docs/patches.md` has them all): the
+pthread panic at `pthread_shims.c:318` (0022, the kernel half of libpthread
+linked into the image); a TCP Fast Open cookie with no key (0023); mockfs
+not built (0024); `IOSecureBSDRoot()` through a NULL platform expert (0025);
+SHA-256 with no crypto module (0026); a 32-bit shortcut of mockfs (0027); a
+RELEASE kernel that refuses static executables (0028); no AMFI to answer
+`exec` (0029); and process 1's first syscall, which never returned until the
+core was declared to enforce PAN (0030).
+
+**Result:** the kernel mounts the RAM disk, execs `/sbin/launchd` from it,
+and the program prints and ticks. The root is mounted about 30 s after the
+kernel's early lines and process 1 starts 30 s later: the two waits of IOKit
+matching, which never completes on this board (Q35). Checked on a clean
+checkout: the 30 patches apply to the same tree, `make check` passes.
+
 ## Dead ends (do not retry)
 
 | Idea | Why not |
@@ -349,6 +397,8 @@ from `configs/pi5/eeprom-netboot.conf` applies (no `TFTP_IP`, no
 | A platform expert that does not call `ml_set_max_cpus()` | The boot sleeps for good in `kperf_init_early()`, after "keepsyms boot arg specified". |
 | `printf()` in the timer's interrupt handler | Panics: "Console I/O from interrupt-disabled context" (`osfmk/console/serial_console.c:168`). Count in a variable and read it through the debugger. |
 | Read a GIC Distributor register with the QEMU monitor (`xp`) | Crashes QEMU 11.1.0 in `gic_dist_readb`. |
+| End a wait on the bare word `FAULT` in the kernel's log | The kernel's own line `mapping deprecated VM_PAGER_FREEZER_DEFAULT to ...` contains it; the wait ended after 2 s, before the boot did. Anchor the pattern (`^FAULT`) or wait for a line of the result. |
+| A `BCM2712` kernel that does not declare `__ARM_PAN_AVAILABLE__` | On a core that enforces PAN (Cortex-A76; QEMU's model) the first syscall of process 1 never returns. Declared by patch 0030. |
 
 ## Open questions raised on the bench
 
