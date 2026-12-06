@@ -47,10 +47,11 @@ mark the confidence; do not leave it only in a chat or a code comment.
 
 In the rows that cite `R/`, it is a path of `raspberrypi/linux` at commit `c9052a63` (`rpi-6.18.y`), the commit that built the firmware's device tree; `DTB:n` is line n of that tree decompiled. The study behind them is [the research note of 2026-12-06](research/2026-12-06-pi5-storage-pcie-rp1.md).
 
-## The bench unit (measured 2026-12-05)
+## The bench unit (measured 2026-12-05 and 2026-12-06)
 
 Anthony's Pi 5 on the HIL bench, as its own bootloader reports it. The captures are not in git
-(`logs/`); the lines are quoted in `HIL_JOURNAL.md` (experiments E1 and E2).
+(`logs/`); the lines are quoted in `HIL_JOURNAL.md` (experiments E1 and E2, and the entry of
+2026-12-05 23:20 to 2026-12-06 06:45: the EEPROM change, the network boot, the first XNU boot).
 
 | Fact | Value | Source | Confidence |
 |---|---|---|---|
@@ -64,6 +65,19 @@ Anthony's Pi 5 on the HIL bench, as its own bootloader reports it. The captures 
 | UART at 115200 | the bootloader log is decoded cleanly at 115200 8N1 through the PiKVM's FT232R on the 3-pin debug connector | same captures | A (115200 only; Q1 stays open for the faster rates) |
 | HDMI sinks | `DISP0: HPD=0 EDID=none #0 DISP1: HDMI HPD=1 EDID=ok #2`: the HDMI capture is on the connector the firmware calls DISP1 | HDMI diagnostic snapshot, `HIL_JOURNAL.md` E2 | A |
 | Firmware base DTB | `raspberrypi/firmware` `d38af811`: `memory@0` has `reg = <0 0 0 0x28000000>`, a 640 MiB placeholder; `uart10: serial@7d001000` with `interrupts = <0 0x79 4>`; `timer` PPI 13/14/11/10; `gicv2: interrupt-controller@7fff9000` (`arm,gic-400`; `0x7fff9000+0x1000`, `0x7fffa000+0x2000`, `0x7fffc000+0x2000`, `0x7fffe000+0x2000`); `/chosen` with `bootargs` and `stdout-path`; `/reserved-memory` with `atf@0` (0x80000, `no-map`), a 64 MiB `linux,cma` pool and two disabled `nvram` nodes; no `/memreserve/` entry | `make fetch-dtb`; `dtc -I dtb -O dts` of the blob `8a2e69fd`, 2026-12-06 | A |
+| EEPROM config after the change (2026-12-05, 23:33) | `BOOT_ORDER=0xf12` in the upper slot, `0xf461` in the lower one; every boot prints `AB: P:B C:1` and `Boot mode: NETWORK (02) order f1` | written with the image of the installed release (`pieeprom-2026-05-26.bin`, `BUILD_TIMESTAMP 1779807685`), not a firmware update; `HIL_JOURNAL.md`, entry of 2026-12-05 23:20; `logs/uart_20261206-044604.log` | A |
+| Release the NAS OS would flash | `rpi-eeprom-update` 28.36: `CURRENT 1779807685`, `LATEST 1793393754`: the installed package is newer than the bootloader, so `rpi-eeprom-update -a` would flash a release | read on the Pi 5 by SSH, 2026-12-05; the test of `hil_tools/hilkit/eeprom.py` keeps the output | A |
+| Network boot | the bootloader is a PXE client: without the PXE vendor option in the DHCP offer it never sends `REQUEST` and prints `NETBOOT init failed`. With it: DHCP at +15.8 s, then `89e778fd/config.txt`, `config.txt`, `pieeprom.sig`, `bcm2712-rpi-5-b.dtb`, `kernel8.img` and `payload.bin` over TFTP; 10,269,552 bytes in 2.94 s | `HIL_JOURNAL.md`, entry of 2026-12-05 23:20; `logs/uart_20261206-044604.log` | A |
+| Kernel load address without an armstub | the firmware prints `Kernel relocated to 0x80000`: `kernel_address=0x200000` is not applied, so the loader is linked at `0x80000` on the stock path | `logs/uart_20261205-235955.log` (00:00:12, `DarwinTV: wrong load address; update EEPROM`), 25 captures of the night | A |
+| Timer frequency | `cntfrq: 0x337f980`: 54 MHz | loader line, `logs/uart_20261206-044604.log` | A |
+| Cache line and ID registers | `ctr: 0x9444c004` (64-byte lines); `mmfr1: 0x0000000010212122` (`ID_AA64MMFR1_EL1`, PAN [23:20] = 1); `isar0: 0x0000100010211120` (`ID_AA64ISAR0_EL1`: RNDR [63:60] = 0, no architected random generator; LSE [23:20] = 2; CRC32 [19:16] = 1); `pfr0: 0x1100000010111112` (`ID_AA64PFR0_EL1`: EL3 and EL2 implemented) | same | A |
+| Memory as the firmware describes it | `/memory`: `0x0+0x3f400000` and `0x40000000+0xc0000000`; reserved `0x0+0x80000` and `0x3fd23240+0x37` | loader `fdt:` lines, same capture | A |
+| Memory the kernel is given | one window: `mem 0x3c400000`, `ram end 0x3f400000`; `vm_page_bootstrap: 60779 free pages`. The upper bank of 3 GiB at `0x40000000` is not handed over (Q37) | loader and kernel lines, same capture | A |
+| GIC as the kernel finds it | `BCM2712: GICv2 distributor 0x107fff9000, CPU interface 0x107fffa000: up to 320 interrupts, 4 CPU interfaces, security extensions 1` | kernel line, same capture | A |
+| FP/SIMD at the kernel's entry | `osfmk/arm64/start.s:763` writes `CPACR_EL1` with no `isb`; the kernel printed nothing in nine boots on this board. With the loader enabling FP/SIMD first (`CPACR_EL1 = 0x300000`, then `isb`) the same kernel boots | `HIL_JOURNAL.md`, entry of 2026-12-05 23:20; the trap itself was not captured | B |
+| A boot with XNU over the network | `kernel8.img` loaded at boot +17.8 s, loader banner at +21.7 s, `Darwin Kernel Version 22.6.0` at +27.089 s, panic at +27.457 s | `logs/uart_20261206-044604.log` (04:46:46) | A |
+| First userland process on the Pi 5 | `BSD root: md0`, `load_init_program`, then `dtv-init: process 1 is running, pid pid 1 exited -- exit reason namespace 2 subcode 0xa`, and `panic: initproc failed to start`; the exit is not decoded (Q36) | same | A (the lines); the cause is open |
+| Boot of the NAS OS with the DHCP + TFTP service uninstalled | `Boot mode: NETWORK (02) order f1`, the network attempt fails, then the SD card: `NasPi login:` at boot +141.7 s | `logs/uart_20261206-063921.log` (06:39–06:42) | A |
 
 ## Apple TV / tvOS target
 

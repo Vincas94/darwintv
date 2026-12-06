@@ -375,6 +375,96 @@ kernel's early lines and process 1 starts 30 s later: the two waits of IOKit
 matching, which never completes on this board (Q35). Checked on a clean
 checkout: the 30 patches apply to the same tree, `make check` passes.
 
+### 2026-12-05, 23:20 – 2026-12-06, 06:45 — the EEPROM change, the network boot, XNU on the Pi 5
+
+Written on 2026-12-06 at 07:40, from the UART captures in `logs/` (not in git): the agents of
+the night stopped on their usage quota before they wrote this entry.
+The times are those of the captures.
+
+**The EEPROM (23:33).** `hil eeprom apply` could not pass its own gate: the `rpi-eeprom`
+package of the NAS OS (28.36) is newer than the installed bootloader (`LATEST 1793393754`
+against `CURRENT 1779807685`), so any `rpi-eeprom-update` would flash a release.
+The change was made by hand over SSH, on the running OS, with the image of the installed release
+(`/usr/lib/firmware/raspberrypi/bootloader-2712/default/pieeprom-2026-05-26.bin`,
+`BUILD_TIMESTAMP 1779807685`): `BOOT_ORDER=0xf12` in the upper slot; the lower slot keeps
+`0xf461`.
+It is the one EEPROM write of the project, and not a firmware update.
+Every boot since prints `AB: P:B C:1` and `Boot mode: NETWORK (02) order f1`.
+
+**The network boot.** The bootloader is a PXE client: without the PXE vendor option in the DHCP
+offer it logs every `OFFER`, never sends `REQUEST`, and ends in `NETBOOT init failed` (three
+captures before the fix; commit `73c66c7` adds `pxe-service` to the dnsmasq template).
+After it, DHCP answers at +15.8 s and the firmware fetches `89e778fd/config.txt`, `config.txt`,
+`pieeprom.sig`, `bcm2712-rpi-5-b.dtb`, `kernel8.img` and `payload.bin` from the PiKVM:
+`payload.bin`, 10,269,552 bytes, in 2.94 s (04:46:37.670 to 04:46:40.578).
+
+**The load address.** At 00:00:12 (`logs/uart_20261205-235955.log`), without an armstub, the
+firmware prints `Kernel relocated to 0x80000` and the loader answers `DarwinTV: wrong load
+address; update EEPROM`: `kernel_address=0x200000` is not applied on this path.
+The loader is now built at `0x80000` for the stock path
+(`make -C bootloader BOARD=pi5 LOAD_ADDR=0x00080000 BUILD_NAME=pi5-0x80000`).
+The EL3 armstub of the night (`logs/hil-night-20261206-tools.tgz`, 131,072 bytes served at
+01:00:44 in `logs/uart_20261206-010011.log`) is not needed any more.
+
+**Nine boots without a line from the kernel** (01:00 to 03:36; the kernels `payload.step1.bin`
+to `payload.step3.bin`, `patches/0001`–`0030`): the loader prints its lines and the kernel
+prints nothing.
+From the memory dumps of the night, the cause was read as a trap taken from kernel mode at the
+first FP or SIMD instruction: `osfmk/arm64/start.s:763` enables them with one write to
+`CPACR_EL1` and no context synchronization event after it, which QEMU forgives and the
+Cortex-A76 did not.
+Confidence B: the trap itself was never captured.
+
+**The fix, in the loader (commit `bcf4ffc`).** Just before the jump: `CPACR_EL1 = 0x300000`
+(`FPEN` = 3), then `isb`.
+
+**The handoff stub on the Pi 5 (04:43, `logs/uart_20261206-044253.log`).** `DarwinTV test
+payload` at boot +18.839 s, `payload done` at +24.541 s: the handoff works on the board.
+That stub predates its `cpacr:` line.
+
+**The first XNU boot on a Pi 5 (04:46:46, `logs/uart_20261206-044604.log`).**
+`payload.step4b.bin` (10,269,552 bytes), kernel at `0x3000000`, command line `debug=0xc serial=3
+cpus=1 keepsyms=1 -noprogress rd=md0 allow_static_exec`.
+
+| Time since power on | Event | Line |
+|---|---|---|
+| +5.532 s | bootloader | `RPi: BOOTLOADER release VERSION:086b83e3 DATE: 2026/05/26` |
+| +5.736 s | boot mode | `Boot mode: NETWORK (02) order f1` |
+| +17.999 s | payload loaded | `initramfs (payload.bin) loaded to 0x8000000 (size 0x9cb370)` |
+| +21.700 s | loader | `DarwinTV loader`, `uart: 0x107d001000`, `cntfrq: 0x337f980`, `ctr: 0x9444c004`, `mmfr1: 0x0000000010212122`, `isar0: 0x0000100010211120`, `pfr0: 0x1100000010111112` |
+| +21.700 s | memory | `fdt: memory 0x0+0x3f400000`, `0x40000000+0xc0000000`; `reserved 0x0+0x80000`, `0x3fd23240+0x37` |
+| +27.089 s | XNU | `Darwin Kernel Version 22.6.0`; `BCM2712: GICv2 distributor 0x107fff9000, CPU interface 0x107fffa000: up to 320 interrupts, 4 CPU interfaces, security extensions 1` |
+| +27.1 s | VM | `pmap_startup() init/release time: 1331 microsec`, `vm_page_bootstrap: 60779 free pages` |
+| +27.2 s | IOKit | `BCM2712: the platform expert is registered; nothing answers SecureRootName, so no root device is authenticated` |
+| +27.3 s | BSD | `BSD root: md0`, `load_init_program: attempting to load /sbin/launchd` |
+| +27.46 s | process 1 | `dtv-init: process 1 is running, pid pid 1 exited -- exit reason namespace 2 subcode 0xa, description none` |
+| +27.457 s | panic | `panic(cpu 0 caller 0xfffffff0075d713c): initproc failed to start -- exit reason namespace 2 subcode 0xa description: none` |
+
+So the firmware's handoff, the timer, the GIC, the RAM-disk root and a syscall from userland
+(the `write` that printed the first line) work on the board.
+What fails is the first process itself, right after its first line: the exit (namespace 2,
+subcode `0xa`) is not decoded (Q36).
+The kernel gets 964 MiB (`mem 0x3c400000`): the upper bank of 3 GiB is not handed to it (Q37).
+
+**The NAS OS again (06:39–06:42, `logs/uart_20261206-063921.log`).** With the DHCP + TFTP
+service uninstalled, the bootloader still tries the network first (`Boot mode: NETWORK (02)
+order f1`), fails, and boots the SD card: `Debian GNU/Linux 13 NasPi ttyAMA10` at boot +70.6 s
+and `NasPi login:` at boot +141.739 s (06:41:56.833).
+The plug was cut at 06:42:39, 43 s after the prompt: the shutdown over SSH was not confirmed on
+the UART, so the next boot of the NAS OS should show `journalctl -b -1`.
+
+**The bench as it was left (06:45).**
+
+- Plug off (alias and MAC verified).
+- `darwintv-netboot.service`: inactive, not found (uninstalled by `hil setup --uninstall`).
+- `/srv/tftp` on the PiKVM still holds `bcm2712-rpi-5-b.dtb`, `config.txt`, `kernel8.img`
+  (20,296 bytes, the loader before its FP/SIMD fix) and `payload.bin` (6,332 bytes, the old
+  stub): harmless while the service is not installed, and gone at the next `hil setup`.
+- The SD card was never written by us; the global `known_hosts` of the Mac was not touched.
+
+**Not measured on the board:** `cpacr:` (the stub was rebuilt with that line after its boot),
+the probe payload (`make testpayload VARIANT=probe`), and serial input from the PiKVM (Q38).
+
 ## Dead ends (do not retry)
 
 | Idea | Why not |
