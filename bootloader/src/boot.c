@@ -62,16 +62,6 @@ static void fail(const char *message)
 	}
 }
 
-static int string_is(const uint8_t *data, int len, const char *text)
-{
-	while (*text != '\0' && len > 0 && (char)*data == *text) {
-		data++;
-		text++;
-		len--;
-	}
-	return *text == '\0' && len == 1 && *data == 0;
-}
-
 static void copy_block(uint8_t *dst, const uint8_t *src, uint64_t length)
 {
 	uint64_t i;
@@ -144,70 +134,6 @@ static void random_seed(uint8_t *seed, uint64_t dtb)
 	}
 }
 
-/* End of the RAM XNU may use: the /memory bank that holds the kernel, capped
- * by the payload's window and by the first region the firmware reserved above
- * the kernel. Without a device tree, the payload's window is all we know. */
-static uint64_t usable_ram_end(const struct fdt *fdt, uint64_t phys_base, uint64_t window)
-{
-	struct fdt_region regions[FDT_MAX_BANKS];
-	struct fdt_prop prop;
-	uint64_t bank_end = 0;
-	uint64_t limit;
-	uint32_t cursor;
-	int root;
-	int node;
-	int count;
-	int i;
-
-	if (fdt == 0 || (root = fdt_root(fdt)) < 0) {
-		return phys_base + window;
-	}
-	cursor = 0;
-	while ((node = fdt_children(fdt, root, &cursor)) >= 0) {
-		if (fdt_prop(fdt, node, "device_type", &prop) == 0 ||
-		    string_is(prop.data, prop.len, "memory") == 0) {
-			continue;
-		}
-		count = fdt_regions(fdt, node, "reg", regions, FDT_MAX_BANKS,
-				    fdt_cells(fdt, node, "#address-cells", 2),
-				    fdt_cells(fdt, node, "#size-cells", 2));
-		for (i = 0; i < count; i++) {
-			if (regions[i].start <= phys_base &&
-			    phys_base - regions[i].start < regions[i].size &&
-			    regions[i].start + regions[i].size > bank_end) {
-				bank_end = regions[i].start + regions[i].size;
-			}
-		}
-	}
-	limit = bank_end != 0 ? bank_end : phys_base + window;
-	if (limit > phys_base + window) {
-		limit = phys_base + window;
-	}
-
-	node = fdt_path(fdt, "/reserved-memory");
-	if (node >= 0) {
-		cursor = 0;
-		while ((count = fdt_children(fdt, node, &cursor)) >= 0) {
-			int n = fdt_regions(fdt, count, "reg", regions, FDT_MAX_BANKS,
-					    fdt_cells(fdt, node, "#address-cells", 2),
-					    fdt_cells(fdt, node, "#size-cells", 2));
-
-			for (i = 0; i < n; i++) {
-				if (regions[i].start > phys_base && regions[i].start < limit) {
-					limit = regions[i].start;
-				}
-			}
-		}
-	}
-	count = fdt_reserved(fdt, regions, FDT_MAX_BANKS);
-	for (i = 0; i < count; i++) {
-		if (regions[i].start > phys_base && regions[i].start < limit) {
-			limit = regions[i].start;
-		}
-	}
-	return limit;
-}
-
 void boot_handoff(const struct fdt *fdt, uint64_t dtb, const struct payload_info *info)
     __attribute__((noreturn));
 
@@ -243,7 +169,9 @@ void boot_handoff(const struct fdt *fdt, uint64_t dtb, const struct payload_info
 	if (((phys_base ^ (header->virt_base - KERNEL_HEADER_OFFSET)) & (L2_BLOCK_32M - 1u)) != 0) {
 		fail("kernel base is not aligned like its link address");
 	}
-	ram_end = usable_ram_end(fdt, phys_base, header->mem_size);
+	/* The RAM the kernel may use ends where the firmware's first reservation
+	 * above the image starts (fdt_ram_limit); nothing of ours goes past it. */
+	ram_end = fdt_ram_limit(fdt, phys_base, header->mem_size);
 	kernel_end = phys_base + KERNEL_HEADER_OFFSET;
 	for (i = 0; i < header->nsegs; i++) {
 		const struct payload_segment *seg = &info->segments[i];

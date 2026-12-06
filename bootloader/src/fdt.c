@@ -14,6 +14,17 @@
 
 #define FDT_HEADER_SIZE 40u
 #define FDT_NAME_MAX 256
+/* Nesting the reader follows when it looks for the parent of a node. */
+#define FDT_MAX_DEPTH 32
+/* Cells of a reg property when neither the node nor an ancestor declares
+ * them (Devicetree specification). */
+#define FDT_ADDRESS_CELLS 2u
+#define FDT_SIZE_CELLS 1u
+/* #interrupt-cells of a GIC, the default when the interrupt parent of the
+ * console does not declare it: the value of the firmware tree of the Pi 5. */
+#define FDT_INTERRUPT_CELLS 3u
+/* The most cells of one interrupt the reader prints. */
+#define FDT_MAX_CELLS 8u
 /* Cursor value of an exhausted children walk. */
 #define FDT_DONE UINT32_MAX
 
@@ -22,9 +33,16 @@ static int fits(const struct fdt *fdt, uint32_t offset, uint32_t length)
 	return offset <= fdt->size && length <= fdt->size - offset;
 }
 
+/* The blob at offset, which fits() has checked. */
+static const uint8_t *at(const struct fdt *fdt, uint32_t offset)
+{
+	return (const uint8_t *)(fdt->base + offset);
+}
+
+/* Big-endian cells at offset, at most two (64 bits). */
 static uint32_t get32(const struct fdt *fdt, uint32_t offset)
 {
-	const uint8_t *p = fdt->blob + offset;
+	const uint8_t *p = at(fdt, offset);
 
 	return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) | ((uint32_t)p[2] << 8) |
 	       (uint32_t)p[3];
@@ -32,7 +50,7 @@ static uint32_t get32(const struct fdt *fdt, uint32_t offset)
 
 static uint32_t prop_offset(const struct fdt *fdt, const struct fdt_prop *prop)
 {
-	return (uint32_t)(prop->data - fdt->blob);
+	return (uint32_t)((uintptr_t)prop->data - fdt->base);
 }
 
 /* Big-endian cells at offset, at most two (64 bits). */
@@ -61,7 +79,7 @@ static uint32_t node_body(const struct fdt *fdt, uint32_t node)
 {
 	uint32_t off = node + 4u;
 
-	while (off < fdt->size && fdt->blob[off] != 0) {
+	while (off < fdt->size && at(fdt, off)[0] != 0) {
 		off++;
 	}
 	if (off >= fdt->size) {
@@ -99,7 +117,7 @@ static uint32_t skip_token(const struct fdt *fdt, uint32_t off)
 
 int fdt_open(struct fdt *fdt, const void *blob, uint32_t max_size)
 {
-	fdt->blob = (const uint8_t *)blob;
+	fdt->base = (uintptr_t)blob;
 	fdt->size = 0;
 	if (max_size < FDT_HEADER_SIZE || get32(fdt, 0) != FDT_MAGIC) {
 		return 0;
@@ -130,13 +148,13 @@ const char *fdt_name(const struct fdt *fdt, int node)
 	if (node < 0) {
 		return "";
 	}
-	while (end < fdt->size && fdt->blob[end] != 0 && end - off < FDT_NAME_MAX) {
+	while (end < fdt->size && at(fdt, end)[0] != 0 && end - off < FDT_NAME_MAX) {
 		end++;
 	}
 	if (end >= fdt->size || end - off >= FDT_NAME_MAX) {
 		return "";
 	}
-	return (const char *)(fdt->blob + off);
+	return (const char *)at(fdt, off);
 }
 
 int fdt_children(const struct fdt *fdt, int parent, uint32_t *cursor)
@@ -186,6 +204,46 @@ int fdt_children(const struct fdt *fdt, int parent, uint32_t *cursor)
 	return -1;
 }
 
+/*
+ * Parent of a node: -1 for the root, and for a node the walk does not reach.
+ * The structure block is read once from the root, with the open nodes on a
+ * stack, so the answer comes from the nesting alone and a malformed tree
+ * cannot loop.
+ */
+static int parent_of(const struct fdt *fdt, int node)
+{
+	uint32_t stack[FDT_MAX_DEPTH];
+	uint32_t depth = 0;
+	uint32_t off = fdt->off_struct;
+	uint32_t token;
+
+	while (off != 0 && fits(fdt, off, 4)) {
+		token = get32(fdt, off);
+		if (token == FDT_END) {
+			break;
+		}
+		if (token == FDT_BEGIN_NODE) {
+			if ((int)off == node) {
+				return depth != 0 ? (int)stack[depth - 1u] : -1;
+			}
+			if (depth >= FDT_MAX_DEPTH) {
+				return -1;
+			}
+			stack[depth++] = off;
+			off = node_body(fdt, off);
+		} else if (token == FDT_END_NODE) {
+			if (depth == 0) {
+				break;
+			}
+			depth--;
+			off += 4u;
+		} else {
+			off = skip_token(fdt, off);
+		}
+	}
+	return -1;
+}
+
 int fdt_child(const struct fdt *fdt, int parent, const char *name)
 {
 	uint32_t cursor = 0;
@@ -231,8 +289,8 @@ int fdt_path(const struct fdt *fdt, const char *path)
 /* NUL-terminated string in the strings block, or 0. */
 static const char *string_at(const struct fdt *fdt, uint32_t offset)
 {
-	const uint8_t *end = fdt->blob + fdt->size;
-	const uint8_t *p = fdt->blob + fdt->off_strings + offset;
+	const uint8_t *end = at(fdt, fdt->size);
+	const uint8_t *p = at(fdt, fdt->off_strings + offset);
 
 	if (offset > fdt->size || fdt->off_strings + offset > fdt->size) {
 		return 0;
@@ -240,7 +298,7 @@ static const char *string_at(const struct fdt *fdt, uint32_t offset)
 	while (p < end && *p != 0) {
 		p++;
 	}
-	return p < end ? (const char *)(fdt->blob + fdt->off_strings + offset) : 0;
+	return p < end ? (const char *)at(fdt, fdt->off_strings + offset) : 0;
 }
 
 int fdt_prop(const struct fdt *fdt, int node, const char *name, struct fdt_prop *prop)
@@ -278,7 +336,7 @@ int fdt_prop(const struct fdt *fdt, int node, const char *name, struct fdt_prop 
 				return 0;
 			}
 			if (string_equal(pname, name)) {
-				prop->data = fdt->blob + off + 12u;
+				prop->data = at(fdt, off + 12u);
 				prop->len = (int)len;
 				return 1;
 			}
@@ -288,14 +346,164 @@ int fdt_prop(const struct fdt *fdt, int node, const char *name, struct fdt_prop 
 	return 0;
 }
 
+/* Length of text. */
+static int text_length(const char *text)
+{
+	int length = 0;
+
+	while (text[length] != '\0') {
+		length++;
+	}
+	return length;
+}
+
+/* Whether a property is the one string text, NUL included. */
+static int prop_is_string(const struct fdt_prop *prop, const char *text)
+{
+	return prop->len == text_length(text) + 1 &&
+	       string_equal((const char *)prop->data, text) != 0;
+}
+
+/* Whether one of the NUL-separated strings of a property is text. */
+static int prop_has_string(const struct fdt_prop *prop, const char *text)
+{
+	int i = 0;
+
+	while (i < prop->len) {
+		int j = 0;
+
+		while (i + j < prop->len && prop->data[i + j] == (uint8_t)text[j] &&
+		       text[j] != '\0') {
+			j++;
+		}
+		if (i + j < prop->len && prop->data[i + j] == 0 && text[j] == '\0') {
+			return 1;
+		}
+		while (i < prop->len && prop->data[i] != 0) {
+			i++;
+		}
+		i++;
+	}
+	return 0;
+}
+
+/*
+ * The node, from node up to the root, that declares a property, with the
+ * property in *prop; -1 if none does.
+ */
+static int inherited_prop(const struct fdt *fdt, int node, const char *name, struct fdt_prop *prop)
+{
+	int owner;
+
+	for (owner = node; owner >= 0; owner = parent_of(fdt, owner)) {
+		if (fdt_prop(fdt, owner, name, prop) != 0) {
+			return owner;
+		}
+	}
+	return -1;
+}
+
+/*
+ * Every node of the tree in document order, the root first: *cursor = 0
+ * starts, then each call returns a node or -1.
+ */
+static int next_node(const struct fdt *fdt, uint32_t *cursor)
+{
+	uint32_t off = *cursor != 0 ? *cursor : fdt->off_struct;
+	uint32_t token;
+
+	while (off != 0 && fits(fdt, off, 4)) {
+		token = get32(fdt, off);
+		if (token == FDT_BEGIN_NODE) {
+			uint32_t node = off;
+
+			off = node_body(fdt, off);
+			*cursor = off != 0 ? off : FDT_DONE;
+			return (int)node;
+		}
+		if (token == FDT_END) {
+			break;
+		}
+		off = token == FDT_END_NODE ? off + 4u : skip_token(fdt, off);
+	}
+	*cursor = FDT_DONE;
+	return -1;
+}
+
+/*
+ * The first node of the tree, in document order, whose "compatible" strings
+ * hold text; -1 if there is none.
+ */
+static int find_compatible(const struct fdt *fdt, const char *text)
+{
+	struct fdt_prop prop;
+	uint32_t cursor = 0;
+	int node;
+
+	while ((node = next_node(fdt, &cursor)) >= 0) {
+		if (fdt_prop(fdt, node, "compatible", &prop) != 0 && prop_has_string(&prop, text)) {
+			return node;
+		}
+	}
+	return -1;
+}
+
+/* The node whose "phandle" is the value; -1 if there is none. */
+static int find_phandle(const struct fdt *fdt, uint32_t phandle)
+{
+	struct fdt_prop prop;
+	uint32_t cursor = 0;
+	int node;
+
+	while (phandle != 0 && (node = next_node(fdt, &cursor)) >= 0) {
+		if (fdt_prop(fdt, node, "phandle", &prop) != 0 && prop.len == 4 &&
+		    get32(fdt, prop_offset(fdt, &prop)) == phandle) {
+			return node;
+		}
+	}
+	return -1;
+}
+
+/*
+ * Effective #address-cells or #size-cells of a node, for the reg of its
+ * children: the node's own property, else the nearest ancestor's, else dflt.
+ * The two properties are inherited (Devicetree specification), so a node
+ * that does not declare them is read like its parent. One function answers
+ * for the report and for the limit of usable RAM: they cannot disagree.
+ */
 uint32_t fdt_cells(const struct fdt *fdt, int node, const char *name, uint32_t dflt)
 {
 	struct fdt_prop prop;
 
-	if (fdt_prop(fdt, node, name, &prop) == 0 || prop.len != 4) {
-		return dflt;
+	if (inherited_prop(fdt, node, name, &prop) >= 0 && prop.len == 4) {
+		return get32(fdt, prop_offset(fdt, &prop));
 	}
-	return get32(fdt, prop_offset(fdt, &prop));
+	return dflt;
+}
+
+/*
+ * The address of a node: the address cells of its reg property, read with the
+ * cells of its parent. A parent may declare no size cell at all, as /cpus
+ * does; 0 is returned when there is no such address.
+ */
+static int node_address(const struct fdt *fdt, int node, uint64_t *address)
+{
+	struct fdt_prop prop;
+	int parent = parent_of(fdt, node);
+	uint32_t address_cells;
+	uint32_t size_cells;
+
+	if (parent < 0) {
+		return 0;
+	}
+	address_cells = fdt_cells(fdt, parent, "#address-cells", FDT_ADDRESS_CELLS);
+	size_cells = fdt_cells(fdt, parent, "#size-cells", FDT_SIZE_CELLS);
+	if (fdt_prop(fdt, node, "reg", &prop) == 0 || address_cells < 1u || address_cells > 2u ||
+	    size_cells > 2u || (uint32_t)prop.len < 4u * (address_cells + size_cells)) {
+		return 0;
+	}
+	*address = read_cells(fdt, prop_offset(fdt, &prop), address_cells);
+	return 1;
 }
 
 int fdt_regions(const struct fdt *fdt, int node, const char *name, struct fdt_region *out, int max,
@@ -334,7 +542,9 @@ int fdt_initrd(const struct fdt *fdt, struct fdt_region *out)
 	if (node < 0) {
 		return 0;
 	}
-	cells = fdt_cells(fdt, fdt_root(fdt), "#address-cells", 2);
+	/* The address cells of the root, as before: a property of /chosen itself
+	 * has no parent to take them from. */
+	cells = fdt_cells(fdt, fdt_root(fdt), "#address-cells", FDT_ADDRESS_CELLS);
 	if (cells < 1u || cells > 2u || fdt_prop(fdt, node, "linux,initrd-start", &start) == 0 ||
 	    fdt_prop(fdt, node, "linux,initrd-end", &end) == 0 ||
 	    (uint32_t)start.len != 4u * cells || (uint32_t)end.len != 4u * cells) {
@@ -365,6 +575,106 @@ int fdt_reserved(const struct fdt *fdt, struct fdt_region *out, int max)
 	return count;
 }
 
+/* The root children whose device_type is "memory", one at a time: *cursor = 0
+ * starts, then each call returns a node or -1. */
+static int next_memory_node(const struct fdt *fdt, int root, uint32_t *cursor)
+{
+	struct fdt_prop prop;
+	int node;
+
+	while ((node = fdt_children(fdt, root, cursor)) >= 0) {
+		if (fdt_prop(fdt, node, "device_type", &prop) != 0 && prop.len == 7 &&
+		    string_equal((const char *)prop.data, "memory") != 0) {
+			return node;
+		}
+	}
+	return -1;
+}
+
+/* Banks of every memory node, each read with the cells its node inherits. */
+static int memory_banks(const struct fdt *fdt, struct fdt_region *out, int max)
+{
+	uint32_t cursor = 0;
+	int total = 0;
+	int root = fdt_root(fdt);
+	int node;
+
+	if (root < 0) {
+		return 0;
+	}
+	while (total < max && (node = next_memory_node(fdt, root, &cursor)) >= 0) {
+		total += fdt_regions(fdt, node, "reg", out + total, max - total,
+				     fdt_cells(fdt, node, "#address-cells", FDT_ADDRESS_CELLS),
+				     fdt_cells(fdt, node, "#size-cells", FDT_SIZE_CELLS));
+	}
+	return total;
+}
+
+/* Regions of the /reserved-memory children that have a reg property, each read
+ * with the cells /reserved-memory inherits. */
+static int reserved_regions(const struct fdt *fdt, struct fdt_region *out, int max)
+{
+	uint32_t cursor = 0;
+	int total = 0;
+	int node = fdt_path(fdt, "/reserved-memory");
+	int child;
+
+	if (node < 0) {
+		return 0;
+	}
+	while (total < max && (child = fdt_children(fdt, node, &cursor)) >= 0) {
+		total += fdt_regions(fdt, child, "reg", out + total, max - total,
+				     fdt_cells(fdt, node, "#address-cells", FDT_ADDRESS_CELLS),
+				     fdt_cells(fdt, node, "#size-cells", FDT_SIZE_CELLS));
+	}
+	return total;
+}
+
+/*
+ * End of the RAM XNU may use: the /memory bank that holds base, capped by
+ * base + window, and cut at the start of the first region the firmware
+ * reserved above base, among the /reserved-memory children and the memory
+ * reservation block. Without a bank that holds base, the window is all we
+ * know. The report prints the very regions this computes from.
+ */
+uint64_t fdt_ram_limit(const struct fdt *fdt, uint64_t base, uint64_t window)
+{
+	struct fdt_region regions[FDT_MAX_BANKS];
+	uint64_t bank_end = 0;
+	uint64_t limit;
+	int count;
+	int i;
+
+	if (fdt == 0 || fdt_root(fdt) < 0) {
+		return base + window;
+	}
+	count = memory_banks(fdt, regions, FDT_MAX_BANKS);
+	for (i = 0; i < count; i++) {
+		if (regions[i].start <= base && base - regions[i].start < regions[i].size &&
+		    regions[i].start + regions[i].size > bank_end) {
+			bank_end = regions[i].start + regions[i].size;
+		}
+	}
+	limit = bank_end != 0 ? bank_end : base + window;
+	if (limit > base + window) {
+		limit = base + window;
+	}
+
+	count = reserved_regions(fdt, regions, FDT_MAX_BANKS);
+	for (i = 0; i < count; i++) {
+		if (regions[i].start > base && regions[i].start < limit) {
+			limit = regions[i].start;
+		}
+	}
+	count = fdt_reserved(fdt, regions, FDT_MAX_BANKS);
+	for (i = 0; i < count; i++) {
+		if (regions[i].start > base && regions[i].start < limit) {
+			limit = regions[i].start;
+		}
+	}
+	return limit;
+}
+
 /* Prints "label: 0xstart+0xsize" lines; the first one gets the label. */
 static void report_regions(const char *label, const struct fdt_region *regions, int count)
 {
@@ -393,17 +703,200 @@ static void report_string(const char *label, const struct fdt_prop *prop)
 	pl011_puts(PL011_BASE, "\n");
 }
 
+/* A 32-bit number in decimal. */
+static void report_decimal(uint32_t value)
+{
+	char digits[10];
+	int n = 0;
+
+	do {
+		digits[n++] = (char)('0' + value % 10u);
+		value /= 10u;
+	} while (value != 0);
+	while (n > 0) {
+		pl011_putc(PL011_BASE, digits[--n]);
+	}
+}
+
+/* Effective cells of a node as "address/size" in decimal, or "absent". */
+static void report_cells(const struct fdt *fdt, int node)
+{
+	if (node < 0) {
+		pl011_puts(PL011_BASE, "absent");
+		return;
+	}
+	report_decimal(fdt_cells(fdt, node, "#address-cells", FDT_ADDRESS_CELLS));
+	pl011_putc(PL011_BASE, '/');
+	report_decimal(fdt_cells(fdt, node, "#size-cells", FDT_SIZE_CELLS));
+}
+
+/* The NUL-separated strings of a property, separated by spaces. */
+static void report_strings(const struct fdt_prop *prop)
+{
+	char text[129];
+	int i;
+
+	if (prop->len == 0) {
+		pl011_puts(PL011_BASE, "empty");
+		return;
+	}
+	for (i = 0; i < prop->len && i < (int)sizeof(text) - 1; i++) {
+		text[i] = prop->data[i] != 0 ? (char)prop->data[i] : ' ';
+	}
+	while (i > 0 && text[i - 1] == ' ') {
+		i--; /* the separator of a last string that is not printed */
+	}
+	text[i] = '\0';
+	pl011_puts(PL011_BASE, text);
+}
+
+/* A string property of a node, or "absent". */
+static void report_string_value(const struct fdt *fdt, int node, const char *name)
+{
+	struct fdt_prop prop;
+
+	if (fdt_prop(fdt, node, name, &prop) == 0) {
+		pl011_puts(PL011_BASE, "absent");
+	} else {
+		report_strings(&prop);
+	}
+}
+
+/* /psci: the conduit the other cores are started through. */
+static void report_psci(const struct fdt *fdt)
+{
+	int node = fdt_path(fdt, "/psci");
+
+	if (node < 0) {
+		pl011_puts(PL011_BASE, "fdt:     psci absent\n");
+		return;
+	}
+	pl011_puts(PL011_BASE, "fdt:     psci method ");
+	report_string_value(fdt, node, "method");
+	pl011_puts(PL011_BASE, " compatible ");
+	report_string_value(fdt, node, "compatible");
+	pl011_puts(PL011_BASE, "\n");
+}
+
+/* Every cpu node under /cpus: its core number, how it is started, its state. */
+static void report_cpus(const struct fdt *fdt)
+{
+	struct fdt_prop prop;
+	uint64_t address;
+	uint32_t cursor = 0;
+	int cpus = fdt_path(fdt, "/cpus");
+	int found = 0;
+	int node;
+
+	if (cpus < 0) {
+		pl011_puts(PL011_BASE, "fdt:     cpus absent\n");
+		return;
+	}
+	while ((node = fdt_children(fdt, cpus, &cursor)) >= 0) {
+		if (fdt_prop(fdt, node, "device_type", &prop) == 0 ||
+		    !prop_is_string(&prop, "cpu")) {
+			continue; /* cpu-map and the like */
+		}
+		found = 1;
+		pl011_puts(PL011_BASE, "fdt:     cpu ");
+		pl011_puts(PL011_BASE, fdt_name(fdt, node));
+		pl011_puts(PL011_BASE, " reg ");
+		if (node_address(fdt, node, &address) != 0) {
+			pl011_put_hex(PL011_BASE, (uintptr_t)address);
+		} else {
+			pl011_puts(PL011_BASE, "absent");
+		}
+		pl011_puts(PL011_BASE, " enable-method ");
+		report_string_value(fdt, node, "enable-method");
+		pl011_puts(PL011_BASE, " state ");
+		report_string_value(fdt, node, "status");
+		pl011_puts(PL011_BASE, "\n");
+	}
+	if (found == 0) {
+		pl011_puts(PL011_BASE, "fdt:     cpu absent\n");
+	}
+}
+
+/*
+ * The interrupt of the console: the first node whose "compatible" holds
+ * "arm,pl011", the one the kernel takes for its console (patch 0014). Its
+ * "interrupts" are read with the #interrupt-cells of its interrupt parent,
+ * the "interrupt-parent" of the node or of its nearest ancestor. With three
+ * cells the first is 0 for a shared peripheral interrupt of the GIC, whose
+ * INTIDs start at 32.
+ */
+static void report_uart(const struct fdt *fdt)
+{
+	struct fdt_prop prop;
+	struct fdt_prop parent;
+	uint32_t cells = FDT_INTERRUPT_CELLS;
+	uint32_t count;
+	uint32_t i;
+	int controller = -1;
+	int declared;
+	int uart = find_compatible(fdt, "arm,pl011");
+
+	if (uart < 0) {
+		pl011_puts(PL011_BASE, "fdt:     uart absent\n");
+		pl011_puts(PL011_BASE, "fdt:     uart intid: absent\n");
+		return;
+	}
+	if (inherited_prop(fdt, uart, "interrupt-parent", &parent) >= 0 && parent.len == 4) {
+		controller = find_phandle(fdt, get32(fdt, prop_offset(fdt, &parent)));
+	}
+	declared = controller >= 0 && fdt_prop(fdt, controller, "#interrupt-cells", &parent) != 0 &&
+		   parent.len == 4 && get32(fdt, prop_offset(fdt, &parent)) >= 1u &&
+		   get32(fdt, prop_offset(fdt, &parent)) <= FDT_MAX_CELLS;
+	if (declared) {
+		cells = get32(fdt, prop_offset(fdt, &parent));
+	}
+
+	pl011_puts(PL011_BASE, "fdt:     uart ");
+	pl011_puts(PL011_BASE, fdt_name(fdt, uart));
+	pl011_puts(PL011_BASE, " interrupts ");
+	if (fdt_prop(fdt, uart, "interrupts", &prop) == 0) {
+		pl011_puts(PL011_BASE, "absent");
+	} else {
+		/* The first interrupt: cells cells, or all the property holds. */
+		count = (uint32_t)prop.len / 4u;
+		if (count > cells) {
+			count = cells;
+		}
+		for (i = 0; i < count; i++) {
+			if (i != 0) {
+				pl011_putc(PL011_BASE, ' ');
+			}
+			report_decimal(get32(fdt, prop_offset(fdt, &prop) + 4u * i));
+		}
+	}
+	pl011_puts(PL011_BASE, " interrupt-cells ");
+	report_decimal(cells);
+	if (!declared) {
+		pl011_puts(PL011_BASE, " (default)");
+	}
+	pl011_puts(PL011_BASE, "\n");
+
+	pl011_puts(PL011_BASE, "fdt:     uart intid: ");
+	if (cells == FDT_INTERRUPT_CELLS && fdt_prop(fdt, uart, "interrupts", &prop) != 0 &&
+	    (uint32_t)prop.len >= 12u && get32(fdt, prop_offset(fdt, &prop)) == 0u) {
+		report_decimal(get32(fdt, prop_offset(fdt, &prop) + 4u) + 32u);
+	} else {
+		pl011_puts(PL011_BASE, "absent");
+	}
+	pl011_puts(PL011_BASE, "\n");
+}
+
 void fdt_report(const struct fdt *fdt)
 {
 	struct fdt_region regions[FDT_MAX_BANKS];
 	struct fdt_prop prop;
-	uint32_t address_cells;
-	uint32_t size_cells;
+	uint64_t total = 0;
 	uint32_t cursor = 0;
 	int root = fdt_root(fdt);
+	int reserved;
 	int node;
-	int child;
 	int count;
+	int i;
 
 	if (root < 0) {
 		pl011_puts(PL011_BASE, "fdt:     no root node\n");
@@ -412,38 +905,50 @@ void fdt_report(const struct fdt *fdt)
 	if (fdt_prop(fdt, root, "model", &prop) != 0) {
 		report_string("fdt:     model ", &prop);
 	}
-	address_cells = fdt_cells(fdt, root, "#address-cells", 2);
-	size_cells = fdt_cells(fdt, root, "#size-cells", 1);
 
-	/* The memory node is the root child whose device_type is "memory". */
-	while ((node = fdt_children(fdt, root, &cursor)) >= 0) {
-		if (fdt_prop(fdt, node, "device_type", &prop) == 0 || prop.len != 7 ||
-		    string_equal((const char *)prop.data, "memory") == 0) {
-			continue;
+	/* The cells every region below is read with, address / size, so that the
+	 * log shows the tree the firmware built at boot. There is usually one
+	 * memory node; a tree with more gets them all, separated by commas. */
+	reserved = fdt_path(fdt, "/reserved-memory");
+	cursor = 0;
+	pl011_puts(PL011_BASE, "fdt:     cells root ");
+	report_cells(fdt, root);
+	pl011_puts(PL011_BASE, " memory ");
+	for (count = 0; count < FDT_MAX_BANKS && (node = next_memory_node(fdt, root, &cursor)) >= 0;
+	     count++) {
+		if (count != 0) {
+			pl011_puts(PL011_BASE, ",");
 		}
-		count = fdt_regions(fdt, node, "reg", regions, FDT_MAX_BANKS,
-				    fdt_cells(fdt, node, "#address-cells", address_cells),
-				    fdt_cells(fdt, node, "#size-cells", size_cells));
-		report_regions("fdt:     memory ", regions, count);
+		report_cells(fdt, node);
 	}
-
-	/* Every /reserved-memory child with a reg property is off limits. */
-	node = fdt_path(fdt, "/reserved-memory");
-	if (node >= 0) {
-		cursor = 0;
-		while ((child = fdt_children(fdt, node, &cursor)) >= 0) {
-			count = fdt_regions(fdt, child, "reg", regions, FDT_MAX_BANKS,
-					    fdt_cells(fdt, node, "#address-cells", address_cells),
-					    fdt_cells(fdt, node, "#size-cells", size_cells));
-			report_regions("fdt:     reserved ", regions, count);
-		}
+	if (count == 0) {
+		report_cells(fdt, -1);
 	}
+	pl011_puts(PL011_BASE, " reserved ");
+	report_cells(fdt, reserved);
+	pl011_puts(PL011_BASE, "\n");
 
+	count = memory_banks(fdt, regions, FDT_MAX_BANKS);
+	report_regions("fdt:     memory ", regions, count);
+	for (i = 0; i < count; i++) {
+		total += regions[i].size;
+	}
+	pl011_puts(PL011_BASE, "fdt:     memory total ");
+	pl011_put_hex(PL011_BASE, (uintptr_t)total);
+	pl011_puts(PL011_BASE, "\n");
+	count = reserved_regions(fdt, regions, FDT_MAX_BANKS);
+	report_regions("fdt:     reserved ", regions, count);
 	count = fdt_reserved(fdt, regions, FDT_MAX_BANKS);
 	report_regions("fdt:     memreserve ", regions, count);
 
-	child = fdt_path(fdt, "/chosen");
-	if (child >= 0 && fdt_prop(fdt, child, "bootargs", &prop) != 0) {
+	node = fdt_path(fdt, "/chosen");
+	if (node >= 0 && fdt_prop(fdt, node, "bootargs", &prop) != 0) {
 		report_string("fdt:     bootargs ", &prop);
 	}
+
+	/* What the kernel needs from the firmware: how the other cores are
+	 * started, and the interrupt of the console. Read-only, for the log. */
+	report_psci(fdt);
+	report_cpus(fdt);
+	report_uart(fdt);
 }

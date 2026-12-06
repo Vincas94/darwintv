@@ -1,0 +1,1000 @@
+"""The loader's device tree reader, compiled for the host.
+
+``bootloader/src/fdt.c`` is built unchanged with ``tests/loader_fdt_host.c``,
+which replaces its four UART functions by stdout. The flattened device trees
+are written here, so the tests need no hardware, QEMU, ``dtc`` or bench.
+
+The reference is the two bench captures, ``logs/uart_20261206-092252.log`` and
+``logs/uart_20261206-044604.log`` (open question Q39). The report of the loader
+shows three ``/reserved-memory`` children that its limit ignored: the report
+read them with the cells their node inherits and the limit with a default of
+its own. In those two boots the 55 bytes lay above the first bank, so the
+kernel never received them; the tests also put them inside the bank, where the
+defect would have mattered.
+
+The report also prints what the kernel needs from the firmware: /psci, the cpu
+nodes under /cpus, and the interrupt of the console. Those parsers are checked
+on trees that have the nodes, as the firmware tree of the Pi 5 and the virt
+machine of QEMU have them, and on trees that lack them or carry them broken.
+
+``DTV_LOADER_FDT_DRIVER`` names a prebuilt driver to test instead of the one
+compiled here, for example one linked with another revision of ``fdt.c``.
+"""
+
+import os
+import re
+import shutil
+import struct
+import subprocess
+from collections.abc import Callable, Iterator, Sequence
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import NamedTuple
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+DRIVER_SOURCE = ROOT / "tests" / "loader_fdt_host.c"
+READER_SOURCE = ROOT / "bootloader" / "src" / "fdt.c"
+INCLUDES = ROOT / "bootloader" / "include"
+DRIVER_OVERRIDE = "DTV_LOADER_FDT_DRIVER"
+
+FDT_MAGIC = 0xD00DFEED
+FDT_BEGIN_NODE = 1
+FDT_END_NODE = 2
+FDT_PROP = 3
+FDT_NOP = 4
+FDT_END = 9
+HEADER_SIZE = 40
+# What the driver prints for cells no node declares.
+NO_CELLS = 99
+
+Region = tuple[int, int]
+MakeTree = Callable[[], "Node"]
+
+# The Pi 5 as logs/uart_20261206-092252.log shows it: the kernel at 16 MiB, a
+# payload window of 4064 MiB, and RAM in two banks with a hole between them.
+BENCH_BASE = 0x3000000
+BENCH_WINDOW = 0xFE000000
+BENCH_BANKS: tuple[Region, ...] = ((0x0, 0x3F800000), (0x40000000, 0xC0000000))
+BENCH_BANK_END = 0x3F800000
+# The three /reserved-memory children of that log. The 55 bytes at 0x3fd233a0
+# are above the end of the first bank, in the hole: the kernel never got them.
+LOGGED_RESERVED_REGIONS: tuple[Region, ...] = (
+    (0x0, 0x80000),
+    (0x3FD233A0, 0x37),
+    (0x0, 0x0),
+)
+# The same child where it would matter: inside the bank, above the kernel, its
+# ADT and boot_args (the log ends them at 0x3a5c000).
+IN_BANK_RESERVED = 0x3C000000
+IN_BANK_RESERVED_REGIONS: tuple[Region, ...] = (
+    (0x0, 0x80000),
+    (IN_BANK_RESERVED, 0x37),
+    (0x0, 0x0),
+)
+
+
+def cells(*values: int) -> bytes:
+    """A property of 32-bit big-endian cells."""
+    return b"".join(struct.pack(">I", value & 0xFFFFFFFF) for value in values)
+
+
+def strings(*values: str) -> bytes:
+    """A property of NUL-separated strings, as "compatible" is."""
+    return b"".join(value.encode() + b"\0" for value in values)
+
+
+def reg(*regions: Region, address_cells: int = 2, size_cells: int = 1) -> bytes:
+    """A reg property: each region as its address cells, then its size cells."""
+    data = b""
+    for start, size in regions:
+        data += start.to_bytes(4 * address_cells, "big")
+        data += size.to_bytes(4 * size_cells, "big")
+    return data
+
+
+@dataclass
+class Node:
+    name: str
+    props: dict[str, bytes] = field(default_factory=dict)
+    children: list["Node"] = field(default_factory=list)
+
+    def add(self, child: "Node") -> "Node":
+        self.children.append(child)
+        return child
+
+    def find(self, *path: str) -> "Node":
+        """A descendant by the names on its path."""
+        node = self
+        for name in path:
+            node = next(child for child in node.children if child.name == name)
+        return node
+
+
+def build(root: Node, reservations: Sequence[Region] = (), *, strings_first: bool = False) -> bytes:
+    """A flattened device tree: header, memory reservation block, structure, strings.
+
+    The strings block comes first with strings_first, so that a test can cut
+    the blob inside the last property.
+    """
+    strings_block = bytearray()
+    offsets: dict[str, int] = {}
+    structure = bytearray()
+
+    def pad() -> None:
+        structure.extend(b"\0" * (-len(structure) % 4))
+
+    def string_offset(name: str) -> int:
+        if name not in offsets:
+            offsets[name] = len(strings_block)
+            strings_block.extend(name.encode() + b"\0")
+        return offsets[name]
+
+    def emit(node: Node) -> None:
+        structure.extend(struct.pack(">I", FDT_BEGIN_NODE))
+        structure.extend(node.name.encode() + b"\0")
+        pad()
+        for name, value in node.props.items():
+            structure.extend(struct.pack(">III", FDT_PROP, len(value), string_offset(name)))
+            structure.extend(value)
+            pad()
+        for child in node.children:
+            emit(child)
+        structure.extend(struct.pack(">I", FDT_END_NODE))
+
+    emit(root)
+    structure.extend(struct.pack(">I", FDT_END))
+
+    reserved = b"".join(struct.pack(">QQ", address, size) for address, size in reservations)
+    reserved += b"\0" * 16  # the terminator
+    off_reserved = HEADER_SIZE
+    if strings_first:
+        off_strings = off_reserved + len(reserved)
+        off_struct = off_strings + len(strings_block)
+        blocks = strings_block + structure
+    else:
+        off_struct = off_reserved + len(reserved)
+        off_strings = off_struct + len(structure)
+        blocks = structure + strings_block
+    header = struct.pack(
+        ">10I",
+        FDT_MAGIC,
+        off_strings + len(strings_block),
+        off_struct,
+        off_strings,
+        off_reserved,
+        17,
+        16,
+        0,
+        len(strings_block),
+        len(structure),
+    )
+    return header + reserved + blocks
+
+
+def bench_tree(
+    *,
+    root_cells: tuple[int, int] = (2, 1),
+    memory_cells: tuple[int, int] | None = (None, 2),
+    reserved_size_cells: int | None = None,
+    banks: Sequence[Region] = BENCH_BANKS,
+    reserved: Sequence[Region] = LOGGED_RESERVED_REGIONS,
+) -> Node:
+    """A tree with the shape the Pi 5 firmware builds at boot.
+
+    The root says one size cell, the memory node two of its own, and the
+    /reserved-memory node none, so its children's three-cell regions are read
+    with the one of the root: a node without the property takes its parent's.
+    ``memory_cells`` are the cells the memory node declares itself, if any.
+    """
+    address, size = root_cells
+    root = Node(
+        "",
+        {
+            "#address-cells": cells(address),
+            "#size-cells": cells(size),
+            "model": strings("Raspberry Pi 5 Model B Rev 1.1"),
+        },
+    )
+    memory_address = address if memory_cells is None or memory_cells[0] is None else memory_cells[0]
+    memory_size = size if memory_cells is None or memory_cells[1] is None else memory_cells[1]
+    memory = root.add(
+        Node(
+            "memory@0",
+            {
+                "device_type": strings("memory"),
+                "reg": reg(*banks, address_cells=memory_address, size_cells=memory_size),
+            },
+        )
+    )
+    if memory_cells is not None:
+        for name, value in zip(("#address-cells", "#size-cells"), memory_cells, strict=True):
+            if value is not None:
+                memory.props[name] = cells(value)
+    rmem = root.add(Node("reserved-memory", {"#address-cells": cells(2)}))
+    reserved_size = size if reserved_size_cells is None else reserved_size_cells
+    if reserved_size_cells is not None:
+        rmem.props["#size-cells"] = cells(reserved_size_cells)
+    for i, region in enumerate(reserved):
+        rmem.add(Node(f"r{i}@{region[0]:x}", {"reg": reg(region, size_cells=reserved_size)}))
+    return root
+
+
+class Header(NamedTuple):
+    magic: int
+    total: int
+    struct: int
+    strings: int
+    reserved: int
+    version: int
+    compatible: int
+    cpu: int
+    strings_size: int
+    struct_size: int
+
+
+def header_of(tree: bytes) -> Header:
+    return Header(*struct.unpack_from(">10I", tree))
+
+
+def patch(tree: bytes, offset: int, data: bytes) -> bytes:
+    return tree[:offset] + data + tree[offset + len(data) :]
+
+
+# --- The driver ---
+
+
+def compiler() -> str:
+    for name in (os.environ.get("CC"), "clang", "cc"):
+        if name and shutil.which(name):
+            return name
+    pytest.skip("no host C compiler: install clang")
+
+
+def sanitizer_flags(cc: str, directory: Path) -> list[str]:
+    """The sanitizer flags, when the compiler has a runtime that runs them."""
+    flags = ["-fsanitize=address,undefined", "-fno-sanitize-recover=all"]
+    source = directory / "probe.c"
+    source.write_text("int main(void)\n{\n\treturn 0;\n}\n")
+    binary = directory / "probe"
+    built = subprocess.run([cc, *flags, str(source), "-o", str(binary)], check=False)
+    if built.returncode != 0:
+        return []
+    ran = subprocess.run([str(binary)], capture_output=True, check=False)
+    return flags if ran.returncode == 0 else []
+
+
+def compile_driver(binary: Path, directory: Path) -> None:
+    cc = compiler()
+    subprocess.run(
+        [
+            cc,
+            "-std=c11",
+            "-O1",
+            "-g",
+            "-Wall",
+            "-Wextra",
+            "-Werror",
+            *sanitizer_flags(cc, directory),
+            f"-I{INCLUDES}",
+            str(DRIVER_SOURCE),
+            str(READER_SOURCE),
+            "-o",
+            str(binary),
+        ],
+        check=True,
+    )
+
+
+class Driver:
+    """The compiled reader, run on one tree at a time."""
+
+    def __init__(self, binary: Path, directory: Path) -> None:
+        self.binary = binary
+        self.tree = directory / "tree.dtb"
+
+    def run(self, tree: bytes, *args: str) -> str:
+        self.tree.write_bytes(tree)
+        result = subprocess.run(
+            [str(self.binary), str(self.tree), *args],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+        )
+        assert result.returncode == 0, f"exit {result.returncode}: {result.stderr}"
+        return result.stdout.replace("\r\n", "\n")
+
+    def report(self, tree: bytes) -> str:
+        return self.run(tree, "report")
+
+    def limit(self, tree: bytes, base: int = BENCH_BASE, window: int = BENCH_WINDOW) -> int:
+        line = self.run(tree, "limit", hex(base), hex(window))
+        found = re.fullmatch(r"ram limit: (0x[0-9a-f]+)\n", line)
+        assert found is not None, line
+        return int(found[1], 16)
+
+    def cells(self, tree: bytes, path: str, prop: str) -> int | None:
+        """The effective cells of a node; None when no node declares them."""
+        line = self.run(tree, "cells", path, prop)
+        found = re.fullmatch(r"cells: (\d+)\n", line)
+        assert found is not None, line
+        value = int(found[1])
+        return None if value == NO_CELLS else value
+
+
+@pytest.fixture(scope="session")
+def driver(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Driver]:
+    directory = tmp_path_factory.mktemp("loader-fdt")
+    binary = os.environ.get(DRIVER_OVERRIDE)
+    if binary is None:
+        path = directory / "loader_fdt_host"
+        compile_driver(path, directory)
+        binary = str(path)
+    yield Driver(Path(binary), directory)
+
+
+REGION_LINE = re.compile(r"^(?:fdt: {5}(\w+) | {9})(0x[0-9a-f]+)\+(0x[0-9a-f]+)$")
+CELLS_LINE = re.compile(r"^fdt:     cells (.*)$", re.M)
+
+
+def regions_of(text: str) -> dict[str, list[Region]]:
+    """The region lines of a report by label; a line without a label continues above."""
+    regions: dict[str, list[Region]] = {"memory": [], "reserved": [], "memreserve": []}
+    label = ""
+    for line in text.splitlines():
+        found = REGION_LINE.match(line)
+        if found is None:
+            continue
+        if found[1] is not None:
+            label = found[1]
+        regions[label].append((int(found[2], 16), int(found[3], 16)))
+    return regions
+
+
+def cells_line(text: str) -> str:
+    found = CELLS_LINE.search(text)
+    assert found is not None, text
+    return found[1]
+
+
+def limit_of_regions(regions: dict[str, list[Region]], base: int, window: int) -> int:
+    """What the lines of a report imply for the limit, as one reads them in a log."""
+    limit = base + window
+    ends = [start + size for start, size in regions["memory"] if start <= base < start + size]
+    if ends:
+        limit = min(limit, max(ends))
+    for label in ("reserved", "memreserve"):
+        for start, _size in regions[label]:
+            if base < start < limit:
+                limit = start
+    return limit
+
+
+# --- Q39: the cells are inherited, and the report and the limit agree ---
+
+
+def test_q39_a_reservation_inside_the_bank_cuts_the_limit(driver: Driver) -> None:
+    """The shape of the bench tree, /reserved-memory without #size-cells and
+    three-cell regions, with the 55 bytes where they matter: inside the bank,
+    above the kernel. The old limit read the children with two size cells, saw
+    none of them, and ran to the top of the bank."""
+    tree = build(bench_tree(reserved=IN_BANK_RESERVED_REGIONS))
+    regions = regions_of(driver.report(tree))
+    assert regions["reserved"] == list(IN_BANK_RESERVED_REGIONS)
+    assert driver.limit(tree) == IN_BANK_RESERVED
+
+
+@pytest.mark.parametrize(
+    ("banks", "reserved", "ram_end"),
+    [
+        pytest.param(BENCH_BANKS, LOGGED_RESERVED_REGIONS, 0x3F800000, id="uart_20261206-092252"),
+        pytest.param(
+            ((0x0, 0x3F400000), (0x40000000, 0xC0000000)),
+            ((0x0, 0x80000), (0x3FD23240, 0x37), (0x0, 0x0)),
+            0x3F400000,
+            id="uart_20261206-044604",
+        ),
+    ],
+)
+def test_the_bench_captures_are_read_as_they_were_printed(
+    driver: Driver, banks: tuple[Region, ...], reserved: tuple[Region, ...], ram_end: int
+) -> None:
+    """Both captures, rebuilt as trees.
+
+    Their 55-byte reservation lies above the end of the first bank, in the hole
+    below 0x40000000: the kernel never received those bytes, and the limit is
+    the top of the bank before the fix as after it.
+    """
+    tree = build(bench_tree(banks=banks, reserved=reserved))
+    regions = regions_of(driver.report(tree))
+    assert regions["memory"] == list(banks)
+    assert regions["reserved"] == list(reserved)
+    assert ram_end < reserved[1][0]
+    assert driver.limit(tree) == ram_end
+
+
+def test_memory_cells_come_from_the_root_when_the_node_declares_none(driver: Driver) -> None:
+    """What QEMU hands over with a one-size-cell root: a three-cell bank, no cells."""
+    tree = build(
+        bench_tree(
+            memory_cells=None,
+            banks=((0x40000000, 0x80000000),),
+            reserved=((0x50000000, 0x37),),
+        )
+    )
+    base, window = 0x43000000, 0xFE000000
+    assert regions_of(driver.report(tree))["memory"] == [(0x40000000, 0x80000000)]
+    # Read with a default of two size cells, the bank was not found at all and
+    # the limit was the whole window: past the end of the 2 GiB of the machine.
+    assert driver.limit(tree, base, window) == 0x50000000
+
+
+def test_report_prints_the_cells_in_use(driver: Driver) -> None:
+    text = driver.report(build(bench_tree()))
+    assert cells_line(text) == "root 2/1 memory 2/2 reserved 2/1"
+    text = driver.report(build(bench_tree(reserved_size_cells=2)))
+    assert cells_line(text) == "root 2/1 memory 2/2 reserved 2/2"
+    # Two memory nodes, the second without cells of its own, then a tree with none.
+    root = bench_tree(memory_cells=(1, 1))
+    root.add(Node("memory@1", {"device_type": strings("memory"), "reg": reg((0x0, 0x1000))}))
+    assert cells_line(driver.report(build(root))) == "root 2/1 memory 1/1,2/1 reserved 2/1"
+    # Cells of their own on both nodes.
+    own = bench_tree(memory_cells=(1, 1), reserved_size_cells=2)
+    assert cells_line(driver.report(build(own))) == "root 2/1 memory 1/1 reserved 2/2"
+    bare = "fdt:     cells root 2/1 memory absent reserved absent\n"
+    assert bare in driver.report(build(Node("", {})))
+
+
+def test_a_node_that_declares_its_cells_is_read_with_them(driver: Driver) -> None:
+    """Own cells win over the ancestors', on both nodes."""
+    tree = build(
+        bench_tree(
+            root_cells=(2, 1),
+            memory_cells=(1, 1),
+            banks=((0x0, 0x3F800000), (0x40000000, 0xC0000000)),
+            reserved_size_cells=2,
+            reserved=IN_BANK_RESERVED_REGIONS,
+        )
+    )
+    # The memory banks are two cells each and the reserved regions four,
+    # whatever the root says.
+    regions = regions_of(driver.report(tree))
+    assert regions["memory"] == list(BENCH_BANKS)
+    assert regions["reserved"] == list(IN_BANK_RESERVED_REGIONS)
+    assert driver.limit(tree) == IN_BANK_RESERVED
+
+
+def test_memory_size_cells_override_the_root(driver: Driver) -> None:
+    """A /memory node that declares #size-cells = 2 under a root that says 1."""
+    tree = build(bench_tree(reserved=()))
+    assert regions_of(driver.report(tree))["memory"] == list(BENCH_BANKS)
+    assert driver.limit(tree) == BENCH_BANK_END
+
+
+def test_cells_are_inherited_from_the_nearest_ancestor(driver: Driver) -> None:
+    root = Node("", {"#address-cells": cells(2), "#size-cells": cells(1)})
+    branch = root.add(Node("a", {"#size-cells": cells(2)}))
+    middle = branch.add(Node("b"))
+    middle.add(Node("c"))
+    root.add(Node("d"))
+    tree = build(root)
+    assert driver.cells(tree, "/a/b/c", "#size-cells") == 2  # the grandparent
+    assert driver.cells(tree, "/a/b/c", "#address-cells") == 2  # the root
+    assert driver.cells(tree, "/a/b/c", "#interrupt-cells") is None  # nobody
+    assert driver.cells(tree, "/d", "#size-cells") == 1
+    # A tree where even the root says nothing, or a node that is not there.
+    bare = build(Node("", {}, [Node("x")]))
+    assert driver.cells(bare, "/", "#address-cells") is None
+    assert driver.cells(bare, "/x", "#size-cells") is None
+    assert driver.cells(bare, "/no-such-node", "#size-cells") is None
+
+
+def test_cells_stop_being_inherited_past_the_depth_the_reader_follows(driver: Driver) -> None:
+    root = Node("", {"#size-cells": cells(2)})
+    node = root
+    for _ in range(40):
+        node = node.add(Node("n"))
+    tree = build(root)
+    assert driver.cells(tree, "/n" * 21, "#size-cells") == 2
+    assert driver.cells(tree, "/n" * 41, "#size-cells") is None
+
+
+AGREEMENT_TREES = [
+    pytest.param(lambda: bench_tree(), BENCH_BASE, BENCH_WINDOW, id="logged"),
+    pytest.param(
+        lambda: bench_tree(reserved=IN_BANK_RESERVED_REGIONS),
+        BENCH_BASE,
+        BENCH_WINDOW,
+        id="reservation-in-the-bank",
+    ),
+    pytest.param(
+        lambda: bench_tree(reserved_size_cells=2), BENCH_BASE, BENCH_WINDOW, id="own-cells"
+    ),
+    pytest.param(lambda: bench_tree(reserved=()), BENCH_BASE, BENCH_WINDOW, id="no-reservation"),
+    pytest.param(
+        lambda: bench_tree(root_cells=(2, 2), memory_cells=None),
+        BENCH_BASE,
+        BENCH_WINDOW,
+        id="root-cells",
+    ),
+    pytest.param(
+        lambda: bench_tree(memory_cells=None, banks=((0x40000000, 0x80000000),)),
+        0x43000000,
+        0xFE000000,
+        id="qemu",
+    ),
+    pytest.param(
+        lambda: bench_tree(banks=((0x0, 0x2000000),)),
+        BENCH_BASE,
+        0x1000000,
+        id="bank-without-the-kernel",
+    ),
+]
+
+
+@pytest.mark.parametrize(("make", "base", "window"), AGREEMENT_TREES)
+@pytest.mark.parametrize(
+    "reservations",
+    [(), ((0x2000000, 0x100000),), ((IN_BANK_RESERVED, 0x1000),)],
+    ids=["no-memreserve", "memreserve-below", "memreserve-above"],
+)
+def test_the_report_and_the_limit_agree(
+    driver: Driver, make: MakeTree, base: int, window: int, reservations: Sequence[Region]
+) -> None:
+    """The limit is the one the printed lines imply, on every tree: what the
+    bench log shows is what the kernel gets."""
+    tree = build(make(), reservations)
+    regions = regions_of(driver.report(tree))
+    assert regions["memreserve"] == list(reservations)
+    assert driver.limit(tree, base, window) == limit_of_regions(regions, base, window)
+
+
+@pytest.mark.parametrize(
+    ("region", "cuts"),
+    [
+        pytest.param((0x0, 0x80000), False, id="below-the-kernel"),
+        pytest.param((0x2000000, 0x2000000), False, id="covering-the-kernel-base"),
+        pytest.param((BENCH_BASE, 0x1000), False, id="at-the-kernel-base"),
+        pytest.param((IN_BANK_RESERVED, 0x37), True, id="above-the-kernel"),
+        pytest.param((BENCH_BANK_END, 0x1000), False, id="at-the-top-of-the-bank"),
+        pytest.param((0x3FD233A0, 0x37), False, id="in-the-hole-as-on-the-bench"),
+        pytest.param((0x40000000, 0x1000), False, id="in-the-other-bank"),
+        pytest.param((0x80000000, 0x1000), False, id="above-the-bank-inside-the-window"),
+    ],
+)
+def test_only_a_reservation_above_the_base_and_below_the_limit_cuts(
+    driver: Driver, region: Region, cuts: bool
+) -> None:
+    """As a /reserved-memory child and as an entry of the reservation block."""
+    expected = region[0] if cuts else BENCH_BANK_END
+    assert driver.limit(build(bench_tree(reserved=(region,)))) == expected
+    assert driver.limit(build(bench_tree(reserved=()), reservations=(region,))) == expected
+
+
+def test_the_lowest_reservation_wins(driver: Driver) -> None:
+    tree = build(
+        bench_tree(
+            reserved=((0x5000000, 0x1000), (IN_BANK_RESERVED, 0x37)),
+        ),
+        reservations=((0x6000000, 0x40),),
+    )
+    assert driver.limit(tree) == 0x5000000
+    tree = build(bench_tree(reserved=()), reservations=((0x5000000, 0x1000), (0x4000000, 0x40)))
+    assert driver.limit(tree) == 0x4000000
+
+
+def test_the_window_caps_the_limit(driver: Driver) -> None:
+    # A reservation above the window does not reach the limit; the window does.
+    tree = build(bench_tree(reserved=((0x20000000, 0x1000),)))
+    assert driver.limit(tree, BENCH_BASE, 0x10000000) == BENCH_BASE + 0x10000000
+    # One inside the window does.
+    tree = build(bench_tree(reserved=((0x10000000, 0x1000),)))
+    assert driver.limit(tree, BENCH_BASE, 0x20000000) == 0x10000000
+
+
+def test_without_a_bank_that_holds_the_kernel_the_window_is_all_there_is(driver: Driver) -> None:
+    assert driver.limit(build(bench_tree(banks=((0x0, 0x2000000),))), BENCH_BASE, 0x1000000) == (
+        BENCH_BASE + 0x1000000
+    )
+
+
+def test_initrd_start_and_end(driver: Driver) -> None:
+    """/chosen/linux,initrd-start..-end, as wide as the address cells of the root."""
+
+    def chosen(address_cells: int, width: int) -> bytes:
+        root = Node("", {"#address-cells": cells(address_cells)})
+        root.add(
+            Node(
+                "chosen",
+                {
+                    "linux,initrd-start": (0x48000000).to_bytes(4 * width, "big"),
+                    "linux,initrd-end": (0x480018E6).to_bytes(4 * width, "big"),
+                },
+            )
+        )
+        return build(root)
+
+    found = "initrd: 0x0000000048000000+0x00000000000018e6\n"
+    assert driver.run(chosen(2, 2), "initrd") == found
+    assert driver.run(chosen(1, 1), "initrd") == found
+    # A width that is not the one of the root is not accepted.
+    assert driver.run(chosen(2, 1), "initrd") == "initrd: none\n"
+    assert driver.run(build(Node("", {})), "initrd") == "initrd: none\n"
+
+
+# --- What the kernel needs from the firmware: /psci, the cpus, the console ---
+
+
+def firmware_tree(qemu: bool = False) -> Node:
+    """The nodes the kernel needs, as the firmware tree of the Pi 5 has them
+    (bcm2712-rpi-5-b.dtb decompiled), or as the virt machine of QEMU has them.
+    """
+    root = Node(
+        "",
+        {
+            "#address-cells": cells(2),
+            "#size-cells": cells(2),
+            "interrupt-parent": cells(0x8005 if qemu else 0x1),
+        },
+    )
+    root.add(
+        Node(
+            "psci",
+            {
+                "method": strings("hvc" if qemu else "smc"),
+                "compatible": strings("arm,psci-1.0", "arm,psci-0.2")
+                + (strings("arm,psci") if qemu else b""),
+            },
+        )
+    )
+    cpus = root.add(Node("cpus", {"#address-cells": cells(1), "#size-cells": cells(0)}))
+    if qemu:
+        core = Node("core0", {"cpu": cells(0x8004)})
+        cpus.add(Node("cpu-map", {}, [Node("socket0", {}, [Node("cluster0", {}, [core])])]))
+    for n in range(4):
+        cpus.add(
+            Node(
+                f"cpu@{n}",
+                {
+                    "device_type": strings("cpu"),
+                    "reg": cells(n if qemu else n << 8),
+                    "enable-method": strings("psci"),
+                },
+            )
+        )
+    soc = root if qemu else root.add(Node("soc@107c000000"))
+    soc.add(
+        Node(
+            "intc@8000000" if qemu else "interrupt-controller@7fff9000",
+            {"phandle": cells(0x8005 if qemu else 0x1), "#interrupt-cells": cells(3)},
+        )
+    )
+    uart = soc.add(
+        Node(
+            "pl011@9000000" if qemu else "serial@7d001000",
+            {"interrupts": cells(0, 1 if qemu else 121, 4)},
+        )
+    )
+    uart.props["compatible"] = (
+        strings("arm,pl011", "arm,primecell")
+        if qemu
+        else strings("arm,pl011-axi", "arm,pl011", "arm,primecell")
+    )
+    return root
+
+
+def fdt_lines(text: str, *prefixes: str) -> list[str]:
+    """The "fdt:" lines of a report that start with one of the prefixes."""
+    return [
+        line
+        for line in text.splitlines()
+        if line.startswith("fdt:     ") and line[9:].startswith(prefixes)
+    ]
+
+
+def test_psci_cpus_and_console_of_the_pi_tree(driver: Driver) -> None:
+    assert fdt_lines(driver.report(build(firmware_tree())), "psci", "cpu", "uart") == [
+        "fdt:     psci method smc compatible arm,psci-1.0 arm,psci-0.2",
+        "fdt:     cpu cpu@0 reg 0x0000000000000000 enable-method psci state absent",
+        "fdt:     cpu cpu@1 reg 0x0000000000000100 enable-method psci state absent",
+        "fdt:     cpu cpu@2 reg 0x0000000000000200 enable-method psci state absent",
+        "fdt:     cpu cpu@3 reg 0x0000000000000300 enable-method psci state absent",
+        "fdt:     uart serial@7d001000 interrupts 0 121 4 interrupt-cells 3",
+        "fdt:     uart intid: 153",  # SPI 121: the GIC numbers its SPIs from 32
+    ]
+
+
+def test_psci_cpus_and_console_of_the_qemu_tree(driver: Driver) -> None:
+    # /cpus/cpu-map is not a cpu node, and the console's "arm,pl011" is its
+    # first string here, its second on the Pi 5.
+    assert fdt_lines(driver.report(build(firmware_tree(qemu=True))), "psci", "cpu", "uart") == [
+        "fdt:     psci method hvc compatible arm,psci-1.0 arm,psci-0.2 arm,psci",
+        "fdt:     cpu cpu@0 reg 0x0000000000000000 enable-method psci state absent",
+        "fdt:     cpu cpu@1 reg 0x0000000000000001 enable-method psci state absent",
+        "fdt:     cpu cpu@2 reg 0x0000000000000002 enable-method psci state absent",
+        "fdt:     cpu cpu@3 reg 0x0000000000000003 enable-method psci state absent",
+        "fdt:     uart pl011@9000000 interrupts 0 1 4 interrupt-cells 3",
+        "fdt:     uart intid: 33",
+    ]
+
+
+def test_a_tree_with_none_of_it(driver: Driver) -> None:
+    assert fdt_lines(driver.report(build(Node("", {}))), "memory total", "psci", "cpu", "uart") == [
+        "fdt:     memory total 0x0000000000000000",
+        "fdt:     psci absent",
+        "fdt:     cpus absent",
+        "fdt:     uart absent",
+        "fdt:     uart intid: absent",
+    ]
+
+
+def test_memory_total(driver: Driver) -> None:
+    text = driver.report(build(bench_tree(reserved=())))
+    assert fdt_lines(text, "memory total") == ["fdt:     memory total 0x00000000ff800000"]
+
+
+@pytest.mark.parametrize(
+    ("change", "line"),
+    [
+        pytest.param(
+            "as-is", "fdt:     psci method smc compatible arm,psci-1.0 arm,psci-0.2", id="as-is"
+        ),
+        pytest.param("no-node", "fdt:     psci absent", id="no-node"),
+        pytest.param(
+            "no-method",
+            "fdt:     psci method absent compatible arm,psci-1.0 arm,psci-0.2",
+            id="no-method",
+        ),
+        pytest.param(
+            "empty-method",
+            "fdt:     psci method empty compatible arm,psci-1.0 arm,psci-0.2",
+            id="empty-method",
+        ),
+        pytest.param(
+            "no-compatible", "fdt:     psci method smc compatible absent", id="no-compatible"
+        ),
+    ],
+)
+def test_psci_line(driver: Driver, change: str, line: str) -> None:
+    root = firmware_tree()
+    psci = root.find("psci")
+    if change == "no-node":
+        root.children.remove(psci)
+    elif change == "no-method":
+        del psci.props["method"]
+    elif change == "empty-method":
+        psci.props["method"] = b""
+    elif change == "no-compatible":
+        del psci.props["compatible"]
+    assert fdt_lines(driver.report(build(root)), "psci") == [line]
+
+
+CPU1 = "fdt:     cpu cpu@1 reg 0x0000000000000100 enable-method psci state absent"
+
+
+@pytest.mark.parametrize(
+    ("change", "line"),
+    [
+        pytest.param("as-is", CPU1, id="as-is"),
+        pytest.param(
+            "no-reg", "fdt:     cpu cpu@1 reg absent enable-method psci state absent", id="no-reg"
+        ),
+        pytest.param(
+            "no-enable-method",
+            "fdt:     cpu cpu@1 reg 0x0000000000000100 enable-method absent state absent",
+            id="no-enable-method",
+        ),
+        pytest.param(
+            "disabled",
+            "fdt:     cpu cpu@1 reg 0x0000000000000100 enable-method psci state disabled",
+            id="disabled",
+        ),
+        pytest.param(
+            "renamed",
+            "fdt:     cpu uart9 reg 0x0000000000000100 enable-method psci state absent",
+            id="renamed",
+        ),
+    ],
+)
+def test_cpu_lines(driver: Driver, change: str, line: str) -> None:
+    root = firmware_tree()
+    cpu = root.find("cpus", "cpu@1")
+    if change == "no-reg":
+        del cpu.props["reg"]
+    elif change == "no-enable-method":
+        del cpu.props["enable-method"]
+    elif change == "disabled":
+        cpu.props["status"] = strings("disabled")
+    elif change == "renamed":
+        cpu.name = "uart9"
+    lines = fdt_lines(driver.report(build(root)), "cpu")
+    assert [lines[1], len(lines)] == [line, 4]
+
+
+def test_without_a_cpus_node_or_a_cpu_node(driver: Driver) -> None:
+    root = firmware_tree()
+    cpus = root.find("cpus")
+    cpus.children.clear()
+    assert fdt_lines(driver.report(build(root)), "cpus", "cpu") == ["fdt:     cpu absent"]
+    root.children.remove(cpus)
+    assert fdt_lines(driver.report(build(root)), "cpus", "cpu") == ["fdt:     cpus absent"]
+
+
+UART = "fdt:     uart serial@7d001000 "
+INTID = "fdt:     uart intid: "
+DEFAULT = UART + "interrupts 0 121 4 interrupt-cells 3 (default)"
+THREE = UART + "interrupts 0 121 4 interrupt-cells 3"
+NONE = INTID + "absent"
+
+
+@pytest.mark.parametrize(
+    ("change", "expected"),
+    [
+        pytest.param("as-is", [THREE, INTID + "153"], id="as-is"),
+        pytest.param("no-interrupt-parent", [DEFAULT, INTID + "153"], id="no-interrupt-parent"),
+        pytest.param("unknown-phandle", [DEFAULT, INTID + "153"], id="unknown-phandle"),
+        pytest.param("parent-without-cells", [DEFAULT, INTID + "153"], id="parent-without-cells"),
+        pytest.param("cells-not-a-cell", [DEFAULT, INTID + "153"], id="cells-not-a-cell"),
+        pytest.param("cells-absurd", [DEFAULT, INTID + "153"], id="cells-absurd"),
+        pytest.param("parent-on-the-node", [THREE, INTID + "153"], id="parent-on-the-node"),
+        pytest.param("parent-on-an-ancestor", [THREE, INTID + "153"], id="parent-on-an-ancestor"),
+        pytest.param("ppi", [UART + "interrupts 1 121 4 interrupt-cells 3", NONE], id="ppi"),
+        pytest.param(
+            "two-cells", [UART + "interrupts 121 4 interrupt-cells 2", NONE], id="two-cells"
+        ),
+        pytest.param("short", [UART + "interrupts 121 4 interrupt-cells 3", NONE], id="short"),
+        pytest.param(
+            "no-interrupts",
+            [UART + "interrupts absent interrupt-cells 3", NONE],
+            id="no-interrupts",
+        ),
+        pytest.param("no-pl011", ["fdt:     uart absent", NONE], id="no-pl011"),
+        pytest.param(
+            "two-pl011",
+            ["fdt:     uart aux-uart interrupts 0 200 4 interrupt-cells 3", INTID + "232"],
+            id="first-of-two",
+        ),
+    ],
+)
+def test_console_interrupt(driver: Driver, change: str, expected: list[str]) -> None:
+    root = firmware_tree()
+    soc = root.find("soc@107c000000")
+    controller = soc.find("interrupt-controller@7fff9000")
+    uart = soc.find("serial@7d001000")
+    if change == "no-interrupt-parent":
+        del root.props["interrupt-parent"]
+    elif change == "unknown-phandle":
+        root.props["interrupt-parent"] = cells(0x777)
+    elif change == "parent-without-cells":
+        del controller.props["#interrupt-cells"]
+    elif change == "cells-not-a-cell":
+        controller.props["#interrupt-cells"] = cells(3, 3)
+    elif change == "cells-absurd":
+        controller.props["#interrupt-cells"] = cells(0)
+    elif change in ("parent-on-the-node", "parent-on-an-ancestor"):
+        del root.props["interrupt-parent"]
+        (uart if change == "parent-on-the-node" else soc).props["interrupt-parent"] = cells(0x1)
+    elif change == "ppi":
+        uart.props["interrupts"] = cells(1, 121, 4)
+    elif change in ("two-cells", "short"):
+        uart.props["interrupts"] = cells(121, 4)
+        if change == "two-cells":
+            controller.props["#interrupt-cells"] = cells(2)
+    elif change == "no-interrupts":
+        del uart.props["interrupts"]
+    elif change == "no-pl011":
+        uart.props["compatible"] = strings("arm,pl011-axi", "arm,primecell")
+    elif change == "two-pl011":
+        root.children.insert(0, Node("aux-uart", {"compatible": strings("arm,pl011")}))
+        root.find("aux-uart").props["interrupts"] = cells(0, 200, 4)
+    assert fdt_lines(driver.report(build(root)), "uart") == expected
+
+
+# --- A tree no firmware should build: nothing hangs, faults or reads past it ---
+
+
+def nop_run(tree: bytes) -> bytes:
+    """The end of the root node and all that follows turned into NOP tokens."""
+    head = header_of(tree)
+    start = head.struct + head.struct_size - 8
+    run = head.total - start
+    return tree[:start] + struct.pack(">I", FDT_NOP) * (run // 4) + tree[head.total - run % 4 :]
+
+
+def open_node_at_the_end(tree: bytes) -> bytes:
+    """The last token opens a node whose name has no NUL before the end of the blob."""
+    head = header_of(tree)
+    start = head.struct + head.struct_size - 4
+    return tree[:start] + b"\0\0\0\x01" + b"A" * (head.total - start - 4)
+
+
+def length_past_the_blob(tree: bytes) -> bytes:
+    """The memory reg property claims a length no blob could hold."""
+    # A property is its token, its length, its name, then its data.
+    return patch(
+        tree, tree.index(reg(*BENCH_BANKS, size_cells=2)) - 8, struct.pack(">I", 0xFFFFFFF0)
+    )
+
+
+def structure_near_the_end(tree: bytes) -> bytes:
+    return patch(tree, 8, struct.pack(">I", len(tree) - 3))
+
+
+def reservations_in_the_structure(tree: bytes) -> bytes:
+    return patch(tree, 16, struct.pack(">I", header_of(tree).struct + 4))
+
+
+def strings_at_the_end(tree: bytes) -> bytes:
+    return patch(tree, 12, struct.pack(">I", len(tree)))
+
+
+def nested_forty_one_deep(tree: bytes) -> bytes:
+    root = Node("", {"#size-cells": cells(1), "model": strings("deep")})
+    node = root
+    for _ in range(40):
+        node = node.add(Node("n", {"reg": cells(1, 2)}))
+    return build(root)
+
+
+def unterminated_compatible(tree: bytes) -> bytes:
+    """The blob ends inside the "compatible" of the console, before its NUL."""
+    root = firmware_tree()
+    whole = build(root, strings_first=True)
+    value = root.find("soc@107c000000", "serial@7d001000").props["compatible"]
+    end = whole.index(value) + len(b"arm,pl011-axi\0arm,pl011")
+    return patch(whole[:end], 4, struct.pack(">I", end))
+
+
+def interrupt_properties_garbage(tree: bytes) -> bytes:
+    """An interrupt-parent of three bytes, a #interrupt-cells past any bound,
+    and an interrupts property that is not a whole cell."""
+    root = firmware_tree()
+    root.props["interrupt-parent"] = b"\x01\x02\x03"
+    soc = root.find("soc@107c000000")
+    soc.find("interrupt-controller@7fff9000").props["#interrupt-cells"] = cells(0xFFFFFFFF)
+    soc.find("serial@7d001000").props["interrupts"] = b"\0\0\0"
+    return build(root)
+
+
+def empty(tree: bytes) -> bytes:
+    return tree[:0]
+
+
+def half_a_header(tree: bytes) -> bytes:
+    return tree[:39]
+
+
+CORRUPTIONS = [
+    pytest.param(nop_run, id="nop-run"),
+    pytest.param(open_node_at_the_end, id="open-node-at-the-end"),
+    pytest.param(length_past_the_blob, id="length-past-the-blob"),
+    pytest.param(structure_near_the_end, id="structure-near-the-end"),
+    pytest.param(reservations_in_the_structure, id="reservations-in-the-structure"),
+    pytest.param(strings_at_the_end, id="strings-at-the-end"),
+    pytest.param(nested_forty_one_deep, id="nested-forty-one-deep"),
+    pytest.param(unterminated_compatible, id="unterminated-compatible"),
+    pytest.param(interrupt_properties_garbage, id="interrupt-properties-garbage"),
+    pytest.param(empty, id="empty"),
+    pytest.param(half_a_header, id="half-a-header"),
+]
+
+
+@pytest.mark.parametrize("corrupt", CORRUPTIONS)
+def test_a_malformed_tree_terminates_and_stays_inside_the_blob(
+    driver: Driver, corrupt: Callable[[bytes], bytes]
+) -> None:
+    """Every command answers and exits. Under the sanitizers a read past the tree
+    or a fault fails the run; a hang hits the timeout of the driver."""
+    tree = corrupt(build(bench_tree()))
+    driver.report(tree)
+    driver.limit(tree)
+    driver.cells(tree, "/reserved-memory", "#size-cells")
+    driver.run(tree, "initrd")
+
+
+def test_a_tree_that_is_no_tree_gives_the_window(driver: Driver) -> None:
+    for tree in (b"", b"\0" * 40, b"not a device tree at all" * 100, build(bench_tree())[:39]):
+        assert driver.report(tree) == "no tree\n"
+        assert driver.limit(tree) == BENCH_BASE + BENCH_WINDOW
