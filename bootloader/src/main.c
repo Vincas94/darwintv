@@ -32,8 +32,13 @@ void loader_main(uint64_t dtb)
 	const void *payload = (const void *)(uintptr_t)PAYLOAD_ADDR;
 	int fdt_ok;
 	uint64_t cntfrq;
+	uint64_t ctr;
 
 	__asm__ volatile("mrs %0, cntfrq_el0" : "=r"(cntfrq));
+	/* Cache Type Register: the smallest I-cache and D-cache line of this core, as
+	 * log2 of its size in 4-byte words, bits [19:16] and [3:0]. The kernel takes
+	 * the line sizes from its board header; this is what the core says. */
+	__asm__ volatile("mrs %0, ctr_el0" : "=r"(ctr));
 
 	pl011_init(PL011_BASE);
 
@@ -50,6 +55,8 @@ void loader_main(uint64_t dtb)
 	pl011_put_hex(PL011_BASE, (uintptr_t)dtb);
 	pl011_puts(PL011_BASE, "\ncntfrq:  ");
 	pl011_put_hex(PL011_BASE, cntfrq);
+	pl011_puts(PL011_BASE, "\nctr:     ");
+	pl011_put_hex(PL011_BASE, ctr);
 	pl011_puts(PL011_BASE, "\n");
 
 	/* The firmware fills /memory and /reserved-memory at boot: report what it says. */
