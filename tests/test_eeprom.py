@@ -7,9 +7,23 @@ from hil_tools.hilkit.config import HilError
 
 CHECK_OUTPUT = """\
 BOOTLOADER: up to date
-CURRENT: Thu 26 May 13:01:25 UTC 2026 (1779807685)
-   LATEST: Thu 26 May 13:01:25 UTC 2026 (1779807685)
+   CURRENT: Tue 26 May 15:01:25 UTC 2026 (1779807685)
+    LATEST: Tue 26 May 15:01:25 UTC 2026 (1779807685)
    RELEASE: default (/lib/firmware/raspberrypi/bootloader-2712/default)
+"""
+# Verbatim `sudo rpi-eeprom-update` on the bench Pi 5, rpi-eeprom 28.36-1, 2026-12-05.
+BENCH_OUTPUT = """\
+*** UPDATE AVAILABLE ***
+
+Run "sudo rpi-eeprom-update -a" to install this update without a prompt.
+
+To configure the bootloader update policy run "sudo raspi-config"
+
+BOOTLOADER: update available
+   CURRENT: Tue 26 May 15:01:25 UTC 2026 (1779807685)
+    LATEST: Fri 30 Oct 20:55:54 UTC 2026 (1793393754)
+   RELEASE: default (/usr/lib/firmware/raspberrypi/bootloader-2712/default)
+            Use raspi-config to change the release.
 """
 CURRENT_CONFIG = """\
 [all]
@@ -23,6 +37,24 @@ def test_parse_versions_reads_the_check_output() -> None:
     versions = eeprom.parse_versions(CHECK_OUTPUT)
 
     assert versions == {"status": "up to date", "current": "1779807685", "latest": "1779807685"}
+
+
+def test_parse_versions_reads_the_bench_output_of_rpi_eeprom_28_36() -> None:
+    """CURRENT is indented like LATEST; a missed CURRENT is a spurious refusal."""
+    versions = eeprom.parse_versions(BENCH_OUTPUT)
+
+    assert versions == {
+        "status": "update available",
+        "current": "1779807685",
+        "latest": "1793393754",
+    }
+    reasons = eeprom.problems(versions, pending=False, expected="1779807685")
+    assert reasons == [
+        "rpi-eeprom-update says 'update available': the package would flash another "
+        "bootloader release",
+        "latest build timestamp is 1793393754, not 1779807685 "
+        "(the bootloader measured on the UART)",
+    ]
 
 
 def test_parse_versions_reports_what_is_missing() -> None:

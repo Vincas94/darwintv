@@ -60,6 +60,12 @@ dhcp-option=option:router
 dhcp-option=option:dns-server
 # The Raspberry Pi bootloader takes its TFTP server from here.
 dhcp-boot=,,{addr}
+# The EEPROM bootloader is a PXE client (vendor class PXEClient). Without the PXE
+# vendor option it logs every OFFER and never sends the REQUEST: "NETBOOT init
+# failed" after DHCP_TIMEOUT, then the next boot mode. Measured on the bench,
+# 2026-12-05, bootloader 086b83e3. The menu text is the PXE_OPTION43 default.
+# Non-PXE clients (the Pi 5 OS) get nothing from this line.
+pxe-service=0,"Raspberry Pi Boot"
 log-dhcp
 
 enable-tftp

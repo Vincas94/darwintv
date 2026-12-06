@@ -36,7 +36,8 @@ Say = Callable[[str], None]
 
 ORDER_LINE = re.compile(r"^\s*BOOT_ORDER\s*=\s*(\S+)\s*$")
 STATUS_LINE = re.compile(r"^BOOTLOADER:\s*(.+?)\s*$", re.MULTILINE)
-CURRENT_LINE = re.compile(r"^CURRENT:.*\((\d+)\)\s*$", re.MULTILINE)
+# rpi-eeprom-update indents CURRENT like LATEST; an unindented pattern never matches.
+CURRENT_LINE = re.compile(r"^\s*CURRENT:.*\((\d+)\)\s*$", re.MULTILINE)
 LATEST_LINE = re.compile(r"^\s*LATEST:.*\((\d+)\)", re.MULTILINE)
 
 
