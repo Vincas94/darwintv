@@ -11,6 +11,9 @@ Branch `hil/pi5-bringup`, 2026-12-06:
 
 ### Added
 
+- The branch is published and the work is closed for its author (2026-12-06): the fork
+  `elkir0/darwintv`, the pull request `Vincas94/darwintv#13`, and a note to each project this one
+  read (`NEXT_TASK.md`).
 - XNU 0041, the entry of the IRQ gives each shared peripheral interrupt of the GIC to the handler
   installed for its ID (`pe_gicv2_configure()`, `pe_gicv2_install()`, `pe_gicv2_enable()`,
   `pexpert/pexpert/arm/gicv2.h`; `GICD_IGROUPR` is never written for an SPI), and 0042, the
@@ -114,6 +117,9 @@ Branch `hil/pi5-bringup`, 2026-12-06:
 
 ### Changed
 
+- `hil_tools/hil.env.example`, the inventory of the bench and the journal no longer name the LAN,
+  the plug, the MAC addresses or the serial numbers of the author's bench: documentation
+  addresses and placeholders stand in.
 - `STATUS.md` and `docs/ai-handoff.md` describe the bench after the night: the EEPROM tries the
   network first, the loader runs at `0x80000`, the NAS OS boots again when nothing is served.
 - `docs/patches.md`: the fourth step is applied and the board series is planned from `0035`,

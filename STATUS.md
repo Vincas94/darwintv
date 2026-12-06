@@ -3,6 +3,12 @@
 **Snapshot:** 2026-12-06 · **Phase:** pre-alpha · **XNU on a Pi 5:** a root shell on the serial
 console (2026-12-06, 09:43 Atlantic time).
 
+**State of the work:** closed for its author on 2026-12-06, and published the same evening. The
+branch is public as [`elkir0/darwintv`](https://github.com/elkir0/darwintv), proposed upstream
+as [`Vincas94/darwintv#13`](https://github.com/Vincas94/darwintv/pull/13), and notes were left to
+the projects this one read (`NEXT_TASK.md`). Nobody is
+working on the branch; everything below describes it as it stopped.
+
 **Test target (HIL bench, branch `hil/pi5-bringup`):** Raspberry Pi 5 Model B, 4 GB, board
 revision `c04171` (rev 1.1, Sony UK), bootloader `086b83e3`, FT232R adapter on the PiKVM's
 `/dev/ttyUSB0`, boot from **TFTP** served by the PiKVM at `192.168.77.1` over a direct Ethernet
@@ -79,6 +85,8 @@ What the night settled, and what stays:
    plug.
 
 ## Immediate task queue
+
+Nobody is working on it: these are the next steps for whoever continues.
 
 1. **The loader and the serial input, before the kernel series:** the `ram end` of the loader,
    which runs over a reservation of the firmware (Q39); what the loader reads of the firmware
