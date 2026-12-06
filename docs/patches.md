@@ -152,17 +152,21 @@ three threads) and then starts `/bin/dtv-sh`, the shell of the serial console. P
 that holds the bare executable `tools/init/dtv-init` still boots, through mockfs, with process 1
 at 0.41 s. Console input is no longer a patch: it is the boot argument `serial=3`.
 
-## Applied series: ported from the ecosystem (0035–0036)
+## Applied series: ported from the ecosystem (0035–0038)
 
 From 0035 on, each kernel change is first looked for in the series of `ios-sweet` and of
 `Inokinoki/xnu-bcm2711-hackintosh`, and ported when it is there
 ([ADR 0010](decisions/0010-port-from-the-ecosystem.md)). A port names its upstream patch in its
 commit message and in the provenance table of `patches/README.md`, and keeps its notice.
+0037 and 0038 come from a third source, the kit XnuPrelink of UniXNU, for the road of
+[ADR 0011](decisions/0011-the-root-for-tvos-two-roads.md).
 
 | # | Patch | What it does | Ported from |
 |---|---|---|---|
 | 0035 | a context synchronization event after the FP/SIMD enable | `osfmk/arm64/start.s`: an `isb sy` right after the write to `CPACR_EL1` in `common_start`, on the path of the boot CPU and of every CPU that `start_cpu` brings up. QEMU boots with it or without it; the bench validated it on 2026-12-06, with a loader that leaves FP/SIMD disabled | — (ours). xnu-on-pi enables FP/SIMD in its own loader too (`loader/start.S`) and has no fix on the kernel's side |
 | 0036 | a PRNG of the kernel's own | `osfmk/prng/prng_random.c` and `entropy.c`, for `BCM2837` and `BCM2712`: at `EARLY_BOOT`, first rank, the built-in HMAC-SHA256 DRBG is registered as the kernel PRNG through `register_and_init_prng()`, with `entropy_provide()` as its entropy callback and one mutex for every CPU; `entropy_provide()` no longer waits for the crypto module | ios-sweet 0014, `sweet-kernel-hmac-prng` (MIT) |
+| 0037 | a sparse index of the headers of a native prelink | `osfmk/kern/kalloc.c` and `config/Private.exports`: `kalloc_type_view_parse()` walks a sparse `__PRELINK_TEXT` through a section `__macho_list` that lists the headers of the kexts, instead of kext after kext, and panics on a malformed one. `kalloc_sparse_prelink_index_version` is the mark the kit looks for among the kernel's exports. A kernel without the section takes the old walk | XnuPrelink `xnu-10063.141.1-sparse-index.patch` (BSD-2-Clause-Patent) |
+| 0038 | an early security initializer for a native prelink | `libkern/c++/OSKext.cpp` and `config/Private.exports`: `OSKext::start()` calls, after the module start function, the address that a prelinked security extension declares as `_NativePrelinkEarlySecurityInit`; five conditions are checked first and a breach is a panic. `native_prelink_security_init_version` is the kit's mark for that. No kext carries the property unless the kit is asked for one | XnuPrelink `xnu-10063.141.1-security-init.patch` (BSD-2-Clause-Patent) |
 
 What these change:
 
@@ -174,7 +178,7 @@ What these change:
   none, the kernel of this patch printed its banner at boot +25.8 s and ran process 1
   (`logs/uart_20261206-104044.log`). A secondary CPU takes the same path (`start_cpu`
   branches to `common_start`) with the `CPACR_EL1` of its own, where the workaround of the
-  loader does not reach: this is why 0038 lists 0035 among its dependencies.
+  loader does not reach: this is why 0041 lists 0035 among its dependencies.
 - **0036.** What changes for random numbers on this kernel:
   - A PRNG is installed from `EARLY_BOOT` on. `random_cpu_init()` no longer panics on a
     secondary CPU, and `read_random()` takes a mutex instead of masking interrupts for the whole
@@ -187,7 +191,7 @@ What these change:
     (`sleh_irq()`), and the refresh that `read_random()` does before each generation offers the
     samples to the DRBG, once 1024 of them have passed the filter and the health tests of the
     collector and 256 more have come. Nothing measures how much entropy a timer sample holds on
-    this board: the source of the board is 0042.
+    this board: the source of the board is 0045.
   - The two entry points of 0017 that draw, `crypto_random_uniform()` and
     `crypto_random_generate()`, go to the kernel PRNG now, through `read_frandom()`. Their one
     caller in the tree is the slot pick of kmem (`kmem_get_next_slot()`), which runs with the
@@ -197,20 +201,77 @@ What these change:
     for `early_random()` once the kernel PRNG is installed ("this function acquires a
     per-processor mutex"); the generator of the module has a mutex per generator, so that CPUs
     draw at the same time (`cckprng.h`), where this one has a single one. The boot under QEMU
-    passes with one CPU; with secondary CPUs (0038) the callers of `early_random()` and
+    passes with one CPU; with secondary CPUs (0041) the callers of `early_random()` and
     `read_frandom()` that hold a spin lock are to be traced.
   - A failed entropy health test is a panic, as in the upstream patch.
   - `g_crypto_funcs` stays NULL: `cc_rand_generate()` still answers "no crypto", and SHA-1,
-    SHA-384 and SHA-512 still need the module (0039).
+    SHA-384 and SHA-512 still need the module (0042).
 - **0020** is superseded by 0036: from the registration on, the fallbacks of 0020 in
   `read_random()` and `write_random()` are dead code. 0020 stays in the series; it is removed in
   its own commit, with the boot that proves the replacement, as ADR 0010 asks.
+- **0037, 0038.** The two kernel patches of XnuPrelink, the kit of UniXNU that prelinks the kexts
+  of a kernelcache into a kernel built from source
+  ([ADR 0011](decisions/0011-the-root-for-tvos-two-roads.md), gate B0). The code is theirs as it
+  is; what each patch adds is one line in `config/Private.exports`. A RELEASE kernel of this tree
+  links with an export list, `all-kpi.exp`, built from the `config/*.exports` files
+  (`makedefs/MakeInc.def`); a DEVELOPMENT kernel has none, and UniXNU builds its own in
+  DEVELOPMENT (`docs/guide/build-kernel.md` of its repository). The kit looks for the two
+  constants among the exports of the kernel and refuses one that lacks them. Built without the
+  line, the kernel of 0037 kept the constant private in `mach.release.bcm2712.unstripped` and had
+  no such symbol in `kernel.release.bcm2712`.
+  - 0037 lets `kalloc_type_view_parse()` read the kexts of a sparse `__PRELINK_TEXT`. The kit
+    keeps only the kexts a root set needs, each at its offset inside the original coalesced
+    segment, so the old walk stops at the first gap and the kexts behind it lose their kalloc
+    types. A kernel without `__macho_list` takes the old walk.
+  - 0038 gives a security extension of the prelink a call it can ask for before `mac_late` is
+    set. Nothing in the series asks for one: the address UniXNU names in its profile belongs to
+    the kernelcache of iPadOS 17.7.11.
+  - Neither changes a kernel that boots without kexts: the image gains 48 bytes of link edit
+    with 0037 and 56 more with 0038.
 
 Both boots under QEMU end as the board series does; 0036 adds one line to the console:
 
 ```text
 kernel PRNG: the HMAC-SHA256 DRBG of the kernel image, under one mutex
 ```
+
+The kernels of 0037 and 0038 were booted the same way on 2026-12-06 (QEMU 11.1.0, `virt`,
+`cortex-a76`), with the FAT image of the run of 0036 and with the bare `dtv-init`. Their logs
+differ from those of 0036 by the banner, the size of the payload and of the link edit, one timing
+line, the holes the VM bootstrap reports and the numbers of the threads: 106 serial lines with
+the FAT image, 79 with `dtv-init`, and in both the line of the PRNG and of process 1, the prompt
+of the shell with the first and the ticks with the second. The kernel is 10,234,000 bytes with
+0037 and 10,234,056 with 0038, against 10,233,952 with 0036.
+
+### The kit on the host (gate B0)
+
+Run on 2026-12-06 with XnuPrelink at `34c8064`, on `kernel.release.bcm2712` of 0038 and the
+decoded kernelcache of tvOS 16.6, by the plain path and with the slide `-0x1000000`. The prelinked
+images stay outside the repository, as the IPSW does. No image was booted: the kit calls each one
+"experimental candidate, runtime unqualified".
+
+| Roots | Result |
+|---|---|
+| APFS | emitted: 8 kexts and the 7 kernel interfaces, 12,110 pointer sites, none unresolved |
+| APFS, corecrypto, the zlib compressor, IOStorageFamily | emitted: 9 kexts, 7 interfaces, 12,856 sites (5,693 inside the kexts, 7,163 into 1,022 addresses of the kernel), none unresolved; 37,101,568 bytes |
+| the four and AMFI, sandbox, IOHIDFamily, IOSurface | emitted: 17 kexts, 7 interfaces, 34,707 sites, none unresolved; 37,244,928 bytes |
+| the six and AppleSEPKeyStore, IOMobileGraphicsFamily, AppleARMPlatform, IOStorageFamily | stops: "External PC-relative encoding at 0xfffffff0065511cc", in `com.apple.kec.Libm`: a table of 16-byte constants in `__TEXT_EXEC`, whose first word repeats four times at a stride of 16 bytes and reads as an `ADRP` |
+| the 31 roots of the profile of UniXNU | stops: "Missing declared dependency com.apple.iokit.IOGPUFamily": the cache has no such kext |
+| the same 31 without it | stops where the ten do |
+| every entry of the cache | stops: "Codeless component must contain personalities and no executable fields", on `com.apple.driver.usb.AppleUSBHostPlatformProperties` |
+
+The gate passes on the second row. With the slide `-0x1000000` the four kext segments lie below
+the Mach-O header; asked for `0x2300000`, the kit emits the same two APFS sets with every kext
+segment above the kernel, where the header is in the lowest segment again.
+
+The second image is the one to boot. Read in the source, and in no boot: the kernel takes its
+Mach-O header as the base of its region when bit 31 of the header's flags is clear, and takes
+what lies below the header out of the memory size (`osfmk/arm64/start.s`, the comment "to account
+for physical memory preceeding xnu Mach-O header"); `ml_static_vtophys()` panics below that base
+and `__PRELINK_TEXT` is read from the load commands (`osfmk/arm64/arm_vm_init.c`). The images of
+the kit have the bit clear. The loader's own `payload_validate()`, run on the host on a payload of
+each slide, accepts both; by its code as read, the rest of the loader needs no change for the
+image of the positive slide, and no change of it can give the kernel the other.
 
 ### On the bench
 
@@ -244,27 +305,92 @@ the kernel of 0035, the page its `__DATA` gained. The first ticks of the log of 
 sixtieth to the sixty-second, are the kernel of 0035, still running before the power cycle of
 that run.
 
-## Board series (planned, from 0037)
+## Applied series: the upper bank (0039)
+
+Ours: no port of the ecosystem has it. The design is the one [Q37](open-questions.md) records, of
+2026-12-06: this XNU manages one range without a hole, so the loader widens the window of a board
+whose RAM is not one range to the top of its highest bank, and the kernel withholds what the
+window holds that it must not use. The contract is the property `/chosen/reserved-ranges` of the
+ADT: at most eight pairs of little-endian u64 (`start`, `length`), sorted, on 16 KiB pages, the
+pairs in use first and the others zero. `tools.payload pack --upper-bank` writes it empty: the
+mark of a payload whose kernel withholds. A payload without the property keeps the window of
+before, so no older kernel is ever given the hole between two banks.
+
+| # | Patch | What it does | Ported from |
+|---|---|---|---|
+| 0039 | the RAM the loader withholds is never released to the free lists | `osfmk/arm/pmap/pmap.c`: `pmap_reserved_ranges_init()` reads the property once, from `initialize_ram_ranges()`, with `SecureDTLookupEntry()` and `SecureDTGetProperty()`, the reader `arm_init.c` uses for `/chosen/dram-base`; `pmap_is_bad_ram()`, false for every page until now, answers for the pages of those ranges. `osfmk/vm/vm_resident.c`: in `pmap_startup()` such a page keeps its `vm_page`, marked `vmp_error` as a retired page is, is not written by `fill=` and is released by neither loop, so it stays wired; `pmap_steal_memory()` panics on one; `vm_page_bootstrap` prints `reserved ranges: N, P pages withheld` when there is one | — (ours) |
+
+What it changes:
+
+- The number of a page is its index in `vm_pages[]` plus `vm_first_phys_ppnum` on this arm64
+  (`VM_PAGE_GET_PHYS_PAGE`), and `struct vm_page` carries none: a page cannot be skipped, only
+  kept out of the free lists. `vm_himemory_mode` is TRUE, so the pages are released in the first
+  loop of `pmap_startup()`, not in the do-while one might take for the release loop: the first is
+  guarded by the predicate and the second by the mark.
+- The loader refuses a withheld range that starts within 64 MiB above the end of `boot_args`
+  (`FDT_WITHHELD_CLEARANCE`): the page-indexed tables of `pmap_data.c` and the early steals come
+  up from there in one piece, and would not step around a hole. Under QEMU, with a window of
+  0xfd000000, 1,011 pages (15.8 MiB) are taken above the image and its RAM disk before the free
+  lists exist, 505 with the window of 2 GiB.
+- Without the property, or with it all zero, nothing changes: the predicate answers false for
+  every page, as it did, and no line is printed. On another architecture `VM_PAGE_WITHHELD` is
+  FALSE, so the shared file gains no symbol.
+
+The loader prints the ranges next to `mem:` and `ram end:` (`bootloader/src/fdt.c`,
+`fdt_withheld()`): one `fdt:     withheld 0xstart+0xsize` line per range, then
+`fdt:     withheld N ranges, P pages`; or the line of a refusal,
+`fdt:     withheld refused 0xstart+0xsize: within 0x4000000 of the image`.
+
+The boots under QEMU (QEMU 11.1.0, `virt`, `cortex-a76`, 2026-12-06), with the FAT image of
+`tools/init/rootfs.img`, the kernel of 0039 and the loader built from the tree of this change. All
+five reach `dtv# `.
+
+| Run | Guest | Payload | Window | Withheld | `vm_page_bootstrap` |
+|---|---|---|---|---|---|
+| T1 | 2 GiB | without the property | 0x7d000000 | none | 125808 free pages, 2192 wired pages |
+| T1 | 4 GiB | without the property | 0x7d000000 | none | 125808 free pages, 2192 wired pages |
+| T2 | 4 GiB | with the property, `--mem-size 0xfe000000` | 0xfd000000 | none | 256374 free pages, 2698 wired pages |
+| T2 | 2 GiB | the same | 0x7d000000 | none | 125808 free pages, 2192 wired pages |
+| T3 | 4 GiB | the same, a synthetic tree | 0xfd000000 | 4 ranges, 259 pages | 256115 free pages, 2957 wired pages |
+
+T1 is what the kernel of 0038 prints with the loader before this change and the same payload,
+125808 free pages and 2192 wired pages, the 0x7d000000 of the window: the three upper gigabytes
+of the guest change nothing without the property. In T2 the free and the wired pages are 259,072
+in all, the 0xfd000000 of the window. The tree of T3 has a `/reserved-memory` child aligned
+(`0x70000000+0x1234`), one unaligned (`0x70008001+0x37`), one below the base, one of length 0, a
+reservation in the reservation block (`0x90001000+0x1000`) and a region of 4 MiB at `0x80000000`
+with 55 bytes of the firmware inside it. The loader prints `0x70000000+0x4000`,
+`0x70008000+0x4000`, `0x80000000+0x400000` and `0x90000000+0x4000`, then `4 ranges, 259 pages`,
+and the kernel prints `reserved ranges: 4, 259 pages withheld`: 259 fewer free pages and 259 more
+wired pages than T2, exactly the pages of the ranges.
+
+QEMU cannot be given two banks: `arm_load_dtb()` (`hw/arm/boot.c` of QEMU 11.1.0) nop's every node
+named `memory` or `memory@...` of a `-dtb` tree and adds `/memory@<RAM base>` with the cells of
+the root. The hole of the bench is a reserved region in T3; the gap between two banks is that of
+the host tests of the reader (`tests/test_loader_fdt.py`, the two boot modes of the bench and a
+model that 300 random trees are checked against).
+
+## Board series (planned, from 0040)
 
 | # | Patch | Depends on | Purpose | Ported from |
 |---|---|---|---|---|
-| 0037 | Interrupts for drivers | 0021 | An `IOInterruptController` over the same GIC: SPIs for the UART, SDHCI, display; the choice ADR 0009 defers | Inokinoki 0040 (`BCM2711GIC.cpp`); xnu-on-pi, read: keep the timer and the IPIs in the pexpert handler, add the receive interrupt of the PL011, never write `GICD_IGROUPR` |
-| 0038 | Secondary CPUs | 0035, 0036, 0037 | An `IOCPU` for BCM2712 (the kernel links the generic ones of `IOCPU.cpp`), PSCI `CPU_ON`, IPIs; `cpus=` above 1 | ios-sweet 0018, 0065, 0078; Inokinoki 0023 (the boot CPU as an `IOCPU`); xnu-on-pi, read: PSCI `CPU_ON` through a trampoline of the loader, the boot CPU registered first |
-| 0039 | SHA-1 and SHA-384/512 without the crypto module | 0026, 0033 | `corecrypto_sha1.c` and `corecrypto_sha2.c` still read the table the module never registers | ios-sweet 0032, 0033; Inokinoki 0028, 0029  |
-| 0040 | Apple's user-side libpthread | 0022 | Threads were exercised through the kernel's ABI alone; Apple's libpthread needs headers the public SDK lacks | ios-sweet 0019  |
-| 0041 | a writable root | 0034 | The RAM-disk root is read-only and FAT gives every file one mode | ios-sweet 0029 (unsealed root), 0031 (`rootrw=1`), 0052 (atomic renames) |
-| 0042 | entropy from the board | 0036 | A PRNG fed by the board, in place of the seed the loader builds | xnu-on-pi `b80a4ff`, read: the RNG200 protocol, an `entropy-source` node and the kernel reader |
-| 0043 | SDHCI | 0037 | microSD block device; no QEMU model, hardware only | Inokinoki 0038 (`bcm2837_sd.c`: the controller of the Pi 3 and 4, not the Pi 5's)  |
-| 0044 | HFS+ | 0043 | tvOS root mount; `bsd/hfs` is not in the published tree | ios-sweet 0026; Inokinoki 0035  |
-| 0045 | launchd and the shared cache | 0034, 0036, 0044, 0048, 0049 | Apple's userland from a tvOS IPSW, on the HFS+ root of 0044, with the entitlements of 0048 and the policy of 0049 first | ios-sweet 0029, 0031, 0052 for the root; 0059 and 0061 for the identity and the display size |
-| 0046 | Display | 0045 | `MiniIOSurface`, `MiniIOMobileFramebuffer` (adapted) | ios-sweet 0046, 0056; Inokinoki 0047 to 0049  |
-| 0047 | HID | 0046 | `IOHIDFamily` + UART-injected events | ios-sweet 0058  |
-| 0048 | AMFI with entitlements, and AppleKeyStore | 0029 | ios-sweet 0035, 0036 and 0038 replace our 0029, which refuses every entitlement: Apple's launchd needs some | ios-sweet 0035, 0036, 0038, 0040, 0045 (AppleKeyStore and watchdog stand-ins) |
-| 0049 | a sandbox policy | 0048 | Apple's userland expects one where our kernel has none | ios-sweet 0050, 0064 (the permissive policy and `PRIV_WORK_INTERVAL`) |
-| 0050 | the upper bank of memory | — | Q37: the kernel has 964 MiB of the board's 4 GB; how xnu-on-pi describes the banks of a Pi 5 is read, then written | — (xnu-on-pi gives its kernel one contiguous range too: the upper bank is not managed there either) |
-| 0051 | crash reports with a reason | 0045 | Apple's daemons die with a reason that the serial line must show: the bench has no other channel | ios-sweet 0043, 0044, 0066 |
-| 0052 | AES without the crypto module | — | `g_crypto_funcs` is still NULL on ours; their kernel died in `tcp_init` and on `lo0` without it | ios-sweet 0020 |
-| 0053 | a clean restart | 0019 | `PSCI_SYSTEM_RESET` in the `haltRestart` of our expert: the only restart path the reference has for BCM2712, and a clean reboot for the bench | xnu-on-pi, read |
+| 0040 | Interrupts for drivers | 0021 | An `IOInterruptController` over the same GIC: SPIs for the UART, SDHCI, display; the choice ADR 0009 defers | Inokinoki 0040 (`BCM2711GIC.cpp`); xnu-on-pi, read: keep the timer and the IPIs in the pexpert handler, add the receive interrupt of the PL011, never write `GICD_IGROUPR` |
+| 0041 | Secondary CPUs | 0035, 0036, 0040 | An `IOCPU` for BCM2712 (the kernel links the generic ones of `IOCPU.cpp`), PSCI `CPU_ON`, IPIs; `cpus=` above 1 | ios-sweet 0018, 0065, 0078; Inokinoki 0023 (the boot CPU as an `IOCPU`); xnu-on-pi, read: PSCI `CPU_ON` through a trampoline of the loader, the boot CPU registered first |
+| 0042 | SHA-1 and SHA-384/512 without the crypto module | 0026, 0033 | `corecrypto_sha1.c` and `corecrypto_sha2.c` still read the table the module never registers | ios-sweet 0032, 0033; Inokinoki 0028, 0029  |
+| 0043 | Apple's user-side libpthread | 0022 | Threads were exercised through the kernel's ABI alone; Apple's libpthread needs headers the public SDK lacks | ios-sweet 0019  |
+| 0044 | a writable root | 0034 | The RAM-disk root is read-only and FAT gives every file one mode | ios-sweet 0029 (unsealed root), 0031 (`rootrw=1`), 0052 (atomic renames) |
+| 0045 | entropy from the board | 0036 | A PRNG fed by the board, in place of the seed the loader builds | xnu-on-pi `b80a4ff`, read: the RNG200 protocol, an `entropy-source` node and the kernel reader |
+| 0046 | SDHCI | 0040 | microSD block device; no QEMU model, hardware only | Inokinoki 0038 (`bcm2837_sd.c`: the controller of the Pi 3 and 4, not the Pi 5's)  |
+| 0047 | HFS+ | 0046 | tvOS root mount; `bsd/hfs` is not in the published tree | ios-sweet 0026; Inokinoki 0035  |
+| 0048 | launchd and the shared cache | 0034, 0036, 0047, 0051, 0052 | Apple's userland from a tvOS IPSW, on the HFS+ root of 0047, with the entitlements of 0051 and the policy of 0052 first | ios-sweet 0029, 0031, 0052 for the root; 0059 and 0061 for the identity and the display size |
+| 0049 | Display | 0048 | `MiniIOSurface`, `MiniIOMobileFramebuffer` (adapted) | ios-sweet 0046, 0056; Inokinoki 0047 to 0049  |
+| 0050 | HID | 0049 | `IOHIDFamily` + UART-injected events | ios-sweet 0058  |
+| 0051 | AMFI with entitlements, and AppleKeyStore | 0029 | ios-sweet 0035, 0036 and 0038 replace our 0029, which refuses every entitlement: Apple's launchd needs some | ios-sweet 0035, 0036, 0038, 0040, 0045 (AppleKeyStore and watchdog stand-ins) |
+| 0052 | a sandbox policy | 0051 | Apple's userland expects one where our kernel has none | ios-sweet 0050, 0064 (the permissive policy and `PRIV_WORK_INTERVAL`) |
+| 0053 | the upper bank of memory | — | Q37: the kernel has 964 MiB of the board's 4 GB; how xnu-on-pi describes the banks of a Pi 5 is read, then written | — (xnu-on-pi gives its kernel one contiguous range too: the upper bank is not managed there either) |
+| 0054 | crash reports with a reason | 0048 | Apple's daemons die with a reason that the serial line must show: the bench has no other channel | ios-sweet 0043, 0044, 0066 |
+| 0055 | AES without the crypto module | — | `g_crypto_funcs` is still NULL on ours; their kernel died in `tcp_init` and on `lo0` without it | ios-sweet 0020 |
+| 0056 | a clean restart | 0019 | `PSCI_SYSTEM_RESET` in the `haltRestart` of our expert: the only restart path the reference has for BCM2712, and a clean reboot for the bench | xnu-on-pi, read |
 
 The column "Ported from" names the patch of `ios-sweet` (MIT) or of `Inokinoki/xnu-bcm2711-hackintosh"`
 (Apache-2.0, on our tag) that answers the row, or what is read in `xnu-on-pi` and written again
@@ -278,7 +404,7 @@ This plan changes with what each boot shows; the dependency order is the part to
 boot shows about the core itself (no PPL on this core, for instance) is fixed as it appears.
 
 The microSD slot is on the SoC, not behind RP1: `sdio1` at `0x10_00fff000` on SPI 273, bound in
-Linux by `sdhci-brcmstb.c`. So 0043 needs driver interrupts (0037) and nothing from PCIe. RP1
+Linux by `sdhci-brcmstb.c`. So 0046 needs driver interrupts (0040) and nothing from PCIe. RP1
 (USB, Ethernet, the 40-pin header) is a device of the third PCIe root complex and is not in the
 table; its map is [the research note of 2026-12-06](research/2026-12-06-pi5-storage-pcie-rp1.md).
 
@@ -295,7 +421,7 @@ for files and hardware sequencing, not as a cherry-pick source. See
 
 The pexpert **GICv2** path exists (patch 0021): the timer's interrupt, for the boot CPU. The
 IOKit `BCM2712InterruptController.cpp` from `xnu-on-pi` is what drivers need for SPIs and for a
-second CPU; it would attach at the same point (patch 0037 in the table). Record that choice in an
+second CPU; it would attach at the same point (patch 0040 in the table). Record that choice in an
 ADR when the UART, SDHCI or display IRQs land.
 
 ## Rules
