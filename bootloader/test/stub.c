@@ -74,7 +74,12 @@ void stub_main(const struct entry_state *state)
 	if (args->Revision != 2 || args->Version != 2) {
 		pl011_puts(PL011_BASE, "x0 is not a boot_args (Revision 2 / Version 2)\n");
 	} else {
-		uint8_t *adt = (uint8_t *)(uintptr_t)args->deviceTreeP;
+		/* The loader hands the tree over at the kernel address XNU maps it at,
+		 * VA = phys + virtBase - physBase. The MMU is still off here, so it is
+		 * read back through the physical address, the way XNU's start.s does
+		 * for the boot args themselves. */
+		uint8_t *adt =
+		    (uint8_t *)(uintptr_t)(args->deviceTreeP - args->virtBase + args->physBase);
 		uint64_t value = 0;
 		uint64_t mapped;
 		int len = 0;

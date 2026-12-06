@@ -16,6 +16,11 @@
  * the header's own link address, and virtBase = virt_base - 16 KiB. The same
  * layout as the loader of the xnu-on-pi port.
  *
+ * deviceTreeP is the one field that is not physical.  XNU keeps that pointer
+ * as it is given and still dereferences it after arm_vm_init() has replaced
+ * the identity map with its own tables, which map the tree at
+ * phys + virtBase - physBase: so it is handed over at that kernel address.
+ *
  * The loader stays below phys_base. Everything is checked before anything is
  * written; the kernel image must not reach into the payload it is copied from.
  */
@@ -304,7 +309,9 @@ void boot_handoff(const struct fdt *fdt, uint64_t dtb, const struct payload_info
 	args->physBase = phys_base;
 	args->memSize = mem_size;
 	args->topOfKernelData = align_up(args_pa + sizeof(struct boot_args), PAGE_16K);
-	args->deviceTreeP = adt_pa;
+	/* The kernel address of the tree (see the top of this file).  XNU moves both
+	 * bases to the header before it maps anything, which leaves this sum unchanged. */
+	args->deviceTreeP = adt_pa + args->virtBase - args->physBase;
 	args->deviceTreeLength = (uint32_t)header->adt_size;
 	for (i = 0; i < info->cmdline_size; i++) {
 		args->CommandLine[i] = info->cmdline[i];
