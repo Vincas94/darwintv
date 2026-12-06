@@ -9,17 +9,19 @@
 #   -k             keep going after an error, to collect several (make -k)
 #   --deps-only    fetch and build the dependencies, do not touch the kernel tree
 #   --no-patches   do not run scripts/apply-patches.sh first
-#   MAKE_VARIABLE=VALUE   passed to XNU's make as is, after the ones set here
+#   MAKE_VARIABLE=VALUE   passed to XNU's make as is, after the ones set here; one of the
+#                    settings below, given this way, is set here too
 #
 # Environment:
 #   KERNEL_CONFIGS=RELEASE   ARCH_CONFIGS=ARM64      the kernel configurations to build
-#   MACHINE_CONFIGS=BCM2837
+#   MACHINE_CONFIGS=BCM2837  a board configuration, as named in makedefs/MakeInc.def
 #   XNU_ARCH=arm64   the Mach-O architecture the kernel is compiled for. Plain arm64: the
 #                    Raspberry Pi CPUs have no pointer authentication. XNU's own fallback
 #                    without a device map is arm64e.
 #   XNU_TARGET=build  XNU make target. `build` links the kernel and nothing else; `all`
 #                    (XNU's default) also builds the kext symbol sets of config/.
-#   XNU_MACHINE_FLAGS="-DARM64_BOARD_CONFIG_BCM2837"  defines for the kernel's own libraries
+#   XNU_MACHINE_FLAGS   defines for the library the scripts compile themselves (deps.sh);
+#                    defaults to the board define of the first machine configuration
 #
 # Output: third_party/xnu/BUILD/obj/<KERNEL>_<ARCH>_<MACHINE>/kernel.<kernel>.<machine>, a
 # link to mach.<kernel>.<machine>, the name XNU gives the kernel on the embedded platform;
@@ -39,13 +41,12 @@ ARCH_CONFIGS="${ARCH_CONFIGS:-ARM64}"
 MACHINE_CONFIGS="${MACHINE_CONFIGS:-BCM2837}"
 XNU_ARCH="${XNU_ARCH:-arm64}"
 XNU_TARGET="${XNU_TARGET:-build}"
-XNU_MACHINE_FLAGS="${XNU_MACHINE_FLAGS:--DARM64_BOARD_CONFIG_BCM2837}"
-export XNU_ARCH XNU_MACHINE_FLAGS
+XNU_MACHINE_FLAGS="${XNU_MACHINE_FLAGS:-}"
 
 log() { echo "==> $*"; }
 die() { echo "error: $*" >&2; exit 1; }
 
-usage() { sed -n '2,27p' "${BASH_SOURCE[0]}" >&2; exit 2; }
+usage() { sed -n '2,30p' "${BASH_SOURCE[0]}" >&2; exit 2; }
 
 # --- arguments ------------------------------------------------------------------------------
 JOBS="$(sysctl -n hw.logicalcpu)"
@@ -53,6 +54,20 @@ DEPS_ONLY=0
 APPLY_PATCHES=1
 KEEP_GOING=
 EXTRA=()
+
+# set_setting NAME=VALUE: a make variable that names one of the settings above sets it here
+# too, because the summary and the kernel.* link follow these variables, not make's
+set_setting() {
+    case "$1" in
+    KERNEL_CONFIGS=*) KERNEL_CONFIGS="${1#*=}" ;;
+    ARCH_CONFIGS=*) ARCH_CONFIGS="${1#*=}" ;;
+    MACHINE_CONFIGS=*) MACHINE_CONFIGS="${1#*=}" ;;
+    XNU_ARCH=*) XNU_ARCH="${1#*=}" ;;
+    XNU_TARGET=*) XNU_TARGET="${1#*=}" ;;
+    XNU_MACHINE_FLAGS=*) XNU_MACHINE_FLAGS="${1#*=}" ;;
+    *) return 1 ;;
+    esac
+}
 
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -84,6 +99,7 @@ while [ $# -gt 0 ]; do
         die "unknown option $1"
         ;;
     *=*)
+        set_setting "$1" || true
         EXTRA+=("$1")
         shift
         ;;
@@ -92,6 +108,14 @@ while [ $# -gt 0 ]; do
         ;;
     esac
 done
+
+# The board define of the library the scripts compile themselves (deps.sh, stage2). make
+# takes the full flags of every configuration from makedefs/MakeInc.def
+# (MACHINE_FLAGS_ARM64_<configuration>); this one follows the first configuration named.
+if [ -z "$XNU_MACHINE_FLAGS" ]; then
+    XNU_MACHINE_FLAGS="-DARM64_BOARD_CONFIG_${MACHINE_CONFIGS%% *}"
+fi
+export XNU_ARCH XNU_MACHINE_FLAGS
 
 # --- what the machine needs -----------------------------------------------------------------
 for tool in xcrun git perl /usr/bin/make; do
