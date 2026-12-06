@@ -131,6 +131,22 @@ def test_console_and_interrupt_controller_addresses(
 
 
 @pytest.mark.parametrize(("build", "board", "uart", "gic"), CONSOLES, ids=["pi5", "virt"])
+def test_console_names_its_interrupt_in_the_cells_of_its_machine(
+    build: Callable[[], bytes], board: Board, uart: int, gic: list[tuple[int, int]]
+) -> None:
+    """Without "interrupts" the kernel of 0042 polls the console."""
+    _, children = parse_tree(build())
+    arm_io_props, arm_io = children["arm-io"]
+    uart_props, _uart_children = arm_io["uart0"]
+    gic_props, _gic_children = arm_io["gic"]
+
+    assert uart_props["interrupt-parent"] == gic_props["AAPL,phandle"]
+    # A shared interrupt (0), the number the machine's tree gives, high level (4).
+    assert struct.unpack("<3I", uart_props["interrupts"]) == (0, board.uart_spi, 4)
+    assert 0 < board.uart_spi < 987  # the controller numbers it 32 + this, below 1019
+
+
+@pytest.mark.parametrize(("build", "board", "uart", "gic"), CONSOLES, ids=["pi5", "virt"])
 def test_xnu_finds_what_it_panics_without(
     build: Callable[[], bytes], board: Board, uart: int, gic: list[tuple[int, int]]
 ) -> None:

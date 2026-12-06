@@ -77,6 +77,11 @@ class Board:
 
     ``timebase_hz`` is a placeholder in the tree: the bootloader replaces
     ``timebase-frequency`` with ``CNTFRQ_EL0`` before starting the kernel.
+
+    ``uart_spi`` is the shared peripheral interrupt of the console, as the
+    device tree of the machine numbers it: the controller takes it as 32 plus
+    that number (``pexpert/arm/pe_gicv2.c``, patch 0041).  With it the console
+    reads the UART by interrupt; without it the kernel polls.
     """
 
     compatible: str
@@ -87,6 +92,7 @@ class Board:
     gic_reg: tuple[tuple[int, int], ...]
     gic_compatible: str
     timebase_hz: int
+    uart_spi: int
 
 
 # Raspberry Pi 5 (BCM2712); addresses: docs/hardware/pi5.md.
@@ -105,6 +111,12 @@ PI5 = Board(
     gic_compatible="arm,gic-400",
     # Example only: the Pi 5 DTS does not give the ARM generic timer frequency.
     timebase_hz=54_000_000,
+    # Not what the trees say.  The firmware's tree and Linux's give `uart10:
+    # serial@7d001000` the SPI 121 (`interrupts = <0 0x79 4>`), and on the board of
+    # the bench the line of the console answers at 120: taken there when characters
+    # arrive, its pending state gone when the UART masks its interrupt, and nothing
+    # at 121 (docs/facts.md, "The interrupt of the console UART on the board").
+    uart_spi=120,
 )
 
 # QEMU ``-M virt,gic-version=2`` (scripts/run-qemu.sh, BOARD=qemu-virt-dtb), from
@@ -120,6 +132,8 @@ QEMU_VIRT = Board(
     gic_reg=((0x00000000, 0x10000), (0x00010000, 0x10000)),
     gic_compatible="arm,cortex-a15-gic",
     timebase_hz=62_500_000,
+    # QEMU's tree: `pl011@9000000` with `interrupts = <0x00 0x01 0x04>`.
+    uart_spi=1,
 )
 
 BOARDS = {"pi5": PI5, "virt": QEMU_VIRT}
@@ -347,6 +361,10 @@ def build_adt(
     uart.prop("compatible", "arm,pl011")
     uart.prop("AAPL,phandle", u32(1))
     uart.prop("reg", u64(board.uart_reg[0]) + u64(board.uart_reg[1]))
+    # The cells of the trees of both machines: a shared interrupt, active at
+    # the high level.  The parent is the phandle of "gic", below.
+    uart.prop("interrupt-parent", u32(2))
+    uart.prop("interrupts", u32(0) + u32(board.uart_spi) + u32(4))
 
     gic = arm_io.child("gic")
     gic.prop("device_type", "interrupt-controller")
