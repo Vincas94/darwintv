@@ -10,6 +10,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Branch `hil/pi5-bringup`, 2026-12-06 and 2026-12-07:
 
 ### Added
+- **The modes of a root of tvOS given back (2026-12-07, evening, Q89):** two copies lose bits of
+  the modes of the system volume of the IPSW: a root copied without its modes loses the write bits
+  of the group and of the others, and `ditto` by a plain user drops the set-user-ID, the
+  set-group-ID and the sticky bit. `scripts/mktvosroot-display.sh`, the builder of the root of the
+  display, now in the repository, ends with a pass of `tools/tvosroot/tvosroot_display.py`
+  (`tvos-root-display-d3.img`: 0 of 102,769 shared entries differ from Apple's volume), and
+  `tools/tvosroot/tvosroot_verify.py` compares an image with its sources. **On the card**, with it
+  in the reader: 5,999 entries changed, 0 differing after; the loader and the kernel through 0062
+  in `BOOT`, the root being read from the card (`configs/pi5/SD_CARD_README.txt`).
 - **A program of ours in place of Apple's `mount` on a root of tvOS (2026-12-07, evening, Q70):**
   tvOS 16.6 has no shell, so the two scripts of the OnePlus port cannot run there;
   `tools/init/shim_mount.c` (`make -C tools/init shim`) answers 0 to `mount -P` and gives every
