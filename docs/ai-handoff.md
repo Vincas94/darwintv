@@ -54,8 +54,12 @@ are on HDMI (14:42: `logs/screen_20261207-144207.jpg`). **Three walls before a f
 panics the kernel; three knobs, each found by a boot, are the author's decision (Q70); (2) under
 QEMU, on a RAM root that userland can write to (`dtv_root_rw=1`), `backboardd` stays up and
 presents, but the frame is black: `PineBoard` waits on the data migration of tvOS, which does not
-end (Q76); ios-sweet stops it by writing `LastSystemVersion` into the image and a chip identity
-into its ADT, states of ours that the author is asked about, as Q40 says; (3) that RAM root of the
+end (Q76). The guest's own stack reports say why: the migration of an erase install fails at
+`com.apple.securityd.KeychainMigrator`, which answers NO, the kernel having no key store. A key
+store of ours, the stand-in of ios-sweet (0038, MIT), is being ported as patch 0062. A platform
+identity alone changes nothing (measured); ios-sweet stops the migration by writing
+`LastSystemVersion` into the image and a chip identity into its ADT, states of ours that the
+author is asked about, as Q40 says; (3) that RAM root of the
 interface (1,935 MiB used: a payload of 2.5 GiB) does not fit `BOOT`, a FAT32 volume of 1 GiB: a
 repartition at the next pass of the card in the reader, and whether the firmware reads 2.5 GiB
 from the card is not measured (Q66). The payload on `BOOT` still boots the RAM root of G1b, with

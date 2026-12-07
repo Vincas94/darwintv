@@ -34,7 +34,8 @@ to, `backboardd` stays up and presents, a black frame while `PineBoard` waits on
 migration of tvOS; on the board the four test bands of the service are on HDMI (14:42). **The
 frame of Apple's interface is not there: one of the six sessions of G1c is spent.** Three walls:
 on the root of the card, the boot task `mount -P 1` of `launchd` panics the kernel (Q70); on a RAM
-root, the data migration never ends (Q76), and a root of the interface does not fit the boot
+root, the data migration fails at the migrator of the keychain, the kernel having no key store
+(Q76: patch 0062 ports the one of ios-sweet), and a root of the interface does not fit the boot
 volume of the card (Q66).
 
 **Test target (HIL bench, branch `hil/pi5-bringup`):** Raspberry Pi 5 Model B, 4 GB, board
@@ -74,7 +75,7 @@ from what is assumed, and lists what is blocked on hardware.
 | Apple's launchd on the Pi 5 | **gate G1b passed** (2026-12-07, 07:59) | from the card, with the netboot service uninstalled: the firmware gives the network up at boot +49.10 s, reads `payload.bin` of 682,967,040 bytes in 29.5 s, `launchd` says `hello` at +96.5 s, and at +106.8 s at the latest `(system/com.apple.notifyd [49]) <Notice>: service state: running`, with `configd`, `logd`, `remoted`, `mediaserverd` and `distnoted.xpc.daemon`. At the end of 330 s: `notifyd`, `distnoted.xpc.daemon` and `timed` up, 26 services having run, no panic. A second boot (08:09): the same up to `fseventsd` and `runningboardd` holding (`logs/uart_20261207-080926.log`). The HDMI capture shows the console of the kernel, not the interface |
 | The driver of the card on the Pi 5 | **verified on hardware** (2026-12-07, 13:46) | with the kernel from TFTP and the root from the card: the controller found at boot +44.28 s where the tree of the firmware says (SPI 273), the card identified at +44.44 s, block 0 and its MBR read, `hfs: mounted TVOS on device b(1, 512)` at +44.64 s, `hello` at +53.02 s; 64 MiB read in 15.955 s (121.7 us a block, 4107 KiB/s), 262,123 interrupts answered, no error (`logs/uart_20261207-134637.log`, `-141537.log`); then the panic of `mount -P 1` (Q70) |
 | The display on the Pi 5 | **the test pattern of the service on HDMI** (2026-12-07 14:42) | the loader describes the framebuffer of the firmware in the tree, the kernel's `IOMobileFramebuffer` opens it (`dtv fb: 1920x1080 stride 7680 at 0x3f400000` at boot +49.53 s), and with `dtvfb_pattern=1` the capture shows its four bands, the whole frame (`logs/screen_20261207-144207.jpg`). Userland has not reached the display on the board: the root of the card ends the boot at +64.01 s (Q70) |
-| The display under QEMU | **`backboardd` presents** (2026-12-07) | on a root of the interface of 1,935 MiB as a RAM disk, read-write with `dtv_root_rw=1`, and `/chosen/display-scale` at 1: `containermanagerd` stands, `backboardd` stays 1,000 s, creates four surfaces 1920x1080 BGRA and swaps; the frame is black while `PineBoard` waits on the data migration (`logs/qemu_20261207-s3d-d8-c.log`; Q76, Q77) |
+| The display under QEMU | **`backboardd` presents** (2026-12-07) | on a root of the interface of 1,935 MiB as a RAM disk, read-write with `dtv_root_rw=1`, and `/chosen/display-scale` at 1: `containermanagerd` stands, `backboardd` stays 1,000 s, creates four surfaces 1920x1080 BGRA and swaps; the frame is black while `PineBoard` waits on the data migration (`logs/qemu_20261207-s3d-d8-c.log`; Q76, Q77). The guest's own stack reports say why: the migration fails at `KeychainMigrator`, the kernel having no key store (`docs/facts.md`, "Why the data migration does not end") |
 | Apple's launchd under QEMU | **gate G1a passed** (2026-12-06, 23:01) | kernel 0047 + HFS+ on that root: `(system/com.apple.watchdogd [28]) <Notice>: service state: running`, `Successfully spawned watchdogd[28] because semaphore`, and `watchdogd: ERROR: failed to discover watchdog KEXT service`; `runningboardd`, `fseventsd`, `configd`, `logd`, `notifyd`, `timed`, `keybagd`, `lockdownd` and `mediaserverd` among those spawned in the first 37 s. With 0048 and the key `_PanicOnCrash` of the jobs renamed (`tools/tvosroot/nopanic.py`), the boot runs five minutes without a panic: 49 daemons spawned, `PineBoard` and `backboardd` starting and leaving (`logs/qemu_20261206-t3-tv13.log`). `docs/patches.md`, "Apple's launchd on a root of tvOS" |
 | Pi 5 network boot | **verified on hardware** | DHCP at +15.8 s with the PXE vendor option, then TFTP from the PiKVM: 10 MB in 2.94 s (`docs/network-boot.md`) |
 | TFTP DTB | fetched from a pinned firmware commit | `make fetch-dtb`; `raspberrypi/firmware` `d38af811`, blob `8a2e69fd…` |
@@ -103,8 +104,8 @@ from what is assumed, and lists what is blocked on hardware.
 - The interface of tvOS on the Pi 5 (gate G1c, not reached; one of six sessions spent): on the
   root of the card, `launchd`'s boot task `mount -P 1` panics the kernel (Q70: the author decides
   three knobs); on a RAM root that userland can write to, `backboardd` presents a black frame
-  while `PineBoard` waits on the data migration of tvOS (Q76: a state of initial setup that the
-  author is asked about); no store of Apple (AppleKeyStore, IOWatchdog: Q62), and
+  while `PineBoard` waits on the data migration of tvOS (Q76: the migration fails at the migrator
+  of the keychain for want of a key store, which patch 0062 ports); no store of Apple (AppleKeyStore, IOWatchdog: Q62), and
   `locationd`, `mediaserverd`, `watchdogd` and seven others crash in loops (Q61, Q79).
 - A smaller root by ranged stubs is not reached: with the images named by load commands kept,
   `xpcproxy` still dies on a page of text that nothing names (Q65).
@@ -160,7 +161,8 @@ below is what those gates draw on.
    then driver interrupts, secondary CPUs.
 3. **The tvOS root**: the whole root is on the card and the driver reads it on the board
    (2026-12-07). What blocks is the boot task `mount -P 1` of `launchd` (Q70: the author decides),
-   and, on a RAM root, the data migration of tvOS (Q76: the author is asked). A root of the
+   and, on a RAM root, the data migration of tvOS (Q76: it fails at the migrator of the keychain;
+   a key store of ours, patch 0062, is being ported). A root of the
    interface as a RAM disk for the board asks for a bigger boot volume (Q66).
 4. **The storage**: the driver reads, one block at a time (patches 0049, 0050, 0061). M4 remains:
    blocks by several, DMA, the high speed (Q85), and a write the day one is needed.
