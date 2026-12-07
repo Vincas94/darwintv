@@ -3,8 +3,8 @@
 **Snapshot:** 2026-12-07 · **Phase:** pre-alpha · **XNU on a Pi 5:** a root shell on the serial
 console (2026-12-06, 09:43 Atlantic time). **XNU under QEMU:** Apple's `launchd` of tvOS 16.6 is
 process 1 and starts the daemons of tvOS (gate G1a, 2026-12-06, 23:01 Atlantic time).
-**Apple's tvOS on the Pi 5:** not yet (gate G1b, not passed): its root does not fit the
-ramdisk of the firmware.
+**Apple's tvOS on the Pi 5:** `launchd` and its daemons run (gate G1b, 2026-12-07, 07:59 Atlantic
+time), from a root of 616 MiB that the firmware reads from the SD card behind the kernel.
 
 **State of the work:** closed and published on 2026-12-06, then resumed the same evening behind
 two exit gates (ADR 0012 (`docs/decisions/0012-resume-behind-two-gates.md`)). The fork
@@ -15,15 +15,16 @@ mission of a session is `NEXT_TASK.md`. **Budget of gate G1a: passed in session 
 four**, on 2026-12-06 at 23:01 Atlantic time: under QEMU, Apple's `launchd` is process 1 on a
 pruned copy of the system volume of tvOS 16.6 and starts its daemons (`docs/patches.md`, "Apple's
 launchd on a root of tvOS"; `HIL_JOURNAL.md`, the entry of 21:13). With 0048 and the key of the jobs
-renamed, that boot runs five minutes; what it still lacks is in Q59 to Q64.
-**G1b is not passed (2026-12-07, 00:57):** the loader takes a root behind the payload, and
-that root boots tvOS under QEMU; but on the board the firmware keeps its ramdisk in the lower
-bank, about 948 MiB of room, where the 1.59 GiB of the cache of dyld do not fit
-(`docs/open-questions.md`, Q59 and Q64). **Budget of gate G2b: six sessions, G2a being passed
-by the third** (set on 2026-12-07, G1a having taken one session: gate 2 has no recipe for this
-GPU, and asks for a driver, a port of Mesa, a Metal device and the drawing of CoreAnimation).
-G1b and G1c carry no budget in ADR 0012; `NEXT_TASK.md` proposes three sessions for G1b and
-four for G1c, for the author to confirm.
+renamed, that boot runs five minutes; what it still lacks is in Q61 to Q63. **Budget of gate G1b:
+passed in session 2**, on 2026-12-07 at 07:59 Atlantic time: on the board, the firmware reads
+`payload.bin` (651 MiB) from the card, the kernel prelinked with Apple's decompressor mounts a
+root of tvOS pruned to 616 MiB, and `launchd` runs its daemons (`HIL_JOURNAL.md`, the entry of
+07:59; `docs/facts.md`, "The root of tvOS from the card"). What that boot still lacks: the daemons
+that draw, whose images are not in that root; a driver of the card for a root that keeps the whole
+cache (Q59, closed, says why). **Budget of gate G2b: six sessions, G2a being passed by the
+third** (set on 2026-12-07, G1a having taken one session: gate 2 has no recipe for this GPU, and
+asks for a driver, a port of Mesa, a Metal device and the drawing of CoreAnimation). G1c carries
+no budget in ADR 0012; `NEXT_TASK.md` proposes four sessions, for the author to confirm.
 
 **Test target (HIL bench, branch `hil/pi5-bringup`):** Raspberry Pi 5 Model B, 4 GB, board
 revision `c04171` (rev 1.1, Sony UK), bootloader `086b83e3`, FT232R adapter on the PiKVM's
@@ -56,8 +57,10 @@ from what is assumed, and lists what is blocked on hardware.
 | XNU patches, board series | 0014–0048 applied | PL011 console, `BCM2712` machine configuration, platform expert, GICv2 timer, libpthread in the kernel, a RAM-disk root, PAN, IOKit matching, MD5 and Apple's msdosfs in the kernel; 0035 the `isb` after the FP/SIMD enable (validated on the board at 10:41 with a loader that enables nothing); 0036 a PRNG of the kernel (ported from ios-sweet 0014, MIT; the board prints its line at 10:43); 0037 and 0038 the two exports the prelinking kit needs (taken from XnuPrelink, BSD-2-Clause-Patent); 0039 the RAM the loader withholds, never released to the free lists (the board prints `reserved ranges: 1, 768 pages withheld` at 12:50); 0040 the slid window of a native prelink (under QEMU a prelinked kext runs its module start); 0041 every shared peripheral interrupt given to its handler and 0042 the receive interrupt of the console (ours; on the board at 18:46, the line of the console being SPI 120 there); 0043 mockfs claims only a device that holds a Mach-O (the part on mockfs of ios-sweet 0026, MIT), so that a file system that came as a kext can mount the root; 0044 the shared cache of a root made by a plain user maps, 0045 the SHA-1 of the kernel image (ours, from FIPS 180-4) and 0046 the files of such a root reported as root's; 0047 AMFI with entitlements and the binaries of the root as platform binaries (ios-sweet 0035 and 0036, MIT); 0048 a policy named "Sandbox", which runs without one (ios-sweet 0050, MIT). Patches 0044 to 0048 have run under QEMU only; `docs/patches.md` |
 | XNU on the Pi 5 | **root shell** | 2026-12-06 09:43: `Darwin Kernel Version 22.6.0` at boot +40.055 s, `launchd: process 1, pid 1`, the four test programs of the RAM disk (fork, exec, a pipe, threads) and `dtv# ` at +40.6 s, over the network; the same image with the bare `dtv-init` ticks every 2 s (09:41). The process 1 of the first boot (04:46) died of a SIGBUS: the stack pointer's alignment (Q36, closed); `logs/uart_20261206-094209.log`, quoted in `HIL_JOURNAL.md`. At 10:41 the kernel of patch 0035 printed its banner with a loader that enables no FP/SIMD (its own `isb`), and at 10:43 the kernel of 0036 installed its PRNG: `logs/uart_20261206-104044.log`, `logs/uart_20261206-104318.log`. At 12:50 the kernel of 0039 took the whole memory of the board: `mem 0xfd000000`, `ram end 0x100000000`, `vm_page_bootstrap: 255606 free pages`, the hole withheld (768 pages), and `dtv-fork` typed at the prompt answered: `logs/uart_20261206-124956.log` (Q37 closed). At 13:44 `dtv-page`, typed at the prompt, wrote and read 163,840 pages of 16 KiB (2.5 GiB, more than the first bank holds), 0 wrong: `logs/uart_20261206-134354.log` |
 | The root file system | **Apple's HFS+ mounts a root of ours** (2026-12-06, 21:50, under QEMU) | the closed `com.apple.filesystems.hfs.kext` of the kernelcache, prelinked by the kit as its only component, mounts a case-sensitive HFS+ volume made by `hdiutil` as the root (`hfs: mounted DTVROOT on device b(1, 0)`), and the four programs and the shell run from it; patch 0043 lets `vfs_mountroot()` reach it. No port of the open-source HFS+, and none of the demands that APFS brings (`docs/patches.md`, "The HFS+ of the cache on a root of ours") |
-| tvOS root image | **a pruned copy, for QEMU** (2026-12-06, 22:15) | the files of the system volume of tvOS 16.6 copied by a plain user into a case-sensitive HFS+ volume of 2.5 GiB, outside the repository: 2.3 GiB on the volume, 26,553 entries, the frameworks and the symbol file of the cache left out. It is the root as a RAM disk under QEMU, where the guest RAM is backed by a file. **It does not fit the Pi 5 by the ramdisk of the firmware:** the lower bank leaves about 948 MiB and the cache of dyld alone is 1.59 GiB, which dyld refuses unless it is whole (Q59, Q64) |
-| A root behind the payload | **under QEMU** (2026-12-07, 00:05) | the loader names what follows the payload in the ramdisk as `/chosen/memory-map/RAMDisk` and withholds it; XNU mounts it as `md0` and the daemons of tvOS start (`logs/qemu_20261207-g1b-q2.log`; `5a7efb8`, `6c48e03`). On the board the region is read; the root was never given, being too large for the bank |
+| tvOS root image | **a pruned copy, for QEMU** (2026-12-06, 22:15) | the files of the system volume of tvOS 16.6 copied by a plain user into a case-sensitive HFS+ volume of 2.5 GiB, outside the repository: 2.3 GiB on the volume, 26,553 entries, the frameworks and the symbol file of the cache left out. It is the root as a RAM disk under QEMU, where the guest RAM is backed by a file |
+| A root that fits the ramdisk of the firmware | **built, 616 MiB** (2026-12-07) | `scripts/mktvosroot-g1b.sh`: the cache of dyld with nine text subcaches, `.25` and `.26` whole and compressed, `.07`, `.11` and `.19` as stubs of their first 224 KiB and their signature (`tools/tvosroot/dyldstub.py`); outside it, the files of 1 MiB or less. It reads on the kernel prelinked with Apple's `AppleFSCompressionTypeZlib` (`scripts/build-tvos-qemu.sh`, a roots file of two lines: no patch of the kernel). What the cache must keep is measured: `xpcproxy`, through which `launchd` starts its jobs, imports weakly the trampoline of the cryptexes, 81 images in eight subcaches (`docs/facts.md`, "The root of tvOS from the card") |
+| A root behind the payload | **under QEMU** (2026-12-07, 00:05) | the loader names what follows the payload in the ramdisk as `/chosen/memory-map/RAMDisk` and withholds it; XNU mounts it as `md0` and the daemons of tvOS start (`logs/qemu_20261207-g1b-q2.log`; `5a7efb8`, `6c48e03`). On the board since 2026-12-07 07:59: `initrd: 0x0000000006000000+0x0000000028b54000`, `root: 0x0000000008354000`, `BSD root: md0` (`logs/uart_20261207-075924.log`) |
+| Apple's launchd on the Pi 5 | **gate G1b passed** (2026-12-07, 07:59) | from the card, with the netboot service uninstalled: the firmware gives the network up at boot +49.10 s, reads `payload.bin` of 682,967,040 bytes in 29.5 s, `launchd` says `hello` at +96.5 s, and at +106.8 s at the latest `(system/com.apple.notifyd [49]) <Notice>: service state: running`, with `configd`, `logd`, `remoted`, `mediaserverd` and `distnoted.xpc.daemon`. At the end of 330 s: `notifyd`, `distnoted.xpc.daemon` and `timed` up, 26 services having run, no panic. A second boot (08:09): the same up to `fseventsd` and `runningboardd` holding (`logs/uart_20261207-080926.log`). The HDMI capture shows the console of the kernel, not the interface |
 | Apple's launchd under QEMU | **gate G1a passed** (2026-12-06, 23:01) | kernel 0047 + HFS+ on that root: `(system/com.apple.watchdogd [28]) <Notice>: service state: running`, `Successfully spawned watchdogd[28] because semaphore`, and `watchdogd: ERROR: failed to discover watchdog KEXT service`; `runningboardd`, `fseventsd`, `configd`, `logd`, `notifyd`, `timed`, `keybagd`, `lockdownd` and `mediaserverd` among those spawned in the first 37 s. With 0048 and the key `_PanicOnCrash` of the jobs renamed (`tools/tvosroot/nopanic.py`), the boot runs five minutes without a panic: 49 daemons spawned, `PineBoard` and `backboardd` starting and leaving (`logs/qemu_20261206-t3-tv13.log`). `docs/patches.md`, "Apple's launchd on a root of tvOS" |
 | Pi 5 network boot | **verified on hardware** | DHCP at +15.8 s with the PXE vendor option, then TFTP from the PiKVM: 10 MB in 2.94 s (`docs/network-boot.md`) |
 | TFTP DTB | fetched from a pinned firmware commit | `make fetch-dtb`; `raspberrypi/firmware` `d38af811`, blob `8a2e69fd…` |
@@ -78,16 +81,20 @@ from what is assumed, and lists what is blocked on hardware.
   display for userland (the kernel's own console draws in the bootloader's framebuffer; the 16 bpp
   layout is not the one XNU paints), no HID, no RP1 driver (the firmware leaves the PCIe link
   down: Q23).
-- A root of tvOS exists only for QEMU, made by a plain user: nothing of it is on the Pi 5, and
-  every file is root's there (patch 0046). Under QEMU, with the sandbox policy of 0048,
-  `PineBoard` and `backboardd` start and do not stay: no store of Apple (AppleKeyStore,
-  IOWatchdog), no crash report in the kernel, nothing to draw with (IOSurface, the framebuffer);
-  `locationd`, `mediaserverd` and `watchdogd` crash in loops.
-- Apple's tvOS on the Pi 5 (gate G1b, not passed): the root of QEMU needs its cache of dyld
-  whole (1.59 GiB) and the firmware keeps its ramdisk in the lower bank (about 948 MiB of
-  room). Next: a decompressor of decmpfs in the kernel and compressed stubs for the subcaches
-  nobody needs (Q64), one session at most; then the card and SDHCI, needed for G1c in every
-  case (Q59).
+- A root of tvOS is on the Pi 5 only as that pruned image of 616 MiB, read once by the firmware
+  into RAM: it holds `launchd` and its daemons, not the daemons that draw (`backboardd` and
+  `PineBoard` link twelve subcaches), and every file is root's there (patch 0046). To change it,
+  the card goes to the reader of the Mac: TFTP carries 100 MB. Under QEMU, with the sandbox
+  policy of 0048, `PineBoard` and `backboardd` start and do not stay: no store of Apple
+  (AppleKeyStore, IOWatchdog), no crash report in the kernel, nothing to draw with (IOSurface,
+  the framebuffer); `locationd`, `mediaserverd` and `watchdogd` crash in loops.
+- The interface of tvOS on the Pi 5 (gate G1c, not reached): it needs the whole cache of dyld
+  (1.59 GiB), more than the ramdisk carries, and the firmware reads the 651 MiB of the present
+  payload in 29.5 s, half a second under the limit it sets over TFTP (Q66). So it needs the
+  driver of the card and the root on the card itself: SDHCI, whose controller QEMU does not
+  model.
+- A smaller root by ranged stubs is not reached: with the images named by load commands kept,
+  `xpcproxy` still dies on a page of text that nothing names (Q65).
 - No driver of the GPU. The road is measured in the study of 2026-12-06
   (`docs/research/2026-12-06-gpu-through-mesa.md`): Mesa knows this GPU,
   a Metal device for Darwin 16 exists elsewhere, and the driver of the kernel is to be written.
@@ -101,6 +108,8 @@ What ran and where the bench was left is in `HIL_JOURNAL.md`.
 On 2026-12-06 a card of its own was prepared for DarwinTV (a 16 GB card: a FAT32 boot volume
 with the loader and a known-good payload, an empty HFS+ volume for the root; `HIL_JOURNAL.md`,
 the entry of 08:10), and it is in the Pi 5 since the morning; the NAS card is out of the board.
+Since 2026-12-07 07:54 its boot volume carries `payload.bin` of 682,967,040 bytes: the kernel and
+the root of G1b (`configs/pi5/SD_CARD_README.txt`).
 Which card is in the Pi 5 is still read on the UART at the start of a session (`DarwinTV
 loader` against the lines of the NAS OS: the entry of 09:20 shows the boot).
 
@@ -118,8 +127,9 @@ What the night settled, and what stays:
 ## Task queue
 
 The order is ADR 0012 (`docs/decisions/0012-resume-behind-two-gates.md`): gate G1a first (a local
-`BNCH`, then Apple's `launchd` under QEMU) — **passed**; then G1b and G1c on the board (storage,
-then a frame of Apple's interface drawn by the processor), then the GPU through Mesa. The list
+`BNCH`, then Apple's `launchd` under QEMU) — **passed**; then G1b on the board — **passed**
+(2026-12-07) — and G1c (a frame of Apple's interface drawn by the processor, which asks for the
+driver of the card), then the GPU through Mesa. The list
 below is what those gates draw on.
 
 1. **The loader and the serial input, before the kernel series:** the `ram end` of the loader,

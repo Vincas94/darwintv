@@ -4,19 +4,18 @@ Running log of the hardware-in-the-loop bring-up. Newest experiment last.
 Every entry is: commit → symptom (UART) → diagnosis → result. Facts promoted to
 `docs/facts.md` are marked **A** and cite their serial log.
 
-**Latest milestone reached:** a root shell on the serial console of the Pi 5 (2026-12-06,
-09:43 Atlantic time): XNU, a FAT RAM disk as root, `launchd`, four test programs and the
-prompt `dtv# ` (the entry of 09:20 below); the kernel starts since 10:41 without the loader's
-enable of FP/SIMD (patch 0035), and the loader reads the firmware's tree (the entry of 10:58).
-Since 11:11 the HDMI capture has a frame: four bands painted in the bootloader's framebuffer by
-the test stub (the entry of 11:07). Since 12:50 the kernel has the whole memory of the board:
-255,606 free pages, the hole between the banks withheld (the entry of 12:50); a program has
-written and read 2.5 GiB of it (13:44). Since 14:07 the console of the kernel is on HDMI, in
-the framebuffer of the bootloader that the loader describes (the entry of 13:43). Since 18:46
-the kernel takes a shared peripheral interrupt of the BCM2712 on the board, the receive
-interrupt of its console, on SPI 120 (the entry of 16:26). Before it, the same night and morning: XNU on the
-board for the first time (2026-12-06 04:46, after the EEPROM change and the network boot of
-2026-12-05 23:20), and the DarwinTV card booting by itself (08:10).
+**Latest milestone reached:** on the real Pi 5, Apple's `launchd` of tvOS 16.6 is process 1 on
+our kernel and its daemons run (2026-12-07, 07:59 Atlantic time, the entry of that time: gate
+G1b; `notifyd`, `distnoted.xpc.daemon` and `timed` still up when the capture of 330 s ended).
+The root comes in the file the firmware reads from the card: 616 MiB behind the kernel.
+Before it: under QEMU, the same `launchd` on a root of tvOS (2026-12-06, 23:01: gate G1a);
+a root shell on the serial console of the Pi 5 (2026-12-06, 09:43: XNU, a FAT RAM disk as
+root, `launchd`, four test programs and the prompt `dtv# `); the kernel starting without the
+loader's enable of FP/SIMD (10:41), the loader reading the firmware's tree (10:58), a frame on
+the HDMI capture (11:11), the whole memory of the board given to the kernel (12:50), the
+console of the kernel on HDMI (14:07), the receive interrupt of the console on SPI 120 (18:46);
+XNU on the board for the first time (2026-12-06 04:46, after the EEPROM change and the network
+boot of 2026-12-05 23:20), and the DarwinTV card booting by itself (08:10).
 
 **Bench:** see `docs/hardware/test-rig.md`; tools in `hil_tools/` (`README.md`).
 The PiKVM keeps UTC: its file times and logs are four hours ahead of the Atlantic times of
@@ -28,10 +27,13 @@ gates ([ADR 0012](docs/decisions/0012-resume-behind-two-gates.md)). In the first
 process 1 on our kernel and starts the daemons of tvOS (`docs/patches.md`, "Apple's launchd on a
 root of tvOS"). After 23:50 the session went on to step 3 (the entry of 2026-12-06, 23:55): the
 loader now takes a root behind the payload, in the ramdisk the firmware loads, and that root boots
-tvOS under QEMU. **G1b is not passed:** on the board the firmware keeps its ramdisk in the lower
-bank, where about 948 MiB are free, and the cache of dyld of the root (1,708,998,656 bytes) does
-not fit and cannot be cut. The bench is neutral again since 2026-12-07 00:57; the EEPROM is
-untouched.
+tvOS under QEMU. In the second session (2026-12-07, 06:25 to 08:20), **gate G1b was passed on
+the board:** the firmware reads `payload.bin` from the card, 651 MiB, and in that file the
+kernel, prelinked with Apple's decompressor of compressed files, mounts a root of tvOS pruned
+to 616 MiB; `launchd` says `hello` and Apple's daemons run (the entry of 07:59). Two sessions
+in all for G1b. **G1c is not reached:** the daemons that draw the interface need the whole cache
+of dyld, which the ramdisk cannot carry; the root must then come from the card itself, and that
+asks for a driver (Q59, Q65). The bench is neutral since 2026-12-07 08:16; the EEPROM is untouched.
 
 ## State of the DUT
 
@@ -39,10 +41,10 @@ untouched.
 |---|---|---|
 | EEPROM bootloader | `086b83e3`, 2026/05/26 16:01:25, `BUILD_TIMESTAMP=1779807685`; never to be updated (`rpi-eeprom-update` would flash a newer release) | factory/previous owner |
 | EEPROM config | `BOOT_UART=1`, `POWER_OFF_ON_HALT=0`, `BOOT_ORDER=0xf12` (upper slot; the lower one keeps `0xf461`): network first, then the SD card | 2026-12-05 23:33, the one EEPROM write |
-| SD card | the DarwinTV card (16 GB: FAT32 `BOOT` with the loader at `0x80000` and a payload of its own, empty HFS+ `TVOS`), put in the board by Anthony on 2026-12-06; the NAS card (NasPi) is out of the board. **That payload is stale:** it is the kernel of 03:47, before the fix of Q36, and it panics on the board (21:15). It can be replaced only with the card in the reader of the Mac | 2026-12-06 |
-| TFTP root | empty: no `kernel8.img`, no armstub, no `payload.bin` (`hil-deploy --empty` at 00:39, read back at 00:57) | 2026-12-07 |
+| SD card | the DarwinTV card (16 GB: FAT32 `BOOT`, empty HFS+ `TVOS`), in the board, put back by Anthony on 2026-12-07 at 07:58. `BOOT` holds the loader for `0x80000`, `config.txt` (`ramfsaddr=0x06000000`) and `payload.bin` of 682,967,040 bytes: the kernel with Apple's HFS+ and `AppleFSCompressionTypeZlib`, then a root of tvOS of 616 MiB (`scripts/mktvosroot-g1b.sh`). The payload of 2026-12-06, which panicked, is kept as `payloads/payload.step4b.bin`. The card can be rewritten only in the reader of the Mac | 2026-12-07 |
+| TFTP root | empty: no `kernel8.img`, no armstub, no `payload.bin` (`hil-deploy --empty` at 08:16; nothing deployed since 00:39) | 2026-12-07 |
 | DHCP + TFTP service | `darwintv-netboot.service` uninstalled (`inactive`, `not-found`); `eth0` without its static address | 2026-12-07 |
-| Power | off, read back at 00:57:41 (`hil-power off --wait-sd 0`); on from 00:09 for the tests of step 3 | 2026-12-07 |
+| Power | off, read back at 08:16:41 (`hil-power off --wait-sd 0`); on from 06:30 to 06:44 for the measures of the firmware, and from 07:59 to 08:16 for the two boots of G1b | 2026-12-07 |
 
 ## Experiments
 
@@ -1483,6 +1485,149 @@ and MAC verified), the TFTP root empty, `darwintv-netboot.service` `inactive`, `
 (`carrier=0`), the EEPROM untouched all along. The DarwinTV card is still in the board, with its
 stale payload.
 
+**2026-12-07, 06:25 — a second session: step 3 again, to gate G1b on the board.** Anthony let
+the trials resume at about 06:25. Where the budgets stand: G1a passed in one session of three or
+four; G1b has none in ADR 0012 (three proposed in `NEXT_TASK.md`), and the compressed root has
+this session alone; gate 2 has six. The bench had been left neutral at 00:57.
+
+*The bench first: what the firmware takes as its ramdisk over TFTP.* Files of zeros made on the
+PiKVM itself (`truncate`: unwritten extents, nothing written on its card), at
+`ramfsaddr=0x08000000`.
+
+| Time | File | The firmware | Capture |
+|---|---|---|---|
+| 06:30 | 600 MiB | the read asked at boot +16.36 s; `Read bisect.bin failed` at +46.37 s, then `Failed to load 'bisect.bin' - initramfs disabled` | `logs/uart_20261207-063051.log` |
+| 06:35 | 600 MiB, the exchange watched on the PiKVM | the request `tsize 0 blksize 1468`; the answer `blksize 1468 tsize 629145600`; data at 2,270 packets a second (3.3 MB/s); the client ends it itself, 29.99 s after its request: `ERROR code 0: Early terminate` | `logs/uart_20261207-063605.log` |
+| 06:39 | 93 MiB (97,517,568 bytes) | loaded whole in 28.75 s: `Read bisect.bin bytes 97517568`, `initramfs (bisect.bin) loaded to 0x8000000 (size 0x5d00000)`; the block count passes 65,535; the loader: `initrd: 0x0000000008000000+0x0000000005d00000` | `logs/uart_20261207-063946.log`, `logs/tftp_20261207-063946.log` |
+
+So the firmware ends a read 30 s after it asked for it: over TFTP a ramdisk is about 100 MB at
+most, the payload included. Neither the server nor the number of the block (16 bits, passed at
+93 MiB) is the cause.
+
+*Two more facts, three boots.* `device_tree_address` at `0x3e000000`, `0x3c000000` and
+`0x38000000` is refused each time (`dterror: Failed to load Device Tree file '?'`, and the loader
+gets `dtb: 0x0000000000000000`): the tree stays at `0x2efec200` (`logs/uart_20261207-064210.log`,
+`-064317.log`, `-064347.log`). `ramfsaddr=0x06000000` is accepted (`initramfs (bisect.bin)
+loaded to 0x6000000`), 2 MiB above `boot_args`, which ends at `0x05df8000` with the kernel at
+`0x03000000`.
+
+*What follows for G1b.* A ramdisk has room from `0x06000000` to the tree: 653 MiB for
+`payload.bin`, so 617 MiB for a root behind the payload of 37 MB. TFTP cannot carry it. The card
+can: the firmware reads `ramfsfile` from the FAT partition of the card as it does over TFTP (the
+entry of 2026-12-06, 08:10: `Loading 'payload.bin' to 0x0 offset 0x8000000`), that partition is
+1 GiB, and no limit of time is known on that path. It asks for the card in the reader of the
+Mac: Anthony's move. In the meantime two sub-agents work under QEMU, with neither the bench nor
+the tree: one prelinks the kext of compression of the kernelcache and boots a root with
+compressed stubs; the other measures which subcaches must keep their content, and what the root
+weighs outside its cache.
+
+**The bench at 06:45: neutral again.** `./hil_tools/hil-deploy --empty`,
+`./hil_tools/hil setup --uninstall`, `./hil_tools/hil-power off --wait-sd 0`; read back with the
+plug off (alias and MAC verified), the TFTP root empty and the service gone. The scripts of the
+session are beside the IPSW, in `notes-t3/s2/`.
+
+*Under QEMU, 06:45 to 07:55: the decompressor in the kernel, then what the cache must keep.*
+Two sub-agents did the first measures, neither with the bench nor with the tree; every count
+below was read again on the finished logs. The logs are in `logs/qemu_20261207-g1b-*.log`.
+
+- **The decompressor.** The only kext of the kernelcache whose identifier holds
+  `AppleFSCompression` is `com.apple.AppleFSCompression.AppleFSCompressionTypeZlib`. Prelinked
+  beside HFS+ with the kit (`scripts/build-tvos-qemu.sh t3-g1b-d1`, a roots file of two lines;
+  `~/dev/darwintv-apple/prelink/t3-g1b-d1/`, 37,036,032 bytes, 2,156 bindings, none unresolved),
+  it needs no patch of the kernel: decmpfs is in XNU and asks IOKit for a decompressor. Without
+  it, three times: `tried to access a compressed file of unregistered type 8` (`-new.log`). With
+  it: `com.apple.AppleFSCompressionTypeZlib kmod start`, `load succeeded`, and a root whose
+  eleven big subcaches are compressed whole boots: 66 daemons reach `service state: running`,
+  no panic in 150 s (`-zr.log`).
+- **`.25.dylddata` and `.26.dyldlinkedit` must be real.** `.25` as a stub: the kernel refuses the
+  cache, `Sanity Check failed for slide_info`, `slide_info initialization failed with kr=5`: it
+  reads two tables of the cache in that file, at 0x9fac000 (41,232 bytes) and at 0x9fb6110
+  (40,488 bytes) (`-z2.log`). `.26` as a stub: dyld finds no image, `not in dyld cache`.
+- **A stub keeps the first 224 KiB of its subcache, not 16.** They hold the table of its images:
+  in `.23`, 1,611 records and their paths. With 16 KiB, `launchd` goes as far as its sandbox and
+  dies by SIGILL (`exit reason namespace 2 subcode 0x4`), in three builds (compressed, `.25`
+  plain, all plain: `-r23.log`) and in the agent's H1.
+- **Seven text subcaches cannot be stubs: `.03 .05 .09 .13 .15 .17 .21`.** With the 224 KiB and
+  four ranges of `.23`, or with any one of the seven alone as a stub, `launchd` runs and no
+  program of it stays: `xpcproxy` is refused 743 times in 150 s, `file does not start with
+  MH_MAGIC[_64]: 0x00000000 0x00000000` (`-t03.log`, `-m1.log`). The cause is read in the load
+  commands: `launchd` starts nearly every job through `/usr/libexec/xpcproxy`, which imports,
+  weakly, `/usr/lib/libcryptex_trampoline.dylib`; its closure is 81 images in eight subcaches
+  (`.01` 57, `.03` 3, `.05` 1, `.09` 6, `.13` 4, `.15` 1, `.21` 1, `.23` 8), Foundation,
+  CFNetwork, Security and SystemConfiguration among them (`closure.py`, beside the IPSW in
+  `notes-t3/s2/minset/scripts/`). `launchd` itself needs none of them.
+- **`.07`, `.11` and `.19` as stubs: daemons stay up** (the agent's C1, and the root below).
+- **Ranged stubs, three tries, not enough.** Each of eight text subcaches keeping the header of
+  every image, the text of the images of 64 KiB or less, and of 92 images in the closures of
+  `launchd`, `xpcproxy`, `libcryptex_trampoline`, `libcryptex` and ten daemons: 250 to 258 MiB
+  used (`-ranged-a.log`, `-b.log`, `-c.log`). `launchd` runs; every `xpcproxy` dies at once on a
+  page of text put to zero, `Text page corruption detected for pid N`, at one address a boot. The
+  image is not identified: the slide of the cache changes at each boot and the log does not print
+  it (Q65).
+
+*The root of G1b: `scripts/mktvosroot-g1b.sh`.* An image of 616 MiB, 607 used. Nine text
+subcaches, `.25` and `.26` whole and stored compressed (the cache 524 MiB); `.07`, `.11`, `.19`
+as stubs, 1,133,056 to 1,146,880 bytes kept in each; outside the cache 83 MiB: every file of
+1 MiB or less, 669 of them compressed, the 30 files over 1 MiB left out, with the applications
+and the bundles of the interface. Built in 14 s. Under QEMU, by the ramdisk path, with the
+kernel `t3-g1b-d1`: 27 services reach `service state: running`; at 150 s, `notifyd`, `fseventsd`,
+`timed` and `distnoted.xpc.daemon` are up (`-c1.log`).
+
+*The card, 07:22 to 07:55.* The card left the reader of the Mac at about 07:22, with its loader
+and its `config.txt` written (06:50) and without its payload; back at 07:30, it was written at
+07:54: `payload.bin`, the payload (37,040,904 bytes, padded to 16 KiB) then the image, 682,967,040
+bytes, which ends at `0x2eb54000`, under the device tree at `0x2efec200`; the sha256 read back on
+the card equals the one of the file. Two faults of mine: I ejected the card before refreshing its
+`README.txt`, which still describes the payload of 2026-12-06 (the copy of the repo is current),
+and macOS left a `._payload.bin` of 4 KiB beside the payload. Neither is read by the firmware.
+Anthony put the card back in the Pi 5 at 07:58.
+
+*G1b, 07:59: `launchd` and its daemons on the board.* The netboot service uninstalled.
+`./hil_tools/hil run --timeout 330 --wait-sd 0` (`logs/uart_20261207-075924.log`, 2,702,560
+bytes, 18,172 lines; `logs/screen_20261207-075924.jpg`).
+
+| boot + | The firmware, the loader, the kernel |
+|---|---|
+| 5.51 s | `Boot mode: NETWORK (02) order f1` |
+| 49.10 s | `NETBOOT init failed`, `Boot mode: SD (01) order f` |
+| 50.42 s | `Loading 'payload.bin' to 0x00000000 offset 0x6000000` |
+| 79.73 s | `Read payload.bin bytes 682967040 hnd 0x21`; `initramfs (payload.bin) loaded to 0x6000000 (size 0x28b54000)`: 651 MiB in 29.5 s from the card. `Kernel relocated to 0x80000`; `Device tree loaded to 0x2efec200 (size 0x13d11)` |
+| 81.24 s | the loader: `load: 0x0000000000080000`, `dtb: 0x000000002efec200`, `initrd: 0x0000000006000000+0x0000000028b54000` |
+| 94.4 s | `payload: DTVPLD01 v0x00000001 size=0x0000000002353308`; `root: 0x0000000008354000`, `root end: 0x000000002eb54000` |
+| 95.92 s | `Darwin Kernel Version 22.6.0`; `vm_page_bootstrap: 214932 free pages`; `com.apple.AppleFSCompressionTypeZlib kmod start`, `load succeeded`; `Added memory device md0/rmd0 (01000000/0B000000) ... for 0000000026800000`; `BSD root: md0` |
+| 96.5 s | `launchd`: `hello`, `Darwin Bootstrapper Version 7.0.0` |
+| 106.8 s | `(system/com.apple.distnoted.xpc.daemon [45]) <Notice>: service state: running`, then `rapportd [48]`, **`notifyd [49]`**, `mtmergeprops [50]`, `mobile.usermanagerd [51]`, `UserEventAgent-System [4]`, `mediaserverd [6]`, `configd [13]`, `remoted [20]`, `logd [22]`, `mobile.keybagd [21]`, `MobileFileIntegrity [24]`, the same line |
+
+The times are those of the firmware's clock, then of the capture from the loader on, less the
+5.4 s between the capture and the power-on; and the capture writes a burst when the serial line
+carries it, so each of those is an upper bound. At the end of the 330 s: 26 services had reached
+`service state: running`; **up: `notifyd`, `distnoted.xpc.daemon`, `timed`**; 555 crashes, `logd`
+(108) and `runningboardd` (107) first, refused by dyld as under QEMU, since their images stand in
+the three subcaches that are stubs; no panic, process 1 alive. On HDMI the console of the kernel,
+its last line `debug_log_init: Error!! gPanicBase is still not initialized`: it does not follow
+the boot, as on 2026-12-06 at 14:19. `hil run` leaves the plug on: the board ran on until the
+second boot.
+
+**Gate G1b is passed:** on the Pi 5, the `launchd` of tvOS 16.6 is process 1 on our kernel and
+Apple's daemons run. Two sessions for this gate, the first spent on the size of the root.
+
+*A second boot, 08:09 to 08:13, the same card.* (`logs/uart_20261207-080926.log`, 1,984,885
+bytes, 13,388 lines) `NETBOOT init failed` at boot +49.54 s; the payload read from +50.41 s to
++79.80 s (29.4 s); the loader at +81.26 s and XNU at +95.94 s by the summary. At the end of the
+240 s: 27 services had run; up: `notifyd`, `distnoted.xpc.daemon`, `fseventsd`, `timed`,
+`runningboardd`; 417 crashes; no panic, process 1 alive. `logd` and `runningboardd` crash in a
+loop in the first boot and `runningboardd` holds in the second: the list of those up is read on
+one capture each, and the two differ.
+
+**The bench at 08:16: neutral again.** `./hil_tools/hil setup --uninstall`,
+`./hil_tools/hil-deploy --empty`, `./hil_tools/hil-power off --wait-sd 0`: the plug did not
+answer the first time (a timeout of five seconds at the device), and answered at the second:
+off at 08:16:40, read back at 08:16:41, the alias and the MAC verified. Read back as well: the
+service `inactive`, `not-found`; `eth0` without its static address; the TFTP root empty; the
+root filesystem of the PiKVM read-only; the EEPROM untouched all along. Our card is in the Pi
+5, with its loader, its `config.txt` and its `payload.bin` of 07:54, and its `README.txt` of
+2026-12-06.
+
 ## Dead ends (do not retry)
 
 | Idea | Why not |
@@ -1529,7 +1674,16 @@ stale payload.
 | `hil-deploy <file>` for a file of 2.5 GB | It builds a tar in memory and stops at its 180 s. Stream the file over SSH (`push-big.py`, beside the IPSW): 323 s, the sha256 checked |
 | Cut a subcache of the dyld cache, or delete it, to make a root smaller | Any one of them missing or cut: `dyld cache '(null)' not loaded: (null)`, then `pid 1 exited` and `initproc failed to start` (`logs/qemu_20261207-g1b-*.log`) |
 | A sparse file to thin the cache | None on the HFS+ volume: a write past the end of a file allocates everything. A file compressed with `ditto --hfsCompression` is read as `unregistered type 8`: the decompressors are kexts that are not in the kernel |
+| A ramdisk over TFTP larger than about 100 MB | The firmware ends a read 30 s after its request (`Read <file> failed`, `Early terminate` to the server): at 3.3 MB/s with blocks of 1,468 bytes, 600 MiB is refused and 93 MiB loads in 28.75 s (`logs/uart_20261207-063051.log`, `-063946.log`). Not the block number: it passes 65,535. A large root goes by the card |
+| `device_tree_address` at `0x38000000`, `0x3c000000` or `0x3e000000` | `dterror: Failed to load Device Tree file '?'`, and `dtb: 0x0` in the loader (three boots, `logs/uart_20261207-064347.log` and the two before). The tree stays at `0x2efec200`: the ceiling of a ramdisk |
 | `truncate` of macOS on a path that does not exist | It creates the file and cuts nothing: three trials "passed" with the cache whole (2026-12-07, 00:40). Read the size of the file after the call |
+| A stub that keeps 16 KiB of a text subcache | The table of the images of the subcache is cut (1,611 records in `.23`): `launchd` dies by SIGILL as it sets its sandbox up, in three builds (`logs/qemu_20261207-g1b-r23.log`). Keep the first 224 KiB |
+| `.25.dylddata` or `.26.dyldlinkedit` as a stub | The kernel reads two tables of the cache in `.25` and refuses it (`Sanity Check failed for slide_info`, `-z2.log`); without the content of `.26`, dyld finds no image |
+| Nine text subcaches as stubs, `.01`, `.09`, `.25` and `.26` whole, four ranges kept in `.23` | `launchd` runs and no daemon stays: `xpcproxy` is refused, its weak import `libcryptex_trampoline` linking 81 images in eight subcaches (`-r23.log`, `-m1.log`). Only `.07`, `.11` and `.19` can be stubs |
+| Ranged stubs by the closures of the load commands | `launchd` runs, every `xpcproxy` dies at once on a page of text put to zero that no load command names (`-ranged-c.log`): Q65 |
+| `qemu-ramfile.sh` with a work directory not made yet | It ends at once, without a log: `set -e` and its `2>/dev/null` hide the `dd` that fails. `mkdir` the directory first |
+| Eject the card before reading back all of what was written to it | The payload was right and its `README.txt` stayed at 2026-12-06 (2026-12-07, 07:55): the card cannot be mounted again without a hand. The copy in the repo is current; the card's is to refresh |
+| `grep -E '\(system/com.apple.x[ )\]|…'` on a capture | The `grep` of this Mac is ugrep: `mismatched ( )`. A fixed string (`grep -F`), or a script that reads the lines |
 
 ## Open questions raised on the bench
 
@@ -1546,11 +1700,16 @@ stale payload.
   `initrd: 0x8000000+0x100000`. The widths themselves are still to be printed.
 - Q: how large is the file the firmware takes as its ramdisk, and does it
   accept one that ends near `0x3f400000`? → a file of zeros of 700 MiB at
-  `ramfsaddr=0x08000000`, then larger and lower (`bisect.bin`, 2026-12-07).
+  `ramfsaddr=0x08000000`, then larger and lower (`bisect.bin`, 2026-12-07). **Over TFTP:
+  about 100 MB**, the firmware ending a read 30 s after its request (06:30 to 06:40). **From
+  the card: 682,967,040 bytes read in 29.5 s and in 29.4 s (07:59, 08:09), the whole root of
+  G1b. Whether 30 s ends a read there too is not measured: Q66.**
 - Q: which kext of the kernelcache decompresses the type 8 of decmpfs, and
   does the kit prelink it? → `strings` over the kernelcache for the bundle
   identifiers with `AppleFSCompression`; the kit as for HFS+; then the root
-  with compressed stubs under QEMU (`-compressed.log` is the refusal without it).
+  with compressed stubs under QEMU (`-compressed.log` is the refusal without it). **Answered
+  2026-12-07:** `com.apple.AppleFSCompression.AppleFSCompressionTypeZlib`, the only one;
+  prelinked, it runs on the board (`kmod start`, `load succeeded`).
 - Q: is the card's own `bcm2712-rpi-5-b.dtb` (kernel 6.18.60) different
   from the firmware one served for the first test (6.18.66)? →
   `hil-deploy --fetch-firmware`, then `cmp`.

@@ -17,21 +17,24 @@ public fork or to another repository without his go. `STATUS.md` counts the sess
 G1a, and `NEXT_TASK.md` is the mission of a session.
 
 **Gate G1a is passed** (2026-12-06, 23:01 Atlantic time, in session 1 of three or four): under
-QEMU, Apple's `launchd` of tvOS 16.6 is process 1 and starts the daemons of tvOS. The next gates
-are G1b (the same on the Pi 5: storage first, Q59) and G1c (a frame of Apple's interface drawn by
-the processor). What the boot still lacks is in `docs/patches.md`, "Apple's launchd on a root of
-tvOS", and in the P2 table of `docs/open-questions.md`.
+QEMU, Apple's `launchd` of tvOS 16.6 is process 1 and starts the daemons of tvOS. What the boot
+still lacks is in `docs/patches.md`, "Apple's launchd on a root of tvOS", and in the P2 table
+of `docs/open-questions.md`.
 
-**G1b is not passed** (2026-12-07, 00:57): the loader takes a root behind the payload, in the
-ramdisk the firmware loads (`5a7efb8`, `6c48e03`), and that root boots tvOS under QEMU; on the
-board the firmware keeps its ramdisk in the lower bank, about 948 MiB of room, and the cache
-of dyld of the root (1.59 GiB) does not fit and is refused unless it is whole
-(`docs/facts.md`, "The root of tvOS on the board"). The next session tries a decompressor of
-decmpfs in the kernel and compressed stubs for the subcaches nobody needs, for one session at
-most (Q64); the card and its driver (SDHCI) are needed for G1c in every case (Q59). The budget
-of gate 2 is set: six sessions, G2a being passed by the third (ADR 0012, amendment). Never cut
-or delete a subcache of the dyld cache to make a root smaller, and build the loader of the
-bench with `LOAD_ADDR=0x00080000`.
+**Gate G1b is passed** (2026-12-07, 07:59 Atlantic time, in session 2): on the Pi 5, the same
+`launchd` and its daemons, from a root of 616 MiB that the firmware reads from the SD card
+behind the kernel (`docs/facts.md`, "The root of tvOS from the card"; `HIL_JOURNAL.md`, the entry
+of 06:25). What made it: Apple's decompressor `AppleFSCompressionTypeZlib`, prelinked beside HFS+
+(`scripts/build-tvos-qemu.sh`, a roots file of two lines: no patch of the kernel); the nine text
+subcaches that must stay, `.25` and `.26`, stored compressed; `.07`, `.11` and `.19` as stubs
+(`scripts/mktvosroot-g1b.sh`, `tools/tvosroot/dyldstub.py`). **G1c is next, and asks for the
+driver of the card** (SDHCI) and for the root on the card itself: the daemons that draw link the
+whole cache (1.59 GiB), and QEMU does not model that controller. The rules that stay: never cut
+or delete a subcache of the dyld cache; a stub keeps the first 224 KiB of it; `.01`, `.23`,
+`.25` and `.26` must be whole; build the loader of the bench with `LOAD_ADDR=0x00080000`; to
+boot from the card, the netboot service stays uninstalled; TFTP carries 100 MB (the firmware ends
+a read 30 s after its request), and the card is read in 29.5 s for the present payload (Q66).
+The budget of gate 2 is set: six sessions, G2a being passed by the third (ADR 0012, amendment).
 
 If you pick it up, everything below still holds, and the bench of the author does not come with
 it unless he hands it to you. QEMU is the test bed (`docs/building-xnu.md`); a board of your own

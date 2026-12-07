@@ -19,7 +19,24 @@ Branch `hil/pi5-bringup`, 2026-12-06 and 2026-12-07:
   nothing. Under QEMU, on a guest whose RAM is backed by a file, XNU mounts that root as `md0`
   and the daemons of tvOS start (`logs/qemu_20261207-g1b-q2.log`); on the board the region is
   read (`initrd: 0x0000000008000000+0x0000000000100000`). 138 tests on the reader of the tree.
-- **Measured for G1b, and the gate not passed (2026-12-07):** the firmware of the bench
+- **Gate G1b passed on the Pi 5 (2026-12-07, 07:59):** Apple's `launchd` of tvOS 16.6 is
+  process 1 on the board and its daemons run: at boot +106.8 s at the latest,
+  `(system/com.apple.notifyd [49]) <Notice>: service state: running`, with `configd`, `logd`,
+  `remoted`, `mediaserverd` and `distnoted.xpc.daemon`; `notifyd`, `distnoted.xpc.daemon` and
+  `timed` up at the end of a capture of 330 s, and in a second boot (`HIL_JOURNAL.md`, the entry
+  of 07:59). The firmware reads `payload.bin` (651 MiB: the kernel, then the root) from the SD
+  card in 29.5 s, at `ramfsaddr=0x06000000`, with the netboot service uninstalled.
+- `scripts/mktvosroot-g1b.sh`: a root of tvOS of 616 MiB for that file: nine text subcaches of
+  the dyld cache, `.25` and `.26`, whole and stored compressed; `.07`, `.11` and `.19` as stubs;
+  outside the cache, the files of 1 MiB or less.
+- `tools/tvosroot/dyldstub.py`: a stub of a subcache that keeps its size, its first 224 KiB
+  (the table of its images), its code signature and the ranges asked for; tests.
+- Apple's `AppleFSCompressionTypeZlib` prelinked beside HFS+ (`scripts/build-tvos-qemu.sh`, a
+  roots file of two lines): the kernel reads the files stored compressed by
+  `ditto --hfsCompression`; no patch of the kernel.
+- `configs/pi5/config-sdcard.txt`: `ramfsaddr=0x06000000`; `configs/pi5/SD_CARD_README.txt`
+  describes the card as it boots. Q59 and Q64 closed; Q65 and Q66 opened.
+- **Measured for G1b in the first session (2026-12-07, before 01:00):** the firmware of the bench
   refuses its ramdisk in the upper bank (`ramfsaddr=0x40000000`: `Failed to load ... initramfs
   disabled`) and keeps it in the lower bank, about 948 MiB of room; the cache of dyld of the
   root is 1.59 GiB and dyld refuses it with any subcache missing or cut; HFS+ has no sparse

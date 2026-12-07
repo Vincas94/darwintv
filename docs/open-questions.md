@@ -79,17 +79,18 @@ those of [the study](research/2026-12-06-tvos-root-two-roads.md). Gates B0 and B
 
 ## P2 — Apple's launchd and the daemons of tvOS (2026-12-06, night)
 
-Gate G1a is passed under QEMU (`docs/patches.md`, "Apple's launchd on a root of tvOS"). What the
-boot still shows, in the order in which it stops things:
+Gate G1a is passed under QEMU (`docs/patches.md`, "Apple's launchd on a root of tvOS"), and gate
+G1b on the Pi 5 (2026-12-07: `docs/facts.md`, "The root of tvOS from the card"). What the boot
+still shows, in the order in which it stops things:
 
 | ID | Question | Why it matters | How to answer |
 |---|---|---|---|
-| Q59 | How does a root of tvOS reach the Pi 5 for G1b? | The root that boots under QEMU is 2,621,440,000 bytes; the firmware keeps its ramdisk in the lower bank, about 948 MiB of room, and the cache of dyld of that root is 1.59 GiB that dyld refuses to open unless it is whole (Q64). The card has no driver (SDHCI) | **The RAM root was tried on 2026-12-07 and refused by the size of the bank** (`HIL_JOURNAL.md`, 00:09 to 00:57; `docs/facts.md`, "The root of tvOS on the board"). Three routes: (1) a root of about 700 MiB whose unneeded subcaches are compressed stubs, with a decompressor of decmpfs in the kernel (Q64): one session at most, nothing needed from the author; (2) APFS, where a file can be sparse: the chain of Road B, whose gate B1 stands at the node `/options`; (3) the card, with SDHCI (the row 0049 of the plan) and the card in the reader of the Mac: needed for G1c in every case. Route (1) is the next session's unless the author chooses another |
 | Q60 | Who makes the root with root's account? | Every file of the present root belongs to the user who copied it; the kernel reports them all as root's (patch 0046), so `mobile` has no file of its own, and tvOS keeps its data under `/private/var/mobile` | Build the image once with root's account on the Mac (`chown -R 0:0` in the mount, then the owners of the volume): the rule of 0046 stays unused, since the root directory is root's |
 | Q61 | What do `PineBoard` and `backboardd` need to stay up and to draw, and why do `locationd`, `mediaserverd` and `bluetoothuserd` crash in loops? | They draw the interface of tvOS (G1c). With the sandbox policy (0048) the first two start under QEMU and do not stay; the others crash 80, 52 and 28 times in five minutes | The crash reports in the kernel (ios-sweet 0043, 0044, 0051, 0066) to learn why they leave, then `IOSurface` and `IOMobileFramebuffer` in software (ios-sweet 0046, 0056; the rows 0047 and 0052 of the plan). `Setup.app`, `mobileactivationd` and `PineBoard` are read, never written to: Q40 asks before any local state |
 | Q62 | The watchdog: a store of ours, or nothing? | `watchdogd` finds no kext `IOWatchdog` and leaves, 29 times in five minutes; it no longer stops the boot, its key `_PanicOnCrash` being renamed in the root, but it will ask again as soon as a root keeps its key | ios-sweet has 0040 (an `IOWatchdog` with no hardware behind it) and 0045. The board has no watchdog in the tree that we know: a store of ours must say so, as theirs does; nothing may claim a hardware watchdog (`AGENTS.md`) |
 | Q63 | What does `launchd` lack in `assertion failed: 99Z999: launchd + 66148 …: 0xffffffffffffffff`, and in `Unable to record system event. Result: -1 errno: 1`? | Neither stops the boot; the second follows each boot task, and may be the audit of the kernel refusing an event | `launchd + 66148` from the UUID of `launchd` in the shared cache (`dyld_shared_cache_arm64`), disassembled; the second by stopping the kernel on the entry points of the audit (`bsd/kern/kern_audit.c`) under QEMU and reading the error they return |
-| Q64 | Can the cache of dyld be made to fit the lower bank? | Any subcache missing or cut makes dyld refuse the whole cache (`dyld cache '(null)' not loaded: (null)`), and a compressed file is not read: the kernel has decmpfs and no algorithm (`unregistered type 8`) | (a) Which kext of the kernelcache provides the type that `ditto --hfsCompression` writes on this volume (8): `strings` over the kernelcache for the identifiers with `AppleFSCompression`, then the kit as for HFS+ (`scripts/build-tvos-qemu.sh`), then the root of the compressed trial under QEMU (`logs/qemu_20261207-g1b-compressed.log` is the refusal without it). (b) With the decompressor in, what dyld reads in a subcache that nothing needs: stubs of zeros first, then the real files compressed. (c) Which daemon of tvOS links images of `.01` and `.09` alone, for the proof of G1b: the load commands of each daemon (`dsc/images.py`, beside the IPSW); `launchd` itself links both. (d) What the firmware takes at most: a file of zeros of 700 MiB at `ramfsaddr=0x08000000`, then larger and lower, on the bench |
+| Q65 | Which image does `xpcproxy` execute that no load command names? | The root that boots the board is 616 MiB, and the firmware reads it in 29.5 s: within half a second of what it allows over TFTP (Q66). A root by ranged stubs would be 250 MiB, with room for the files over 1 MiB that were left out and for more of tvOS; but with eight subcaches keeping the header of every image, the images of 64 KiB or less and 92 images of the closures of `launchd`, `xpcproxy`, `libcryptex_trampoline`, `libcryptex` and ten daemons, every `xpcproxy` dies at once on a page of text put to zero (`logs/qemu_20261207-g1b-ranged-c.log`) | The address of the page is in the log (`cs_invalid_page(0x…)`), but the slide of the cache changes at each boot and nothing prints it: (a) print the base of the shared region once from the kernel (a line of ours, beside `vm_shared_region_start_address()`), then name the image with the table of the images of the cache (`cachemap.py images`, beside the IPSW); or (b) bisect under QEMU, keeping the whole text of one half of the images of each subcache at a time. Then rebuild with `tools/tvosroot/dyldstub.py --keep`, and boot the board |
+| Q66 | Does the firmware end a read from the card at 30 s, as it ends one over TFTP? | The read of `payload.bin` of 682,967,040 bytes took 29.5 s and 29.4 s in two boots, 0.5 s under the limit seen over TFTP. If the limit holds there too, the root cannot grow by this route on this card, and a slower card would not boot | With the card in the reader of the Mac: a file of 760 MiB of bytes that do not compress, as `ramfsfile`, and a boot (`logs/uart_…`: `Read <file> failed`, or `Read <file> bytes`). The read of the bootloader's log (`/chosen/log`) may hold the duration of each transfer |
 
 Road B keeps its reserve questions above; two readings of 2026-12-06 sharpen them: by its code,
 `AppleImage4` cannot finish its start without a node `/options` that carries the NVRAM variable
@@ -102,6 +103,22 @@ driver under QEMU (`docs/facts.md`, the rows of the two readings).
 Move answered items here with a one-line answer and a link to the fact row. Do not delete the
 history; it is how the next agent knows what was already tried.
 
+- **Q59 — how does a root of tvOS reach the Pi 5 for G1b?** In the file the firmware reads from
+  the card: `payload.bin` is the kernel, then a root of tvOS pruned to 616 MiB
+  (`scripts/mktvosroot-g1b.sh`); the firmware reads the 651 MiB from the FAT partition in 29.5 s,
+  with no driver of ours (`logs/uart_20261207-075924.log`). Over TFTP the same file is refused:
+  the firmware ends a read 30 s after its request. The driver of the card (SDHCI, the row 0049 of
+  the plan) stays needed for G1c, whose daemons link the whole cache (1.59 GiB), more than the
+  ramdisk can carry. Closed on 2026-12-07. See `docs/facts.md`, "The root of tvOS from the card".
+- **Q64 — can the cache of dyld be made to fit the lower bank?** Yes, at 607 MiB for the root:
+  the kernel prelinked with Apple's `AppleFSCompressionTypeZlib` reads the files stored
+  compressed by `ditto --hfsCompression`; nine text subcaches, `.25` and `.26` whole and
+  compressed make 524 MiB; `.07`, `.11` and `.19` as stubs of their first 224 KiB and their
+  signature. The seven others cannot be stubs: `xpcproxy` imports weakly the trampoline of the
+  cryptexes, whose closure stands in eight subcaches. No daemon links `.01` and `.09` alone: the
+  closure of `launchd` is in `.01` and `.23`. What the firmware takes from the card: 682,967,040
+  bytes (Q66 asks for more). Closed on 2026-12-07. See `docs/facts.md`, "The root of tvOS from
+  the card".
 - **Q53 — what answers AppleImage4's demand for `BNCH`, the boot nonce hash?** A value of our
   own, decided by Anthony ([ADR 0012](decisions/0012-resume-behind-two-gates.md), point 4): 48
   bytes, the SHA-384 of one sentence of ours, written in the node

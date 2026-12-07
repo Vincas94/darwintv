@@ -666,6 +666,16 @@ Three scripts carry the recipe, and `t3-tv9` (23:11) was booted with them alone:
 tree with HFS+ and packs the payload, `scripts/boot-tvos-qemu.sh` lays the image in the RAM file,
 writes the device tree and runs QEMU.
 
+For the Pi 5, the same kit prelinks a second kext of the kernelcache, Apple's decompressor of
+compressed files (`com.apple.AppleFSCompression.AppleFSCompressionTypeZlib`):
+`scripts/build-tvos-qemu.sh t3-g1b-d1`, with a roots file of two lines. No patch of the kernel:
+decmpfs is in XNU and asks IOKit for the decompressor. With it, the root of G1b
+(`scripts/mktvosroot-g1b.sh`) stores compressed the nine text subcaches of the dyld cache that
+must stay, and `.25` and `.26`, and the firmware reads the 651 MiB of kernel and root from the
+SD card: gate G1b on the board (`HIL_JOURNAL.md`, the entry of 2026-12-07, 07:59). What the cache
+must keep, and why the other three subcaches can be stubs, is in `docs/facts.md`, "The root of
+tvOS from the card".
+
 | # | Patch | What it does | Ported from |
 |---|---|---|---|
 | 0044 | The shared cache of a root made by a plain user maps | `bsd/vm/vm_unix.c`: on BCM2837 and BCM2712 the two checks of `_shared_region_map_and_slide()` (root owns the cache; it carries the restricted flag) report and go on | Ours |
@@ -745,7 +755,7 @@ number and landed as the mockfs patch above. The numbers below are names for the
 | 0046 | Apple's user-side libpthread | 0022 | Threads were exercised through the kernel's ABI alone; Apple's libpthread needs headers the public SDK lacks | ios-sweet 0019  |
 | 0047 | a writable root | 0034 | The RAM-disk root is read-only and FAT gives every file one mode | ios-sweet 0029 (unsealed root), 0031 (`rootrw=1`), 0052 (atomic renames) |
 | 0048 | entropy from the board | 0036 | A PRNG fed by the board, in place of the seed the loader builds | xnu-on-pi `b80a4ff`, read: the RNG200 protocol, an `entropy-source` node and the kernel reader |
-| 0049 | SDHCI | 0041 | microSD block device; no QEMU model, hardware only. Since 2026-12-07 the route of G1c in every case, and of G1b if the compressed root of Q64 does not work: the root of tvOS does not fit the ramdisk of the firmware (Q59) | Inokinoki 0038 (`bcm2837_sd.c`: the controller of the Pi 3 and 4, not the Pi 5's)  |
+| 0049 | SDHCI | 0041 | microSD block device; no QEMU model, hardware only. Since 2026-12-07 the route of G1c: the daemons that draw link the whole cache of dyld (1.59 GiB), more than the ramdisk of the firmware carries. G1b was passed without it, by a root of 616 MiB that the firmware reads from the card (`docs/facts.md`, "The root of tvOS from the card") | Inokinoki 0038 (`bcm2837_sd.c`: the controller of the Pi 3 and 4, not the Pi 5's)  |
 | 0050 | HFS+ | 0049 | tvOS root mount; `bsd/hfs` is not in the published tree. **Landed otherwise on 2026-12-06:** Apple's HFS+ of the kernelcache, prelinked by the kit with no kext but the kernel interfaces, mounts a volume of ours as the root under QEMU, and 0043 lets `vfs_mountroot()` reach it ("The HFS+ of the cache on a root of ours"). What remains of the row is a block device and a root of tvOS for the board; a pruned copy of the system volume is the root under QEMU ("Apple's launchd on a root of tvOS") | ios-sweet 0026; Inokinoki 0035 (both read; neither ported) |
 | 0051 | launchd and the shared cache | 0034, 0036, 0050, 0054, 0055 | Apple's userland from a tvOS IPSW, on the HFS+ root of 0047, with the entitlements of 0051 and the policy of 0052 first. **Landed on 2026-12-06 as patches 0044 to 0047:** Apple's `launchd` is process 1 under QEMU and starts the daemons of tvOS (gate G1a). What remains is what the daemons ask of the kernel: 0054 to 0056 below | ios-sweet 0029, 0031, 0052 for the root; 0059 and 0061 for the identity and the display size |
 | 0052 | Display | 0051 | `MiniIOSurface`, `MiniIOMobileFramebuffer` (adapted) | ios-sweet 0046, 0056; Inokinoki 0047 to 0049  |
