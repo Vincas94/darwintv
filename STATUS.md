@@ -107,10 +107,13 @@ during the afternoon of 2026-12-05, put it back in the evening and delegated the
 to autonomous testing: power cycles, the `BOOT_ORDER` write, and risks on the card were accepted.
 What ran and where the bench was left is in `HIL_JOURNAL.md`.
 On 2026-12-06 a card of its own was prepared for DarwinTV (a 16 GB card: a FAT32 boot volume
-with the loader and a known-good payload, an empty HFS+ volume for the root; `HIL_JOURNAL.md`,
+with the loader and a known-good payload, an HFS+ volume for the root; `HIL_JOURNAL.md`,
 the entry of 08:10), and it is in the Pi 5 since the morning; the NAS card is out of the board.
 Since 2026-12-07 07:54 its boot volume carries `payload.bin` of 682,967,040 bytes: the kernel and
-the root of G1b (`configs/pi5/SD_CARD_README.txt`).
+the root of G1b (`configs/pi5/SD_CARD_README.txt`). Since 2026-12-07 09:04 its HFS+ volume
+`TVOS` carries the whole root of tvOS 16.6, the root of gate G1c: 7.2 GiB, 162,197 files checked
+against the image, name and size (`HIL_JOURNAL.md`, the entry of 08:30). It waits for the driver
+of the card (plan row 0049), which the third session is writing.
 Which card is in the Pi 5 is still read on the UART at the start of a session (`DarwinTV
 loader` against the lines of the NAS OS: the entry of 09:20 shows the boot).
 

@@ -1628,6 +1628,35 @@ root filesystem of the PiKVM read-only; the EEPROM untouched all along. Our card
 5, with its loader, its `config.txt` and its `payload.bin` of 07:54, and its `README.txt` of
 2026-12-06.
 
+**2026-12-07, 08:30 — a third session: step 4, to gate G1c on the board.** Anthony gave this
+gate six sessions (the second amendment of ADR 0012, `93939dd`). The bench is neutral. The root
+of G1c is the whole one, 7,523,464 KiB on an 8 GiB image, clone of `tvos-root-hfs.img` with
+`_PanicOnCrash` renamed in 7 of its 313 plists: `/Applications` holds `PineBoard.app`,
+`Setup.app` and `AppleTV.app`, Frameworks 552 MiB, PrivateFrameworks 1,895 MiB, the whole cache
+of dyld. It goes on `p2` of the card, so the driver of the card (the row 0049 of the plan) can
+mount it.
+
+*The card in the reader of the Mac, 08:32.* The card shows as `/dev/disk9` (the slot is internal
+now): `disk9s1` DOS_FAT32 `BOOT` 1.0 GB, `disk9s2` Apple_HFS `TVOS` 14.6 GB, both mounted by
+the system. `ls -la /Volumes/TVOS` never answers; then `ls /Volumes/BOOT`; then a raw read of
+the first two sectors of `rdisk9s2`. The processes stay in state `U` and `kill -9` does not end
+them; nothing in the log of the system says why. Only reads were asked. Asked Anthony to take the
+card out of the reader and to put it back: a hand is the only way out. *Done at 08:54:* the nodes
+of `/dev/disk9` are new, the four processes are gone, and `BOOT` and `TVOS` answer (`TVOS` empty:
+37,300 KiB of 14,268,416).
+
+*The root on the card, 08:59 to 09:04.* Copied at the level of files, by `ditto` from the image
+mounted read-only, with Spotlight left off on the two volumes of the card: the session has no
+access to the raw slices (`asr` is gone from this macOS and `sudo` wants a password). Read back:
+`TVOS` at 7,528,020 KiB used of 14,268,416, 204,052 inodes; 162,197 files, each of the name and
+the size of the image's, none other; the 28 files of the directory of the dyld cache (the main
+file, its subcaches and one more) of the same digest as the image's; `/Applications` lists
+`PineBoard.app`, `Setup.app` and `AppleTV.app` among others. On `BOOT`: `payload.bin` of 682,967,040 bytes, sha256
+`36786cf69745de0f…`, whole after the wedge; `._payload.bin` removed; `README.txt` replaced by
+`configs/pi5/SD_CARD_README.txt`, which now says what `TVOS` holds, and read back with `cmp`.
+The card ejected at 09:06: it goes back into the Pi 5, for the driver of the card, which is being
+written without the bench until then.
+
 ## Dead ends (do not retry)
 
 | Idea | Why not |
@@ -1684,6 +1713,7 @@ root filesystem of the PiKVM read-only; the EEPROM untouched all along. Our card
 | `qemu-ramfile.sh` with a work directory not made yet | It ends at once, without a log: `set -e` and its `2>/dev/null` hide the `dd` that fails. `mkdir` the directory first |
 | Eject the card before reading back all of what was written to it | The payload was right and its `README.txt` stayed at 2026-12-06 (2026-12-07, 07:55): the card cannot be mounted again without a hand. The copy in the repo is current; the card's is to refresh |
 | `grep -E '\(system/com.apple.x[ )\]|…'` on a capture | The `grep` of this Mac is ugrep: `mismatched ( )`. A fixed string (`grep -F`), or a script that reads the lines |
+| `ls`, `df` or `diskutil` on the card in the reader of the Mac while the slot is wedged (2026-12-07, 08:32) | Each call stays in state `U` for good, `kill -9` with it: four processes ten minutes on. Guard every call on the card (a child killed after a few seconds, its father gone), ask for the card to be taken out and put back, and go to the raw slice for the next write |
 
 ## Open questions raised on the bench
 

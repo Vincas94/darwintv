@@ -91,18 +91,26 @@ Commence par la section 1, puis vérifie l'état de départ (section 2) au lieu 
   clonés par `make refs` : clone-les dans `third_party/refs/` quand tu en as besoin. Linux est
   sous GPL : il se lit, il ne se copie pas.
 - **Deux cartes existent, et je les bouge moi-même.** Dans le Pi 5 : la nôtre (16 Go, `p1` FAT32
-  « BOOT », `p2` HFS+ « TVOS », vide ; `configs/pi5/SD_CARD_README.txt`). Elle ne se réécrit que
+  « BOOT », `p2` HFS+ « TVOS » ; `configs/pi5/SD_CARD_README.txt`). Elle ne se réécrit que
   lorsqu'elle est dans le lecteur du Mac. Hors du Pi 5, rangée par moi : la carte NasPi, l'OS de
   mon NAS. Lis l'UART au début pour savoir quelle carte est en
   place ; avec la nôtre, `hil-power off` prend `--wait-sd 0`. Depuis le 2026-12-07 à 07:54, `BOOT`
   porte le chargeur pour `0x80000`, `config.txt` (`ramfsaddr=0x06000000`) et `payload.bin`
-  (682 967 040 octets : le noyau et la racine de G1b). Son `README.txt` est resté à la version du
-  2026-12-06 (la copie du dépôt est à jour) et un `._payload.bin` de 4 Ko y traîne : à corriger à
-  la prochaine passe dans le lecteur. **Changer la racine demande la carte dans le lecteur** :
-  TFTP ne porte que 100 Mo ; le noyau seul (37 Mo) peut encore y passer.
+  (682 967 040 octets : le noyau et la racine de G1b) ; depuis 09:06 son `README.txt` est à jour
+  et le `._payload.bin` est parti. **Depuis le 2026-12-07 à 09:04, `TVOS` porte la racine complète
+  de tvOS 16.6**, celle de G1c : 7 528 020 Kio occupés, 162 197 fichiers, chacun du nom et de la
+  taille de l'image `tvos-root-full.img`, les 28 fichiers du dossier du cache de dyld à la même
+  empreinte
+  (`HIL_JOURNAL.md`, l'entrée de 08:30). Copie par `ditto` depuis l'image montée en lecture seule :
+  cette session n'a pas accès aux tranches brutes de la carte. **Changer la racine demande la carte
+  dans le lecteur** : TFTP ne porte que 100 Mo ; le noyau seul (37 Mo) peut encore y passer.
+  Le lecteur du Mac s'est figé une fois (08:32) : garde chaque appel à la carte d'un délai, et
+  s'il ne répond plus, demande-moi de retirer la carte et de la remettre.
 - Banc au départ : laissé neutre le 2026-12-07 à 08:16 (prise coupée, alias et MAC vérifiés ;
-  PiKVM allumé ; service DHCP + TFTP désinstallé ; racine TFTP vide ; EEPROM inchangée ; notre
-  carte dans le Pi 5, avec le payload de G1b). Vérifie-le. La montre du PiKVM est à l'heure UTC (quatre heures d'avance).
+  PiKVM allumé ; service DHCP + TFTP désinstallé ; racine TFTP vide ; EEPROM inchangée).
+  Vérifie-le. La carte DarwinTV a été éjectée du Mac à 09:06, avec le payload de G1b sur `BOOT` et
+  la racine complète sur `TVOS` : elle retourne dans le Pi 5 (c'est moi qui la bouge : lis l'UART
+  pour savoir quelle carte est en place, ou demande-moi). La montre du PiKVM est à l'heure UTC (quatre heures d'avance).
 - Le harnais : `./hil_tools/hil`, `hil-power`, `hil-uart`, `hil-screen`, `hil-deploy`. `hil run`
   n'installe pas le service : une session qui démarre par TFTP commence par `hil setup`. Pour
   démarrer depuis la carte, le service reste désinstallé : le firmware renonce au réseau en 49 s.
@@ -138,7 +146,8 @@ Commence par la section 1, puis vérifie l'état de départ (section 2) au lieu 
   la fin de la sixième session, arrête-toi là, banc neutre et état écrit.
   Ce que G1b a appris pour elle : `backboardd` et `PineBoard` lient douze sous-caches, le cache
   entier (1,59 Gio) ; la racine de G1c ne peut donc pas venir dans le ramdisk (616 Mio au plus,
-  et leur lecture dure déjà 29,5 s). Il faut le pilote de la carte (SDHCI) et la racine sur `p2`.
+  et leur lecture dure déjà 29,5 s). Il faut le pilote de la carte (SDHCI) ; la racine est sur
+  `p2` depuis le 2026-12-07 à 09:04.
 
 **Porte 2 : le GPU à travers Mesa.**
 
@@ -178,14 +187,18 @@ prélie sans correctif ; le ramdisk à `ramfsaddr=0x06000000` porte le noyau et 
 616 Mio, lue de la carte en 29,5 s. Ce qui reste de cette étape, et que G1c réclame : **le
 pilote SDHCI** (SPI 273 dans l'arbre, à lire sur la carte avant de le croire ; le pilote de Linux
 `sdhci-brcmstb.c` se lit et ne se copie pas ; `docs/research/2026-12-06-pi5-storage-pcie-rp1.md` ;
-le 0049 du plan), puis la racine de tvOS sur `p2` quand j'ai mis la carte dans le lecteur du Mac.
+le 0049 du plan) ; la racine de tvOS sur `p2` : **écrite le 2026-12-07 à 09:04** (session 3).
 QEMU ne modèle pas ce contrôleur : le pilote se dira non testable sous QEMU, avec son test
 matériel exact. Deux questions restent ouvertes sur la voie prise (Q65, Q66), aucune ne bloque
 G1c. Les CPU secondaires (0044) viennent quand quelque chose les réclame, ou quand G1c est trop
 lente.
 
 **4. L'écran dessiné par le processeur (G1c) — en cours depuis la troisième session (2026-12-07,
-08:30), par le stockage de l'étape 3.** `IOSurface` et `IOMobileFramebuffer` en rendu
+08:30), par le stockage de l'étape 3.** *Où en est la troisième session :* la racine complète de
+tvOS 16.6 est sur `TVOS` (09:04) ; le pilote de la carte (le 0049 du plan, en un ou deux
+correctifs) est en écriture par un sous-agent — couche bloc, MBR et montage de la racine testés
+sous QEMU, hôte SDHCI du BCM2712 testé sur le banc seul. Rien n'en est intégré tant que la ligne
+du 0049 dans `docs/patches.md` ne le dit pas. La suite, dans l'ordre : `IOSurface` et `IOMobileFramebuffer` en rendu
 logiciel (ios-sweet 0046, MIT), la taille de l'écran et l'identité `AppleTV5,3` dans l'ADT, la
 recopie dans le framebuffer du chargeur (il est vivant sur HDMI, `docs/facts.md`), les réglages de
 `launchd`, puis `backboardd` et `PineBoard`. **Règle, ici plus qu'ailleurs : pas de contournement

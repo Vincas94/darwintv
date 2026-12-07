@@ -1,10 +1,14 @@
 DarwinTV — SD card of the HIL bench (Raspberry Pi 5)
 Prepared on 2026-12-06 from the darwintv repository, branch hil/pi5-bringup.
-payload.bin replaced on 2026-12-07 for gate G1b (HIL_JOURNAL.md, 2026-12-07).
+payload.bin replaced on 2026-12-07 for gate G1b; the root of tvOS written to TVOS
+the same day for gate G1c (HIL_JOURNAL.md).
 
 Layout (MBR)
   p1  FAT32  BOOT   this volume: what the firmware boots
-  p2  HFS+   TVOS   empty (case-sensitive, journaled); the root comes in payload.bin
+  p2  HFS+   TVOS   a root of tvOS 16.6, complete (case-sensitive, journaled): 7.2 GiB
+                    of files, 203,907 entries.  The root of gate G1c: the kernel reads
+                    it from the card once it has the driver of the card, which the
+                    payload of this card has not: it still boots the RAM root of G1b.
 
 BOOT
   kernel8.img              the DarwinTV loader, built for 0x80000 (the stock path)

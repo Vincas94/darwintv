@@ -38,6 +38,16 @@ The budget of G1c is six sessions, set by the author on 2026-12-07 (`PineBoard` 
 output being the goal he names), and that of gate 2 is six sessions, G2a being passed by the
 third (ADR 0012, amendments).
 
+**The third session (2026-12-07, from 08:30) works on G1c.** Done: the whole root of tvOS 16.6
+is on the HFS+ volume `TVOS` of the card (09:04: 7,528,020 KiB used, 162,197 files of the name
+and the size of the image's, the 28 files of the directory of the dyld cache of the same digest;
+`HIL_JOURNAL.md`, the entry of 08:30), and `BOOT` has its current `README.txt`. In progress: the
+driver of the card (plan row 0049), in one or two patches — the block device, the MBR and the
+root mount are to be tested under QEMU, the SDHCI host of the BCM2712 on the board alone.
+Nothing of it is integrated until the row 0049 of `docs/patches.md` says so. The card is written
+in the reader of the Mac only, at the level of files (`ditto` from the image mounted read-only):
+this macOS has no `asr`, and the session has no `sudo`.
+
 If you pick it up, everything below still holds, and the bench of the author does not come with
 it unless he hands it to you. QEMU is the test bed (`docs/building-xnu.md`); a board of your own
 needs the harness of `hil_tools/` and the rules of "The bench" below.
@@ -154,7 +164,8 @@ run. What an agent must know before the first command:
 - Two cards exist. The NAS card (NasPi) must keep working: never run `rpi-eeprom-update` on that
   board. The DarwinTV card (prepared 2026-12-06: `configs/pi5/config-sdcard.txt`,
   `configs/pi5/SD_CARD_README.txt`) boots the loader and a known-good payload from its FAT32
-  volume when the network boot fails, and has an empty HFS+ volume for the root. Read the UART at
+  volume when the network boot fails; its HFS+ volume `TVOS` has held the whole root of tvOS
+  16.6 since 2026-12-07 09:04 (the root of gate G1c). Read the UART at
   the start of a session to know which one is in the board.
 - The loader is built at `0x80000` for the stock path of the firmware
   (`make -C bootloader BOARD=pi5 LOAD_ADDR=0x00080000 BUILD_NAME=pi5-0x80000`).
