@@ -1,10 +1,13 @@
+import hashlib
 import struct
 from collections.abc import Callable
 
 import pytest
 
 from tools.adt.adt import (
+    BNCH_SENTENCE,
     CHOSEN_OF_APPLE_KEXTS,
+    MANIFEST_PROPERTIES_OF_OURS,
     MANIFEST_PROPERTY_SLOTS,
     PI5,
     QEMU_VIRT,
@@ -214,15 +217,35 @@ def test_chosen_carries_manifest_properties_as_the_ipsw_tree_has_it(
     props, kids = chosen_children["manifest-properties"]
     assert props.pop("name") == b"manifest-properties\0"
     assert kids == {}
-    assert len(props) == sum(count for _kind, count, _size in MANIFEST_PROPERTY_SLOTS) == 50
-    for kind, count, size in MANIFEST_PROPERTY_SLOTS:
-        for index in range(count):
-            assert props[f"Unused{kind}Property{index}"] == bytes(size)
-    # No property of another name.
-    assert set(props) == {
+    placeholders = {
         f"Unused{kind}Property{index}"
         for kind, count, _size in MANIFEST_PROPERTY_SLOTS
         for index in range(count)
     }
+    assert len(placeholders) == 50
+    assert set(props) == placeholders | {name for name, _value in MANIFEST_PROPERTIES_OF_OURS}
+    for kind, count, size in MANIFEST_PROPERTY_SLOTS:
+        for index in range(count):
+            assert props[f"Unused{kind}Property{index}"] == bytes(size)
     assert read_prop(build(), "/chosen/manifest-properties", "UnusedStringProperty9") == bytes(64)
-    assert read_prop(build(), "/chosen/manifest-properties", "BNCH") is None
+
+
+@pytest.mark.parametrize("build", [pi5_adt, virt_adt], ids=["pi5", "virt"])
+def test_manifest_properties_carry_a_boot_nonce_hash_of_our_own(build: Callable[[], bytes]) -> None:
+    """/chosen/manifest-properties/BNCH: 48 bytes of our own, the same at every build.
+
+    com.apple.security.AppleImage4 looks the node up with SecureDTLookupEntry() and
+    reads BNCH in it, a length of 48 in and out; it panics "failed to read boot nonce
+    hash: secure boot level = 0: 2" when the property is missing, which it tolerates
+    only at a security level other than 0.  The device tree of the IPSW has only the
+    placeholders there, and nothing of Apple's is the source of ours: the value is the
+    SHA-384 of one sentence of ours, as the author accepted
+    (docs/decisions/0012-resume-behind-two-gates.md, point 4).
+    """
+    value = read_prop(build(), "/chosen/manifest-properties", "BNCH")
+    assert value is not None
+    assert len(value) == 48
+    assert value == hashlib.sha384(BNCH_SENTENCE).digest()
+    assert dict(MANIFEST_PROPERTIES_OF_OURS) == {"BNCH": value}
+    # Not a property of /chosen itself: the kext reads it in the node.
+    assert read_prop(build(), "/chosen", "BNCH") is None

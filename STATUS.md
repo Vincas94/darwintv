@@ -8,8 +8,9 @@ two exit gates (ADR 0012 (`docs/decisions/0012-resume-behind-two-gates.md`)). Th
 [`elkir0/darwintv`](https://github.com/elkir0/darwintv) and the pull request
 [`Vincas94/darwintv#13`](https://github.com/Vincas94/darwintv/pull/13) show the branch as it was
 published, at `f6bd7b0`; the new work stays on the author's Forgejo until he asks for more. The
-mission of a session is `NEXT_TASK.md`. **Budget of gate G1a:** 0 of three or four sessions spent
-(2026-12-06).
+mission of a session is `NEXT_TASK.md`. **Budget of gate G1a:** session 1 of three or four spent
+on 2026-12-06, evening (the first session of task 3: gate B1 passed the boot nonce under QEMU and
+moved to the nodes `/product` and `/options`; `HIL_JOURNAL.md`, the entry of 21:13).
 
 **Test target (HIL bench, branch `hil/pi5-bringup`):** Raspberry Pi 5 Model B, 4 GB, board
 revision `c04171` (rev 1.1, Sony UK), bootloader `086b83e3`, FT232R adapter on the PiKVM's

@@ -11,6 +11,13 @@ Branch `hil/pi5-bringup`, 2026-12-06:
 
 ### Added
 
+- `BNCH`, the boot nonce hash, a value of our own in the ADT: 48 bytes, the SHA-384 of one
+  sentence of ours, a property of the node `/chosen/manifest-properties` and not of `/chosen`
+  (the first boot with it in `/chosen` panicked as before; the kext reads it in that node, a
+  length of 48 in and out). ADR 0012, point 4. Under QEMU the prelinked `AppleImage4` passes
+  the nonce (Q53 closed) and asks next for a node `/product`, then for a node `/options`: gate
+  B1 continues one boot at a time (`docs/patches.md`, "Under QEMU, the gate resumed").
+  `MANIFEST_PROPERTIES_OF_OURS` in `tools/adt/adt.py`; one test more in `tests/test_adt.py`.
 - The branch was published on 2026-12-06: the fork `elkir0/darwintv`, the pull request
   `Vincas94/darwintv#13`, and a note to each project this one read.
 - A study of the GPU of the Pi 5 through Mesa (`docs/research/2026-12-06-gpu-through-mesa.md`):

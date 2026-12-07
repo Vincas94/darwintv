@@ -1059,6 +1059,43 @@ IOKit exists (planned, 0043).
 **The bench as it was left (18:47).** Plug off (alias and MAC verified, 18:47:29); `/srv/tftp`
 empty (`hil-deploy --empty`); `darwintv-netboot.service` inactive, not found.
 
+### 2026-12-06, 21:13–… — the work resumes (task 3): the start checked, and gate B1 past the boot nonce under QEMU
+
+The mission is `NEXT_TASK.md` (ADR 0012). This entry is written as the session goes; the time in
+its title is closed at the end.
+
+**Budget of gate G1a:** this is session 1 of three or four (`STATUS.md`).
+
+**The start, checked and not recited (21:13).** `hil/pi5-bringup` at `666559a`, the tree clean,
+`forgejo` at the same head; `make check` green (250 tests). The bench as the journal of 18:47
+says it was left: the plug off (alias and MAC verified), `/srv/tftp` empty,
+`darwintv-netboot.service` `inactive`, `not-found`.
+
+**Which card is in the Pi 5 (`logs/uart_20261206-211458.log`, power on at 21:15:04).** With no
+service and an empty TFTP root the firmware waited for the network, then booted the card:
+`Boot mode: NETWORK (02) order f1`, `Read config.txt bytes 675` at boot +50.7 s,
+`Loading 'payload.bin'`, `DarwinTV loader` at +52.7 s. **Ours.** Then, from the card:
+
+| Time since power on | Line |
+|---|---|
+| +57.9 s | `Darwin Kernel Version 22.6.0: Sun Dec 6 03:47:12 AST 2026; anthony:xnu-8796.141.3-dirty/…` |
+| +58.3 s | `BSD root: md0, major 1, minor 0`, `load_init_program: attempting to load /sbin/launchd` |
+| +58.4 s | `pid 1 exited -- exit reason namespace 2 subcode 0xa` |
+| +58.5 s | `panic(cpu 0 caller 0xfffffff0075d713c): initproc failed to start -- exit reason namespace 2 subcode 0xa` |
+
+**A fact about the card, and not a good one:** the payload it keeps as its fallback is the kernel
+of 03:47, built before the fix of Q36 (the stack pointer of process 1), and it panics on the board
+exactly as that kernel did in the night. The card still boots the loader and reaches the kernel,
+so it proves the slot and the card, but its payload is no longer "known good". It can be replaced
+only with the card in the reader of the Mac, which is Anthony's move. Until then the bench boots
+over TFTP only, as it did all day. The board was cut at 21:18:25 (`hil-power off --wait-sd 0`) and
+has not been powered since; the bench stayed neutral for the rest of the session so far.
+
+**Gate B1 under QEMU, one boot at a time (`docs/patches.md`, "Under QEMU, the gate resumed").**
+`BNCH` in `/chosen` changes nothing (p4, 21:19): the kext reads it in the node
+`/chosen/manifest-properties`. There, the boot passes the nonce (p5, 21:22: Q53 closed) and the
+first security extension asks for a node `/product`, then for a node `/options`.
+
 ## Dead ends (do not retry)
 
 | Idea | Why not |

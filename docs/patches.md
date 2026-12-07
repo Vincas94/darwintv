@@ -477,9 +477,35 @@ not 0; with no `use-ddi-secure-boot` and no node `/chosen/asmb`, it takes `sha1 
 ap` or `reduced-security arm ap`.) The tree of the IPSW has neither `BNCH` nor `/chosen/asmb`:
 neither has a source in the IPSW, and nothing was written for them.
 
-So the gate is not passed, and it stops there: three property fixes, and a fourth demand that no
-device tree fact of the IPSW answers. The boot stops in the first security extension, before APFS,
-IOStorageFamily, AppleEffaceableStorage and the zlib compressor report what they find.
+So the gate was not passed, and it stopped there: three property fixes, and a fourth demand that
+no device tree fact of the IPSW answers. The boot stopped in the first security extension, before
+APFS, IOStorageFamily, AppleEffaceableStorage and the zlib compressor report what they find.
+
+### Under QEMU, the gate resumed (2026-12-06, evening)
+
+The author accepted a `BNCH` of our own
+([ADR 0012](decisions/0012-resume-behind-two-gates.md), point 4), so the gate continued. The kit,
+the four roots, the slide `0x2300000` and the bases of the payload are those of the boots above
+(`tools.payload pack`, phys `0x43000000`, mem `0x7D000000`, the RAM disk `dtv-init`, `rd=md0`), on
+the kernel of 0041 and 0042: the binary that booted on the board at 18:46, whose banner says
+`xnu-8796.141.3-9-gac0e8ca-dirty` (the tree is at `7bb03c0`). The ADT is the one of `tools/adt`
+after each change. QEMU 11.1.0 (`virt`, `gic-version=2`, `cortex-a76`, `-smp 4`, 2 GiB, `cpus=1`).
+
+| Payload | Time | What the ADT carries more | What the serial line shows |
+|---|---|---|---|
+| p4 | 21:19 | `BNCH`, 48 bytes, a property of `/chosen` | the same panic as p3: `failed to read boot nonce hash: secure boot level = 0: 2` |
+| p5 | 21:22 | `BNCH` in the node `/chosen/manifest-properties` instead, and gone from `/chosen` | past it: `panic(cpu 0 caller 0xfffffff00814088c): failed to get ephemeral data mode property: 19` |
+
+p4 changed nothing because the kext does not read the nonce in `/chosen`. It looks the node
+`/chosen/manifest-properties` up by its path, the lookup p2 and p3 had already passed, then reads
+`BNCH` in the handle it gets, with a length of 48 in and out (`0xfffffff008138a08` to
+`0xfffffff008138a40` in the slid image); the other names of the manifest of the boot are strings
+of the kext (`CHIP`, `CPRO`, `CSEC`, `ECID`, `EPRO`, `ESEC`). A read that fails in any way but
+"not found" is the panic of p3, and "not found" is tolerated only at a security level other than 0.
+
+p5 is the first boot past the nonce: Q53 is closed. The next demand is a node, not a property:
+the kext looks `/product` up by its path and stops with `ENODEV` (19) when it does not exist,
+before it reads `ephemeral-data-mode` in it, which may be missing.
 
 ## Applied series: interrupts for drivers (0041, 0042)
 

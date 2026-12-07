@@ -16,6 +16,7 @@ and ``xnu-on-pi`` (``tools/pi_adt.py``); this implementation is independent.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import struct
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -31,6 +32,16 @@ PAGE = 0x4000
 # never releases (patches/0039). Without the property, nothing changes.
 RESERVED_RANGES_MAX = 8
 RESERVED_RANGES_PAIR = 2 * 8
+
+# /chosen/manifest-properties/BNCH, the boot nonce hash of the boot manifest: 48 bytes, the
+# length of a SHA-384 digest.  On a device of Apple's the boot loader writes the properties
+# of its manifest under that node at each boot, and the tree of the IPSW keeps only the
+# placeholders; the author accepted a value of our own in its place
+# (docs/decisions/0012-resume-behind-two-gates.md, point 4).  Nothing of Apple's is in these
+# bytes: they are the SHA-384 of one sentence of ours, so that every build of the tree writes
+# the same 48 bytes.
+BNCH_SENTENCE = b"DarwinTV: the boot nonce hash of a Raspberry Pi 5, 2026-12-06"
+BNCH = hashlib.sha384(BNCH_SENTENCE).digest()
 
 # Properties of /chosen that the kexts of tvOS read at boot and that the device
 # tree of the IPSW carries (DeviceTree.j42dap of AppleTV5,3_16.6_20M73_Restore,
@@ -53,7 +64,8 @@ CHOSEN_OF_APPLE_KEXTS: tuple[tuple[str, bytes | str | int], ...] = (
 # The node /chosen/manifest-properties, as the device tree of the IPSW carries it: 50
 # properties named Unused<kind>Property<n>, their value zero.  com.apple.security.
 # AppleImage4, starting its "pmap cs" runtime, looks the node up through
-# SecureDTLookupEntry() and panics "failed to get manifest properties" without it.
+# SecureDTLookupEntry() and panics "failed to get manifest properties" without it, then
+# reads in it, by name, the properties of the manifest of the boot.
 # Each row is a kind, how many properties of that kind, and the length of their value.
 # AAPL,phandle (3 in the tree of the IPSW) is left out: no node of the trees built
 # here carries one.  The order is the one written here, not the one of the IPSW.
@@ -62,6 +74,13 @@ MANIFEST_PROPERTY_SLOTS: tuple[tuple[str, int, int], ...] = (
     ("Boolean", 20, 4),
     ("String", 10, 64),
 )
+
+# The properties of that node that are ours: BNCH is the only one.  com.apple.security.
+# AppleImage4 reads it there (read in its code: the node handle of the lookup, a length
+# of 48 in and out) and panics "failed to read boot nonce hash: secure boot level = 0: 2"
+# when it is missing, which it tolerates only at a security level other than 0.  The
+# decision of the author is a value of our own (BNCH, above).
+MANIFEST_PROPERTIES_OF_OURS: tuple[tuple[str, bytes], ...] = (("BNCH", BNCH),)
 
 
 @dataclass(frozen=True)
@@ -313,8 +332,9 @@ def build_adt(
     ``reserved_ranges`` adds ``/chosen/reserved-ranges``, empty: the bootloader
     fills it (see RESERVED_RANGES_MAX). The tree is as before without it.
 
-    ``/chosen`` carries the properties of ``CHOSEN_OF_APPLE_KEXTS`` and the node
-    ``manifest-properties`` of ``MANIFEST_PROPERTY_SLOTS``, for both boards.
+    ``/chosen`` carries the properties of ``CHOSEN_OF_APPLE_KEXTS``, for both boards,
+    and its node ``manifest-properties`` the 50 placeholders of
+    ``MANIFEST_PROPERTY_SLOTS`` and ``MANIFEST_PROPERTIES_OF_OURS``.
     """
     if timebase is None:
         timebase = board.timebase_hz
@@ -333,6 +353,8 @@ def build_adt(
     for kind, count, size in MANIFEST_PROPERTY_SLOTS:
         for index in range(count):
             manifest.prop(f"Unused{kind}Property{index}", bytes(size))
+    for name, value in MANIFEST_PROPERTIES_OF_OURS:
+        manifest.prop(name, value)
     # XNU's early random wants a non-zero seed; the bootloader replaces this.
     chosen.prop("random-seed", bytes([0xA5]) * 256)
     if reserved_ranges:
