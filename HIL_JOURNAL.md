@@ -1682,6 +1682,54 @@ The next wall of G1c is the container, then the display. `PineBoard` runs from +
 The report, the scripts and the fact rows: `~/dev/darwintv-apple/notes-t3/s3/display/REPORT.md`
 (outside the repository).
 
+*The driver of the card on the board, 12:10 to 14:22 (a sub-agent; the bench to it alone).* Six
+boots over TFTP, the kernel from the network and the root from the card (`netboot-s3-a` to `-d`;
+the six in one table in `~/dev/darwintv-apple/notes-t3/s3/storage/REPORT.md`, phase 2):
+
+| Boot | Power-on | Capture | What it said |
+|---|---|---|---|
+| 1 | 12:45:56 | `logs/uart_20261207-124550.log` | card ready at boot +46.99 s, no error; the first read failed (Data End Bit Error); panic at +47.19 s |
+| 2 | 13:38:58 | `logs/uart_20261207-133848.log` | the ten configurations of the bus fail alike, +44.48 s to +45.86 s; panic at +46.06 s. The Block Size register was at 0: a write of the driver at the wrong offset |
+| 3 | 13:46:47 | `logs/uart_20261207-134637.log` | M1, M2 and M3: the controller found at +44.28 s, the card ready at +44.44 s, `TVOS` mounted at +44.64 s, `hello` at +53.02 s; panic at +56.22 s: `mount[3]` exit 66 |
+| 4 | 13:48:56 | `logs/uart_20261207-134850.log` | the same, with a `boot-manifest-hash` of ours in the ADT: exit 66 again, at `/private/preboot/<hash>/usr/standalone/firmware`; `hello` at +53.03 s |
+| 5 | 13:59:32 | `logs/uart_20261207-135922.log` | `sdhstrate=64`: 64 MiB in 15.978 s; `hello` at +70.20 s |
+| 6 | 14:15:47 | `logs/uart_20261207-141537.log` | the rate: 64 MiB in 15.955 s, 121.7 us a block, 4107 KiB/s; 262,123 interrupts answered; `hello` at +70.17 s |
+
+The driver sent no write command to the card in the six boots. The bench was left neutral at 14:22
+(the service uninstalled: `not-found` now, the uninstall removing its unit file) and read again at
+14:32: plug off, TFTP root empty, root filesystem of the PiKVM read-only.
+
+*The display on a root that userland can write to, 12:10 to 14:20 (the sub-agent of the display,
+phase 1b, under QEMU only).* With `dtv_root_rw=1` (patch 0057) the RAM root is mounted read-write:
+210 files written in 87 s. `containermanagerd` stands and creates the system container of
+`backboardd`; `backboardd` does not crash in 1,000 s, creates four surfaces 1920x1080 BGRA and
+swaps; the frame is black. `PineBoard` waits: for `lsd`, in `performJournalRecovery` until the
+sixth minute, then in `checkInAndWaitForDataMigration:completionBlock:`, past the seventeenth;
+`com.apple.datamigrator` dies 17 times by SIGABRT. A panic at the 331st second, `csops_internal` on
+two null hooks of AMFI, is fixed by patch 0059. Sections 13 to 20 of the report of the display.
+
+*The patches of the display in the tree, 14:20 to 14:40.* Ten patches rebased in the second
+checkout on those of the storage (`353b93b` in `third_party/xnu`) and exported as 0051 to 0060; the
+patch of the rate of the driver, numbered 0051 by its author, is 0061. The loader describes the
+framebuffer of the firmware in the tree it hands over; the ADT carries `/chosen/display-scale` and
+`/arm-io/disp0`. The kernel built (10,325,440 bytes), `make check` green (287 tests). Commit
+`bb1a284`, pushed to `forgejo`.
+
+*The display on the board, 14:41 to 14:47.* One boot over TFTP (`netboot-s3e`: the loader
+`pi5-s3e-0x80000`, the combined kernel prelinked with the kexts of HFS+ and zlib, the command line
+`rd=disk0s2 allow_static_exec dtvfb_pattern=1`): `logs/uart_20261207-144207.log`,
+`logs/screen_20261207-144207.jpg`. The loader hands the framebuffer over (`fb:
+0x000000003f400000 1920x1080x32, stride 7680` at boot +49.28 s); the two services start (`dtv fb:
+1920x1080 stride 7680 at 0x3f400000, default surface 1` at +49.53 s); **the capture of HDMI at
++64 s shows the four bands of the service, white, blue, green and red from the top, the whole
+frame.** So the framebuffer the firmware sets is the one the service writes to, on the board as
+under QEMU. In the same boot the card gave a data CRC error on a block at 25 MHz (+49.75 s): the
+driver identified it again at 12.5 MHz and read it; `hello` at +60.61 s; then the panic of
+`mount[3]` (exit 66) at +64.01 s, the wall of Q70 on the board. A first launch at 14:41 made no
+capture (its output path was under a directory that did not exist): no power-on, the plug read off
+at 14:41:39. The bench was left neutral at 14:47: service `inactive`, `not-found`; TFTP root
+empty; plug off.
+
 ## Dead ends (do not retry)
 
 | Idea | Why not |
@@ -1739,6 +1787,10 @@ The report, the scripts and the fact rows: `~/dev/darwintv-apple/notes-t3/s3/dis
 | Eject the card before reading back all of what was written to it | The payload was right and its `README.txt` stayed at 2026-12-06 (2026-12-07, 07:55): the card cannot be mounted again without a hand. The copy in the repo is current; the card's is to refresh |
 | `grep -E '\(system/com.apple.x[ )\]|…'` on a capture | The `grep` of this Mac is ugrep: `mismatched ( )`. A fixed string (`grep -F`), or a script that reads the lines |
 | `ls`, `df` or `diskutil` on the card in the reader of the Mac while the slot is wedged (2026-12-07, 08:32) | Each call stays in state `U` for good, `kill -9` with it: four processes ten minutes on. Guard every call on the card (a child killed after a few seconds, its father gone), ask for the card to be taken out and put back, and go to the raw slice for the next write |
+| Give `hil run` an output path under a directory not made yet (2026-12-07, 14:41) | The shell stops on its redirect before `hil run` starts: no capture, no power-on. `mkdir -p` the directory in the same command |
+| `log() { date '+%T' "$*"; }` in a script of the session | `date` reads the message as a time to set ("illegal time format") and prints nothing: the log lines of the copy of the root were lost (08:59). `echo "$(date '+%T') $*"` |
+| `pgrep -f <script>` to wait for a script of the session | The pattern matches the shell that runs the wait itself: it never ends (09:05). `pgrep -x`, or a file the script writes at its end |
+| Number a patch before the series of the other worker is known (2026-12-07) | Two patches took 0051, the rate of the driver and `IOSurface`; the rate is 0061. The main session numbers what it integrates |
 
 ## Open questions raised on the bench
 

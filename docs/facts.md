@@ -371,3 +371,55 @@ neither it nor a card.
 | A root is mounted read-only by XNU | `vfs_rootmountalloc_internal()` gives the mount `MNT_RDONLY \| MNT_ROOTFS`: HFS+ writes nothing to the root of a card mounted from `disk0s2`, and the root of a RAM disk stays read-only | `bsd/vfs/vfs_subr.c`, line 1154 at the pinned tag; `logs/qemu_20261207-s3d-d2-baseline.log` (`Failed to bind() a socket: error=Read-only file system (30)`) | A |
 | Under QEMU, the card is `disk0` with its MBR slices, and `rd=disk0s2` mounts the second partition | `hfs: mounted TVOS on device b(2, 512)`, then `hello` 1.7 to 4.8 s after the kernel; the host behind the block layer is a fake | `logs/qemu_20261207-s3-d2.log` to `-d5.log`, `-e2.log` | A |
 | With a root on a block device, launchd runs its boot tasks and the second stops the kernel | `(fsck) Doing boot task`, then `(mount-phase-1) Doing boot task`: `/sbin/mount -P 1` as pid 3, spawned so that a non-zero exit is a panic (`bsd/kern/kern_exit.c:1667`). It reads `IODeviceTree:/filesystems/fstab` (absent: not fatal) and `IODeviceTree:/chosen` `boot-manifest-hash`, 48 bytes: absent, it exits 66. With a hash of ours in the ADT it stops at two directories, `/private/preboot/<HEX>/usr/standalone/firmware` and `/usr/standalone/firmware`; with them it exits 1 at the update of `/` read-write, which a release kernel refuses (`#if SECURE_KERNEL`, `bsd/vfs/vfs_syscalls.c:946`). With a root on `md0`, launchd says `Restore environment starting` and skips its boot tasks | `logs/qemu_20261207-s3-d2.log`, `-d3.log`, `-d5.log`; `logs/qemu_20261207-g1b-c1.log`, lines 109 to 129; ios-sweet `NOTES.md:146-147` | A |
+
+### The card read by its driver on the board (2026-12-07, third session)
+
+Patches 0049, 0050 and 0061, six boots of the Pi 5 over TFTP: the kernel from the network, the
+root from the card (`HIL_JOURNAL.md`, the entry of 08:30, "The driver of the card on the board").
+The seventh boot of the driver is that of the display, at 14:42 (next section but one).
+
+| Fact | Value | Source | Confidence |
+|---|---|---|---|
+| The controller answers where the tree of the firmware says | host `0x10_00fff000`, cfg `0x10_00fff400`; its interrupt is SPI 273, INTID 305: 262,123 interrupts answered by the handler in one boot, none foreign | `logs/uart_20261207-134637.log`, `-141537.log` | A |
+| The controller as the firmware leaves it, read again by the driver | host control 1 `0x02`, power `0x0f`, clock `0x0207` (the SD clock enabled, 12.5 MHz), timeout `0xe`, present state `0x1fff0000`; cfg CTRL `0x40003c03`, SD_PIN_SEL 0, CQ_CAPABILITY 0, MAX_50MHZ_MODE 0 | the same captures, boots 3 to 6 | A |
+| What the controller says of itself | Host Controller Version `0x1002`: the specification 3.00, a Vendor Version Number of `0x10`; Capabilities: base clock 200 MHz, timeout clock 50 kHz, blocks of 2048 bytes at most, 3.3 V and 1.8 V, high speed, SDMA, ADMA2 | `logs/uart_20261207-134637.log`; SD Host Controller specification 3.00, 2.2.34 | A |
+| The card of the bench | CMD8 answered `0x000001aa`; OCR `0xc0ff8000`; CID `6f0303434241445310aa00041f0169`; CSD `400e00325b59000074807f800a4040`: structure 2.0, 30,540,800 blocks of 512 bytes (14,912 MiB), TRAN_SPEED `0x32`; the address it publishes is `0xb368` at the first identification of a boot, then `0xb369`, `0xb36a`… at each one that follows | boots 3 to 6 | A for the bytes; C for the names of the fields of the CID (Q82) |
+| The MBR of the card, read by the kernel | signature `0x55aa` at byte 510; entry 1 type `0x0b` (FAT32) from block 2048, 2,000,000 blocks; entry 2 type `0xaf` (HFS+) from block 2002944, 28,536,832 blocks | `logs/uart_20261207-134637.log` | A |
+| `TVOS` is the root of the board, read by the driver | `hfs: mounted TVOS on device b(1, 512)`, 0.57 s after the banner of the kernel; `/sbin/launchd` loaded from the card; `hello` 8.4 s after the mount, at boot +53.02 s with the kernel from TFTP | `logs/uart_20261207-134637.log` | A |
+| A Block Size register left at 0 | the controller ends a read with a Data End Bit Error within a millisecond of CMD17, in ten configurations of the bus: the first two boots of the driver panicked on it | `logs/uart_20261207-124550.log`, `-133848.log` | A |
+| The rate of the reads of the driver | one block by CMD17 through the Buffer Data Port register, four bits at 25 MHz: 131,072 blocks in 15.955 s, 121.7 us a block, 4107 KiB/s, 0 error (15.978 s in another boot); the first block of a boot takes 234 us | `logs/uart_20261207-141537.log`, `-135922.log` | A |
+| With `/chosen/boot-manifest-hash` in the ADT | `mount -P 1` stops one step later: at the bind mount of `/private/preboot/<hash>/usr/standalone/firmware`, absent from the root (exit 66) | `logs/uart_20261207-134850.log` | A |
+| A block not read at 25 MHz | once in the five boots that read at 25 MHz (more than 262,000 blocks in two of them, no error): `CMD17 data: error, status 0x00200020: data CRC` at the read that follows block 0. The driver identifies the card again in configuration 1 (four bits at 12.5 MHz), reads the block and keeps that configuration for the boot; `hello` at boot +60.61 s, 7.6 s later than in the boots without it | `logs/uart_20261207-144207.log` | A (the event); C (its cause: Q86) |
+
+### The display under QEMU (2026-12-07, third session)
+
+Patches 0051 to 0060, on a root of the interface of 1,935 MiB (`tvos-root-display-d1.img`: the
+whole cache, the applications, the frameworks), the guest of QEMU having a framebuffer of 8 MiB
+in RAM that its tree describes. On the board, the services and their pattern ran at 14:42 (the
+next section); the frames of `backboardd` did not: there the root of the card ends the boot before
+(Q70).
+
+| Fact | Value | Source | Confidence |
+|---|---|---|---|
+| The services of the display start, and tvOS finds them | `dtv surface: IOCoreSurfaceRoot registered`; `dtv fb: 1920x1080 stride 7680 at 0x80000000, default surface 1`; MobileGestaltHelper opens the display and asks its size (selector 8). With `dtvfb_pattern=1` the four bands of the service are read back from the RAM of the guest: 100 % of the pixels | `logs/qemu_20261207-s3d-d5-a.log`, `-d5-b.log` | A (QEMU) |
+| `backboardd` on a root nobody can write to | aborts on `-[NSURL initFileURLWithPath:]: nil string parameter`, thrown in BaseBoard after `Error getting shared system container`; `containermanagerd` is up when it asks and exits 0.1 to 1.1 s after each of its 17 crashes | `logs/qemu_20261207-s3d-d5-b.log` | A (QEMU) |
+| A root on a RAM disk read-write | `dtv_root_rw=1` mounts read-write the root that `rd=md0` gives (patch 0057): `dtv root: a RAM disk, mounted read-write (dtv_root_rw=1)`; `Read-only file system` 3 times on the root read-only, 0 here; 210 files written in the first 87 s: launchd's `disabled.plist`, 7 crash reports of ReportCrash, the containers | `logs/qemu_20261207-s3d-d6-a.log`; the root read back from the RAM file | A (QEMU) |
+| `containermanagerd` on a writable root | stays up (17 departures on the root read-only, 0 here) and creates the system container `com.apple.backboardd` | `logs/qemu_20261207-s3d-d7-a.log` | A (QEMU) |
+| `/chosen/display-scale` | the device tree of the IPSW carries it (four zero bytes that iBoot fills); `libMobileGestalt` of tvOS 16.6 reads it. Without it backboardd dies by SIGTRAP on `FBSDisplayMode cannot be configured as requested : <FBSDisplayMode: … infxinf@0x (1920x1080/0) 60Hz p3 SDR>`; the ADT of ours gives 1 (`tools/adt/adt.py`) | `extract/DeviceTree.j42dap.bin`; `logs/qemu_20261207-s3d-d7-a.log` | A (the sources), C (the value on a device of Apple's) |
+| `backboardd` on the display, the scale being 1 | stays up (no crash in 1,000 s); asks selectors 57, 15, 22, 8, 28, 29, 33, 79, 74, 12, 79, 6, 27, 17, 84, 50, then 4, 52, 5, 6, 68; creates four surfaces 1920x1080 BGRA and swaps: `dtv fb: swap 3 layer 0 surface 3 1920x1080 … a 0,0 1920x1080 b 0,0 1920x1080` | `logs/qemu_20261207-s3d-d8-b.log`, `-d8-c.log` | A (QEMU) |
+| The first frames | the layer 0 of backboardd is copied into the framebuffer; the frame read back holds one value: black. `PineBoard` waits: in `getServerStoreBlockingWithCompletionHandler:` from 1:30 to 5:30 (`lsd` in `performJournalRecovery`), then in `checkInAndWaitForDataMigration:completionBlock:`, a synchronous message to backboardd, past 17 minutes | `logs/qemu_20261207-s3d-d8-c.log` | A (QEMU) |
+| The first setup and the activation (Q40) | not asked in 1,000 s: `Setup.app` never launched; `mobileactivationd` dies 78 times by SIGTRAP | `logs/qemu_20261207-s3d-d8-c.log` | A (QEMU) |
+| The table of AMFI of patches 0029 and 0047 | `OSEntitlements_get_xml` and `OSEntitlements_get_transmuted` were null: a `csops` on a process with entitlements jumped to address 0 (panic at 331 s, `csops_internal+0x710`). Patch 0059 answers the XML and refuses the DER | `logs/qemu_20261207-s3d-d6-a.log`, line 16484 | A (QEMU) |
+
+### The display on the board (2026-12-07, 14:42, third session)
+
+Patches 0051 to 0060 with the loader that describes the framebuffer of the firmware, one boot over
+TFTP with the root from the card (`HIL_JOURNAL.md`, the entry of 08:30, "The display on the
+board"). Userland did not reach the display in it: `mount -P 1` ended the boot at +64.01 s.
+
+| Fact | Value | Source | Confidence |
+|---|---|---|---|
+| The loader hands over the framebuffer the firmware sets | `fb: 0x000000003f400000 1920x1080x32, stride 7680, from the bootloader's log` at boot +49.28 s; the firmware had said `FB framebuffer_swap 1` at +22.89 s | `logs/uart_20261207-144207.log` | A |
+| The two services of the display start on the Pi 5 | `dtv surface: IOCoreSurfaceRoot registered` and `dtv fb: 1920x1080 stride 7680 at 0x3f400000, default surface 1`, 5.6 s after the banner of the kernel | the same capture | A |
+| What the service writes is on HDMI | with `dtvfb_pattern=1`, the capture at boot +64 s shows four bands, white, blue, green and red from the top, each 270 rows, the whole 1920x1080 (lit 75.00 %, mean 126.24) | `logs/screen_20261207-144207.jpg` | A |
+| The pixels on the board | a pixel is a word `A R G B` in little-endian (blue its first byte, as XNU's console writes it), and the first row of the buffer is the top of the frame: `0xff0000ff` is seen blue and `0xffff0000` red | `third_party/xnu/iokit/Kernel/arm/DtvFramebuffer.cpp`, `dtv_fb_paint_pattern()`; the same capture | A |

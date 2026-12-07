@@ -38,25 +38,32 @@ The budget of G1c is six sessions, set by the author on 2026-12-07 (`PineBoard` 
 output being the goal he names), and that of gate 2 is six sessions, G2a being passed by the
 third (ADR 0012, amendments).
 
-**The third session (2026-12-07, from 08:30) works on G1c.** Done: the whole root of tvOS 16.6
-is on the HFS+ volume `TVOS` of the card (09:04: 7,528,020 KiB used, 162,197 files of the name
-and the size of the image's, the 28 files of the directory of the dyld cache of the same digest;
-`HIL_JOURNAL.md`, the entry of 08:30), and `BOOT` has its current `README.txt`. The driver of the
-card (plan row 0049) is written and committed: patches 0049 (the card as a block device with its
-MBR slices, read-only, and as the root: `rd=disk0s2`) and 0050 (the SD Host Controller of the
-BCM2712, by PIO), with the node of the controller in the ADT. The block layer is proven under
-QEMU behind a fake controller; the controller itself has run against that fake only: the board
-is the phase under way. **What waits after `hello` on a root of a disk:** `launchd` runs
-`/sbin/mount -P 1` as pid 3, and its non-zero exit panics the kernel; three knobs, each found by
-a boot, are the author's decision (Q70). **The display (row 0052), under QEMU, in a second
-checkout** (`~/dev/darwintv-display`, six patches 0051 to 0056, not yet in this tree): the two services start,
-are found and opened, and write the framebuffer; `backboardd` stops before them, on its shared
-system container (Q71). So the next wall of G1c is a root that userland can write to (row 0047).
-A shorter route is to be measured: under QEMU a root of the interface of 1,935 MiB runs
-`PineBoard` and `backboardd`; if the firmware reads 2.5 GiB from the card (Q66), the interface
-comes by the ramdisk. The card is written
-in the reader of the Mac only, at the level of files (`ditto` from the image mounted read-only):
-this macOS has no `asr`, and the session has no `sudo`.
+**The third session (2026-12-07, 08:30 to 15:00) went to G1c: one of its six sessions is spent,
+and the gate is not passed.** Done: the whole root of tvOS 16.6 is on the HFS+ volume `TVOS` of
+the card (09:04: 7,528,020 KiB used, 162,197 files of the name and the size of the image's, the
+28 files of the directory of the dyld cache of the same digest), and `BOOT` has its current
+`README.txt`. The driver of the card (plan row 0049: patches 0049, 0050 and 0061) reads that root
+on the board: the controller answers where the tree of the firmware says (SPI 273), `TVOS` is
+mounted at boot +44.64 s and `launchd` says `hello` at +53.02 s, at 4.01 MiB/s, one block by CMD17
+(`docs/facts.md`, "The card read by its driver on the board"; `HIL_JOURNAL.md`, the entry of 08:30).
+The services of the display are in the tree (patches 0051 to 0060, from ios-sweet: `IOSurface` and
+`IOMobileFramebuffer` on the framebuffer the loader hands over, a crash diagnostic, a sampler of
+threads, a RAM root read-write, AMFI answering `csops`), and on the board their four test bands
+are on HDMI (14:42: `logs/screen_20261207-144207.jpg`). **Three walls before a frame of Apple's:**
+(1) on the root of the card, `launchd` runs `/sbin/mount -P 1` as pid 3 and its non-zero exit
+panics the kernel; three knobs, each found by a boot, are the author's decision (Q70); (2) under
+QEMU, on a RAM root that userland can write to (`dtv_root_rw=1`), `backboardd` stays up and
+presents, but the frame is black: `PineBoard` waits on the data migration of tvOS, which does not
+end (Q76); ios-sweet stops it by writing `LastSystemVersion` into the image and a chip identity
+into its ADT, states of ours that the author is asked about, as Q40 says; (3) that RAM root of the
+interface (1,935 MiB used: a payload of 2.5 GiB) does not fit `BOOT`, a FAT32 volume of 1 GiB: a
+repartition at the next pass of the card in the reader, and whether the firmware reads 2.5 GiB
+from the card is not measured (Q66). The payload on `BOOT` still boots the RAM root of G1b, with
+the kernel that has neither the driver nor the display: every boot of them on the board took the
+kernel over TFTP. The card is written in the reader of the Mac only, at the level of files (`ditto`
+from the image mounted read-only): this macOS has no `asr`, and the session has no `sudo`. A second
+checkout exists, `~/dev/darwintv-display` (branch `display`, its XNU tree on the same series):
+nothing there is left to integrate.
 
 If you pick it up, everything below still holds, and the bench of the author does not come with
 it unless he hands it to you. QEMU is the test bed (`docs/building-xnu.md`); a board of your own
@@ -78,7 +85,7 @@ needs the harness of `hil_tools/` and the rules of "The bench" below.
 
 ## Current state in one paragraph
 
-XNU `xnu-8796.141.3` plus `patches/0001`–`0048` builds with Xcode alone, as the `BCM2712`
+XNU `xnu-8796.141.3` plus `patches/0001`–`0061` builds with Xcode alone, as the `BCM2712`
 configuration of the Raspberry Pi 5 (`scripts/build-xnu.sh`), and it **boots on a real Pi 5 to
 a root shell** since 2026-12-06 09:43: through our loader, fetched over the network from the
 PiKVM, it prints its banner, takes its timer interrupt and, since 18:46, the receive interrupt of
@@ -97,8 +104,9 @@ the kernelcache prelinked alone (0043): **under QEMU, Apple's `launchd` of tvOS 
 system volume made by a plain user, with patches 0044 to 0047 (`docs/patches.md`, "Apple's
 launchd on a root of tvOS"). With the key `_PanicOnCrash` of the jobs renamed
 (`tools/tvosroot/nopanic.py`) and the sandbox policy of 0048, that boot runs for five minutes:
-49 daemons spawned, `PineBoard` and `backboardd` starting and leaving. Nothing of it has run
-on the Pi 5. Since 12:50 the
+49 daemons spawned, `PineBoard` and `backboardd` starting and leaving. Since 2026-12-07 07:59
+that `launchd` and its daemons run on the Pi 5 too, from a root of 616 MiB read from the card
+(gate G1b). Since 12:50 the
 kernel has the whole memory of the board (Q37 closed: a window of `0xfd000000` from the kernel's
 base, the hole between the banks withheld by 0039, 255,606 free pages). The
 loader reads the firmware's tree alike everywhere and reports PSCI (`smc`), the four cores, the
@@ -109,8 +117,9 @@ network) is live on HDMI after the handoff: the test stub painted four bands the
 first frame of the bench; `start4.elf` is never loaded. The framebuffer is in no node of the
 tree: the loader reads it in the log of the bootloader (`/chosen/log`, records of 12 bytes of
 header and text) and fills `boot_args.Video`; since 14:07 the console of the kernel is on HDMI
-with a boot line `serial=2` (the serial line keeps the input), without a patch of the kernel. No
-driver of the display exists for userland.
+with a boot line `serial=2` (the serial line keeps the input), without a patch of the kernel.
+Since 2026-12-07 14:42 the services of the display are in the kernel and their test pattern is on
+HDMI; userland has not reached them on the board (Q70).
 Under QEMU `virt` the same kernel runs the same image to the prompt at boot +0.55 s. The kernel
 has one CPU, the interrupts of the timer and of the console, the whole memory of the board (`dtv-page` wrote and
 read 2.5 GiB of it on the board at 13:44), no entropy source measured (Q49), and no driver for

@@ -11,18 +11,26 @@ Branch `hil/pi5-bringup`, 2026-12-06 and 2026-12-07:
 
 ### Added
 
-- **The disk of DarwinTV and its driver (2026-12-07, patches 0049 and 0050):** the microSD card
-  as a block device with its MBR slices, read-only, and as the root (`rd=disk0s2`: under QEMU,
+- **The disk of DarwinTV and its driver (2026-12-07, patches 0049, 0050 and 0061):** the microSD
+  card as a block device with its MBR slices, read-only, and as the root (`rd=disk0s2`: under QEMU,
   behind a fake host, the second partition is mounted and `launchd` says `hello`); the SD Host
   Controller of the BCM2712 behind the slot, written from the two specifications, by PIO, one
-  block by CMD17; the node of the controller in the ADT. The controller itself has run against a
-  fake on the host only: the board comes next. With a root on a block device, `launchd` runs
-  `/sbin/mount -P 1` and its exit panics the kernel: Q70.
-- **The display under QEMU (2026-12-07, in a checkout of their own, not yet in this tree):**
-  `IOSurface` and `IOMobileFramebuffer` ported from ios-sweet (six patches, 0051 to 0056, with a
-  crash diagnostic on the console): the two services start, are found and opened, and write the
-  framebuffer, read back from the RAM of the guest; `backboardd` stops before them, on its
-  shared system container: Q71.
+  block by CMD17; the node of the controller in the ADT; `sdhstrate=<MiB>` measures the rate.
+  **On the Pi 5 (13:46):** the controller answers where the tree of the firmware says, the card is
+  identified at boot +44.44 s, `TVOS` is the root at +44.64 s and `launchd` says `hello` at
+  +53.02 s; 64 MiB read in 15.955 s (4.01 MiB/s), no error; one block failed its CRC at 25 MHz
+  in a later boot and the driver fell back to 12.5 MHz (Q86). With a root on a block device,
+  `launchd` runs `/sbin/mount -P 1` and its exit panics the kernel: Q70.
+- **The display (2026-12-07, patches 0051 to 0060, from ios-sweet):** `IOSurface` and
+  `IOMobileFramebuffer` on the framebuffer the loader hands over (the loader reads a
+  `simple-framebuffer` node of its tree; `/chosen/display-scale` and `/arm-io/disp0` in the ADT);
+  a crash diagnostic on the console (`dtvcrash=1`, `dtvcrashscan=`), a sampler of threads
+  (`dtvsample=`), a RAM root read-write (`dtv_root_rw=1`), and AMFI answering `csops` with the XML
+  entitlements (two null hooks panicked at 331 s). Under QEMU, on a RAM root that userland can
+  write to, `backboardd` stays up, creates its surfaces and presents: a black frame while
+  `PineBoard` waits on the data migration (Q76, Q77). **On the Pi 5 (14:42), with
+  `dtvfb_pattern=1`, the four bands of the service are on the capture of HDMI**:
+  `logs/screen_20261207-144207.jpg`. Nothing of Apple's interface is drawn yet (G1c).
 - **The loader takes a root behind the payload** (2026-12-07): the file the firmware loads as
   its ramdisk is the packed payload, then the image of a root at the next multiple of 16 KiB.
   The loader reads `/chosen/linux,initrd-start` and `-end` whatever their width (4 or 8 bytes

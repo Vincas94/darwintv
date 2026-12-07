@@ -43,8 +43,12 @@ Commence par la section 1, puis vérifie l'état de départ (section 2) au lieu 
   d'intégration `Vincas94/darwintv#13`, à `f6bd7b0`), puis repris le même soir. Ce que tu écris
   maintenant reste privé : l'arbre local et mon Forgejo (remote `forgejo`). **Ne pousse rien vers
   `github` ni `origin`** : ce qui est public l'est pour de bon.
-- Noyau : `xnu-8796.141.3` + `patches/0001`–`0048`, construit sans KDK par
-  `scripts/build-xnu.sh`, pages de 16 Kio, un seul CPU. Sous QEMU `virt` et sur le vrai Pi 5 il va
+- Noyau : `xnu-8796.141.3` + `patches/0001`–`0061`, construit sans KDK par
+  `scripts/build-xnu.sh`, pages de 16 Kio, un seul CPU. Depuis la troisième session : 0049, 0050
+  et 0061 (la carte comme périphérique bloc et comme racine, son contrôleur SDHCI, la mesure du
+  débit) et 0051 à 0060 (l'écran en logiciel, depuis ios-sweet : `IOSurface`,
+  `IOMobileFramebuffer`, une racine RAM inscriptible, un diagnostic de plantage, un échantillonneur
+  de fils). Sous QEMU `virt` et sur le vrai Pi 5 il va
   jusqu'au shell racine `dtv# ` (au banc : démarrage réseau par TFTP, bannière à +40 s, toute la
   RAM, console du noyau sur HDMI, interruption de réception de la console sur SPI 120 ;
   `STATUS.md`). Sous QEMU : `docs/building-xnu.md`, « Boot it under QEMU ».
@@ -75,9 +79,13 @@ Commence par la section 1, puis vérifie l'état de départ (section 2) au lieu 
   carte dure 29,5 s, à une demi-seconde de la limite de 30 s que le firmware impose sur TFTP
   (Q66) ; une racine plus petite, par plages gardées, n'est pas atteinte (Q65) ; `PineBoard` et
   `backboardd` ne sont pas dans cette racine.
-- Sous QEMU toujours, `locationd`, `mediaserverd` et `watchdogd` plantent en boucle (Q61, Q62) ;
-  `PineBoard` et `backboardd` démarrent puis s'en vont. Aucun pilote : ni carte SD, ni RP1 (donc
-  ni réseau ni USB), ni GPU. Rien de l'interface d'Apple n'a été dessiné sur le Pi 5 (G1c).
+- Sous QEMU toujours, `locationd`, `mediaserverd` et `watchdogd` plantent en boucle (Q61, Q62,
+  Q79). Depuis la troisième session : **le pilote de la carte lit la racine complète sur le Pi 5**
+  (`TVOS` montée à +44,64 s, `hello` à +53,02 s) et **les services de l'écran sont dans le noyau**
+  : sous QEMU, sur une racine RAM inscriptible, `backboardd` tient et présente (une image noire) ;
+  sur le Pi 5, leurs quatre bandes de test sont sur HDMI (14:42). Mais rien de l'interface d'Apple
+  n'a été dessiné (G1c, une session de six passée). Aucun pilote : ni RP1 (donc ni réseau ni USB),
+  ni GPU.
 - IPSW de tvOS 16.6 : `~/dev/darwintv-apple/`, hors du dépôt (un test refuse tout fichier Apple
   sous la racine, ignoré ou non). Son volume système fait 6,1 Go en APFS sensible à la casse,
   162 198 fichiers, cache partagé de 2 Go (`docs/facts.md`) : il ne tient pas dans les 4 Go du
@@ -102,15 +110,22 @@ Commence par la section 1, puis vérifie l'état de départ (section 2) au lieu 
   taille de l'image `tvos-root-full.img`, les 28 fichiers du dossier du cache de dyld à la même
   empreinte
   (`HIL_JOURNAL.md`, l'entrée de 08:30). Copie par `ditto` depuis l'image montée en lecture seule :
-  cette session n'a pas accès aux tranches brutes de la carte. **Changer la racine demande la carte
+  cette session n'a pas accès aux tranches brutes de la carte. **Le `payload.bin` de `BOOT` porte
+  encore le noyau de G1b** (ni pilote de carte ni écran) : un démarrage depuis la carte donne la
+  racine RAM de G1b ; tous les boots du pilote et de l'écran ont pris le noyau par TFTP. **`BOOT`
+  est un volume FAT32 de 1 Gio** : un payload de 2,5 Gio pour la voie du ramdisk (Q66) demande une
+  repartition, donc la carte au lecteur. **Changer la racine demande la carte
   dans le lecteur** : TFTP ne porte que 100 Mo ; le noyau seul (37 Mo) peut encore y passer.
   Le lecteur du Mac s'est figé une fois (08:32) : garde chaque appel à la carte d'un délai, et
   s'il ne répond plus, demande-moi de retirer la carte et de la remettre.
-- Banc au départ : laissé neutre le 2026-12-07 à 08:16 (prise coupée, alias et MAC vérifiés ;
-  PiKVM allumé ; service DHCP + TFTP désinstallé ; racine TFTP vide ; EEPROM inchangée).
-  Vérifie-le. La carte DarwinTV a été éjectée du Mac à 09:06, avec le payload de G1b sur `BOOT` et
-  la racine complète sur `TVOS` : elle retourne dans le Pi 5 (c'est moi qui la bouge : lis l'UART
-  pour savoir quelle carte est en place, ou demande-moi). La montre du PiKVM est à l'heure UTC (quatre heures d'avance).
+- Banc au départ : laissé neutre le 2026-12-07 à 14:47 (prise coupée, alias et MAC vérifiés ;
+  PiKVM allumé ; service DHCP + TFTP désinstallé ; racine TFTP vide, sans `kernel8.img` ; EEPROM
+  inchangée ; la carte n'a reçu aucune écriture par le pilote, qui n'en envoie pas). Depuis que le
+  service a été retiré par `hil setup --uninstall`, `hil setup --check` le lit `not-found` quand le
+  banc est neutre : c'est l'état attendu. Vérifie-le. La carte DarwinTV a été éjectée du Mac à
+  09:06, avec le payload de G1b sur `BOOT` et la racine complète sur `TVOS` : **elle est dans le
+  Pi 5 depuis 09:12** (c'est moi qui la bouge : lis l'UART pour savoir quelle carte est en place,
+  ou demande-moi). La montre du PiKVM est à l'heure UTC (quatre heures d'avance).
 - Le harnais : `./hil_tools/hil`, `hil-power`, `hil-uart`, `hil-screen`, `hil-deploy`. `hil run`
   n'installe pas le service : une session qui démarre par TFTP commence par `hil setup`. Pour
   démarrer depuis la carte, le service reste désinstallé : le firmware renonce au réseau en 49 s.
@@ -147,7 +162,9 @@ Commence par la section 1, puis vérifie l'état de départ (section 2) au lieu 
   Ce que G1b a appris pour elle : `backboardd` et `PineBoard` lient douze sous-caches, le cache
   entier (1,59 Gio) ; la racine de G1c ne peut donc pas venir dans le ramdisk (616 Mio au plus,
   et leur lecture dure déjà 29,5 s). Il faut le pilote de la carte (SDHCI) ; la racine est sur
-  `p2` depuis le 2026-12-07 à 09:04.
+  `p2` depuis le 2026-12-07 à 09:04. **Une session de six est passée** (2026-12-07, 08:30 à
+  15:00) : le pilote lit la racine sur le banc et les services de l'écran sont sur HDMI, mais
+  l'image d'Apple n'est pas là (section 4, étape 4).
 
 **Porte 2 : le GPU à travers Mesa.**
 
@@ -184,44 +201,64 @@ mesuré et fait est dans la section 2 et dans `HIL_JOURNAL.md` (entrées du 2026
 du 2026-12-07, 06:25) : TFTP plafonne le ramdisk à 100 Mo (le firmware termine une lecture 30 s
 après sa demande) ; l'arbre du firmware reste à `0x2efec200` ; le kext de compression d'Apple se
 prélie sans correctif ; le ramdisk à `ramfsaddr=0x06000000` porte le noyau et une racine de
-616 Mio, lue de la carte en 29,5 s. Ce qui reste de cette étape, et que G1c réclame : **le
-pilote SDHCI** (SPI 273 dans l'arbre, à lire sur la carte avant de le croire ; le pilote de Linux
-`sdhci-brcmstb.c` se lit et ne se copie pas ; `docs/research/2026-12-06-pi5-storage-pcie-rp1.md` ;
-le 0049 du plan) ; la racine de tvOS sur `p2` : **écrite le 2026-12-07 à 09:04** (session 3).
-QEMU ne modèle pas ce contrôleur : le pilote se dira non testable sous QEMU, avec son test
-matériel exact. Deux questions restent ouvertes sur la voie prise (Q65, Q66), aucune ne bloque
-G1c. Les CPU secondaires (0044) viennent quand quelque chose les réclame, ou quand G1c est trop
+616 Mio, lue de la carte en 29,5 s. **Le pilote SDHCI** (le 0049 du plan) est écrit et **vérifié sur le banc le 2026-12-07 à 13:46**
+(session 3 : patches 0049, 0050 et 0061 ; le SPI 273 de l'arbre est le bon) : la carte est
+identifiée à +44,44 s, `TVOS` montée à +44,64 s, `hello` à +53,02 s ; 4,01 Mio/s, un bloc par
+CMD17, en PIO, sans écriture. La racine de tvOS est sur `p2` depuis 09:04. QEMU ne modèle pas ce
+contrôleur : le pilote est prouvé sur le matériel seul, derrière un faux sous QEMU pour la couche
+bloc. Ce qui reste de cette étape : **M4** (la vitesse : blocs multiples, DMA, le mode high speed,
+et une écriture si un jour il en faut une) et `mount -P 1` (Q70). Deux questions restent ouvertes
+sur la voie prise (Q65, Q66), et Q82 à Q86 sur le pilote. Les CPU secondaires (0044) viennent quand quelque chose les réclame, ou quand G1c est trop
 lente.
 
 **4. L'écran dessiné par le processeur (G1c) — en cours depuis la troisième session (2026-12-07,
-08:30), par le stockage de l'étape 3.** *Où en est la troisième session (2026-12-07, 12:50) :*
-- la racine complète de tvOS 16.6 est sur `TVOS` (09:04), et la carte est dans le Pi 5 depuis
-  09:12 ;
-- **le pilote de la carte** (le 0049 du plan) est écrit : patches 0049 (la carte comme périphérique
-  bloc avec ses tranches MBR, en lecture seule, et comme racine : `rd=disk0s2`) et 0050 (l'hôte
-  SDHCI du BCM2712, en PIO), committés (`c81fc8b`). La couche bloc est prouvée sous QEMU derrière
-  un faux contrôleur ; le contrôleur lui-même n'a tourné que contre ce faux : **la phase du banc
-  court** (identifier la carte et lire le bloc 0 ; le périphérique bloc ; `TVOS` comme racine) ;
-- **ce qui attend après `hello` sur une racine de disque** : `launchd` lance `/sbin/mount -P 1`
-  (pid 3 : un exit non nul panique le noyau). Il lui manque `boot-manifest-hash` sous `/chosen`
-  (exit 66), puis deux répertoires, puis l'update de `/` en lecture-écriture, que le noyau refuse
-  (Q70). **Les trois réglages sont une décision tienne** (une propriété de nous, comme le `BNCH`
-  local ; les deux répertoires sur la racine ; l'update acceptée en lecture seule). Tant qu'elle
-  n'est pas prise, M3 s'arrête à « `hello`, puis le plantage connu » ;
-- **l'écran** (le 0052 du plan), sous QEMU, dans un second checkout (`~/dev/darwintv-display`,
-  six patches 0051 à 0056, pas encore dans l'arbre) : les services `IOSurface` et
-  `IOMobileFramebuffer` démarrent, sont trouvés et ouverts, et écrivent le framebuffer ;
-  `backboardd` s'arrête avant, sur son conteneur système (Q71). **Le prochain mur de G1c est une
-  racine inscriptible** (le 0047 du plan), pas l'écran ;
-- **une voie plus courte, à mesurer** : sous QEMU, une racine d'interface de 1 935 Mio suffit à
-  lancer `PineBoard` et `backboardd`. Si le firmware lit un `payload.bin` de 2,5 Gio depuis la
-  carte (Q66), l'interface vient par le ramdisk, en RAM inscriptible, sans attendre le pilote.
-  Test à la prochaine passe de la carte au lecteur.
+08:30).** *Où en est la troisième session (2026-12-07, 15:00) : une session de six est passée, la
+porte n'est pas franchie. Ce qui marche :*
+- **le pilote de la carte lit la racine complète sur le Pi 5** (13:46, `logs/uart_20261207-134637.log` :
+  `hello` à +53,02 s ; 4,01 Mio/s ; cinq boots de lecture sans erreur, puis un bloc refusé en CRC
+  à 25 MHz où le pilote est revenu seul à 12,5 MHz, Q86) ;
+- **les services de l'écran sont dans le noyau** (patches 0051 à 0060, depuis ios-sweet, `bb1a284`) :
+  `IOSurface` et `IOMobileFramebuffer` sur le framebuffer que le chargeur remet, une racine RAM
+  inscriptible (`dtv_root_rw=1`), un diagnostic de plantage (`dtvcrash=1`), un échantillonneur de
+  fils (`dtvsample=`). **Sur le Pi 5, leurs quatre bandes de test sont sur HDMI** (14:42,
+  `logs/screen_20261207-144207.jpg` : blanc, bleu, vert, rouge, plein cadre) : le framebuffer du
+  firmware est bien celui que le service écrit ;
+- **sous QEMU, sur une racine RAM inscriptible**, `containermanagerd` répond, `backboardd` tient
+  1 000 s, crée quatre surfaces 1920x1080 et présente : l'échange et la présentation marchent.
 
-La suite, dans l'ordre : `IOSurface` et `IOMobileFramebuffer` en rendu
-logiciel (ios-sweet 0046, MIT), la taille de l'écran et l'identité `AppleTV5,3` dans l'ADT, la
-recopie dans le framebuffer du chargeur (il est vivant sur HDMI, `docs/facts.md`), les réglages de
-`launchd`, puis `backboardd` et `PineBoard`. **Règle, ici plus qu'ailleurs : pas de contournement
+*Ce qui bloque, trois murs, et deux t'appartiennent :*
+- **mur 1, sur la carte : `mount -P 1`** (Q70). Après `hello` sur une racine de disque, `launchd`
+  lance `/sbin/mount -P 1` (pid 3 : un exit non nul panique le noyau, sur le banc comme sous QEMU).
+  Il lui manque `boot-manifest-hash` sous `/chosen` (exit 66), puis deux répertoires, puis l'update
+  de `/` en lecture-écriture, que le noyau refuse. **Les trois réglages sont une décision tienne**
+  (une propriété de nous, comme le `BNCH` local ; les deux répertoires sur la racine ; l'update
+  acceptée en lecture seule). Tant qu'elle n'est pas prise, un démarrage depuis la carte s'arrête à
+  « `hello`, puis le plantage connu » ;
+- **mur 2, sous QEMU : l'image est noire.** `PineBoard` attend à `checkInAndWaitForDataMigration:`
+  que la migration de données de tvOS finisse, et elle ne finit pas en dix-sept minutes ;
+  `com.apple.datamigrator` meurt 17 fois par boot (Q76). ios-sweet l'arrête en écrivant
+  `LastSystemVersion` dans l'image et en donnant à son ADT `unique-chip-id` et `chip-id` (le noyau
+  en dérive l'IOPlatformUUID, sans qui toute préférence « de la machine en cours » échoue).
+  **Ce sont des états de réglage initial : je te les demande avant de les écrire** (règle de Q40,
+  ci-dessous). Ma proposition : l'identifiant dérivé du vrai numéro de série de la carte mère dans
+  l'ADT (un fait du matériel, pas un état de tvOS), et `LastSystemVersion` seulement si tu l'acceptes ;
+- **mur 3, la taille de `BOOT`.** Une racine d'interface de 1 935 Mio en ramdisk (Q66) suffit sous
+  QEMU à lancer `PineBoard` et `backboardd`, en RAM inscriptible, sans le pilote ; il faut un
+  `payload.bin` de 2,5 Gio et `BOOT` fait 1 Gio. **Cela demande une passe de la carte au lecteur**
+  (repartition, puis le payload avec le noyau combiné), et le firmware n'a pas encore montré qu'il
+  lit 2,5 Gio depuis la carte (682 Mo en 29,5 s aujourd'hui).
+
+*Ce qui peut avancer sans décision :* M4 (la vitesse du pilote), lire `com.apple.datamigrator` et
+`lsd` (Q75, Q76), les démons en boucle (Q79), et sous QEMU une racine RAM où l'image serait
+visible si la migration finissait.
+
+La suite, dans l'ordre : **tes décisions** (la migration de données, Q76 ; `mount -P 1`, Q70) ;
+une passe de la carte au lecteur (`BOOT` à 4 Gio, un payload de 2,5 Gio avec le noyau combiné :
+Q66) ; sous QEMU, avec la décision sur la migration, `backboardd` et `PineBoard` jusqu'à une image
+visible ; puis le banc, et M4 quand le banc attend. Sont faits : `IOSurface` et
+`IOMobileFramebuffer` en rendu logiciel (ios-sweet 0046, MIT), l'échelle de l'écran dans l'ADT
+(`/chosen/display-scale`, Q74), la recopie dans le framebuffer du chargeur (il est vivant sur HDMI,
+`docs/facts.md`). **Règle, ici plus qu'ailleurs : pas de contournement
 d'activation ni de DRM.** ios-sweet marque son appareil « activé » localement (ce qu'il appelle
 Hactivation) : ça se lit, ça ne se porte pas. Si tvOS bloque sur son activation ou ses réglages
 initiaux, écris ce que disent les journaux de `Setup.app`, `mobileactivationd` et `PineBoard`
