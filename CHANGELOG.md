@@ -11,6 +11,18 @@ Branch `hil/pi5-bringup`, 2026-12-06 and 2026-12-07:
 
 ### Added
 
+- **The disk of DarwinTV and its driver (2026-12-07, patches 0049 and 0050):** the microSD card
+  as a block device with its MBR slices, read-only, and as the root (`rd=disk0s2`: under QEMU,
+  behind a fake host, the second partition is mounted and `launchd` says `hello`); the SD Host
+  Controller of the BCM2712 behind the slot, written from the two specifications, by PIO, one
+  block by CMD17; the node of the controller in the ADT. The controller itself has run against a
+  fake on the host only: the board comes next. With a root on a block device, `launchd` runs
+  `/sbin/mount -P 1` and its exit panics the kernel: Q70.
+- **The display under QEMU (2026-12-07, in a checkout of their own, not yet in this tree):**
+  `IOSurface` and `IOMobileFramebuffer` ported from ios-sweet (six patches, 0051 to 0056, with a
+  crash diagnostic on the console): the two services start, are found and opened, and write the
+  framebuffer, read back from the RAM of the guest; `backboardd` stops before them, on its
+  shared system container: Q71.
 - **The loader takes a root behind the payload** (2026-12-07): the file the firmware loads as
   its ramdisk is the packed payload, then the image of a root at the next multiple of 16 KiB.
   The loader reads `/chosen/linux,initrd-start` and `-end` whatever their width (4 or 8 bytes

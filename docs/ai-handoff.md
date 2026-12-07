@@ -41,10 +41,20 @@ third (ADR 0012, amendments).
 **The third session (2026-12-07, from 08:30) works on G1c.** Done: the whole root of tvOS 16.6
 is on the HFS+ volume `TVOS` of the card (09:04: 7,528,020 KiB used, 162,197 files of the name
 and the size of the image's, the 28 files of the directory of the dyld cache of the same digest;
-`HIL_JOURNAL.md`, the entry of 08:30), and `BOOT` has its current `README.txt`. In progress: the
-driver of the card (plan row 0049), in one or two patches — the block device, the MBR and the
-root mount are to be tested under QEMU, the SDHCI host of the BCM2712 on the board alone.
-Nothing of it is integrated until the row 0049 of `docs/patches.md` says so. The card is written
+`HIL_JOURNAL.md`, the entry of 08:30), and `BOOT` has its current `README.txt`. The driver of the
+card (plan row 0049) is written and committed: patches 0049 (the card as a block device with its
+MBR slices, read-only, and as the root: `rd=disk0s2`) and 0050 (the SD Host Controller of the
+BCM2712, by PIO), with the node of the controller in the ADT. The block layer is proven under
+QEMU behind a fake controller; the controller itself has run against that fake only: the board
+is the phase under way. **What waits after `hello` on a root of a disk:** `launchd` runs
+`/sbin/mount -P 1` as pid 3, and its non-zero exit panics the kernel; three knobs, each found by
+a boot, are the author's decision (Q70). **The display (row 0052), under QEMU, in a second
+checkout** (`~/dev/darwintv-display`, six patches 0051 to 0056, not yet in this tree): the two services start,
+are found and opened, and write the framebuffer; `backboardd` stops before them, on its shared
+system container (Q71). So the next wall of G1c is a root that userland can write to (row 0047).
+A shorter route is to be measured: under QEMU a root of the interface of 1,935 MiB runs
+`PineBoard` and `backboardd`; if the firmware reads 2.5 GiB from the card (Q66), the interface
+comes by the ramdisk. The card is written
 in the reader of the Mac only, at the level of files (`ditto` from the image mounted read-only):
 this macOS has no `asr`, and the session has no `sudo`.
 

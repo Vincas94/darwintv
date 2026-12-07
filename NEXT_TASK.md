@@ -194,11 +194,31 @@ G1c. Les CPU secondaires (0044) viennent quand quelque chose les réclame, ou qu
 lente.
 
 **4. L'écran dessiné par le processeur (G1c) — en cours depuis la troisième session (2026-12-07,
-08:30), par le stockage de l'étape 3.** *Où en est la troisième session :* la racine complète de
-tvOS 16.6 est sur `TVOS` (09:04) ; le pilote de la carte (le 0049 du plan, en un ou deux
-correctifs) est en écriture par un sous-agent — couche bloc, MBR et montage de la racine testés
-sous QEMU, hôte SDHCI du BCM2712 testé sur le banc seul. Rien n'en est intégré tant que la ligne
-du 0049 dans `docs/patches.md` ne le dit pas. La suite, dans l'ordre : `IOSurface` et `IOMobileFramebuffer` en rendu
+08:30), par le stockage de l'étape 3.** *Où en est la troisième session (2026-12-07, 12:50) :*
+- la racine complète de tvOS 16.6 est sur `TVOS` (09:04), et la carte est dans le Pi 5 depuis
+  09:12 ;
+- **le pilote de la carte** (le 0049 du plan) est écrit : patches 0049 (la carte comme périphérique
+  bloc avec ses tranches MBR, en lecture seule, et comme racine : `rd=disk0s2`) et 0050 (l'hôte
+  SDHCI du BCM2712, en PIO), committés (`c81fc8b`). La couche bloc est prouvée sous QEMU derrière
+  un faux contrôleur ; le contrôleur lui-même n'a tourné que contre ce faux : **la phase du banc
+  court** (identifier la carte et lire le bloc 0 ; le périphérique bloc ; `TVOS` comme racine) ;
+- **ce qui attend après `hello` sur une racine de disque** : `launchd` lance `/sbin/mount -P 1`
+  (pid 3 : un exit non nul panique le noyau). Il lui manque `boot-manifest-hash` sous `/chosen`
+  (exit 66), puis deux répertoires, puis l'update de `/` en lecture-écriture, que le noyau refuse
+  (Q70). **Les trois réglages sont une décision tienne** (une propriété de nous, comme le `BNCH`
+  local ; les deux répertoires sur la racine ; l'update acceptée en lecture seule). Tant qu'elle
+  n'est pas prise, M3 s'arrête à « `hello`, puis le plantage connu » ;
+- **l'écran** (le 0052 du plan), sous QEMU, dans un second checkout (`~/dev/darwintv-display`,
+  six patches 0051 à 0056, pas encore dans l'arbre) : les services `IOSurface` et
+  `IOMobileFramebuffer` démarrent, sont trouvés et ouverts, et écrivent le framebuffer ;
+  `backboardd` s'arrête avant, sur son conteneur système (Q71). **Le prochain mur de G1c est une
+  racine inscriptible** (le 0047 du plan), pas l'écran ;
+- **une voie plus courte, à mesurer** : sous QEMU, une racine d'interface de 1 935 Mio suffit à
+  lancer `PineBoard` et `backboardd`. Si le firmware lit un `payload.bin` de 2,5 Gio depuis la
+  carte (Q66), l'interface vient par le ramdisk, en RAM inscriptible, sans attendre le pilote.
+  Test à la prochaine passe de la carte au lecteur.
+
+La suite, dans l'ordre : `IOSurface` et `IOMobileFramebuffer` en rendu
 logiciel (ios-sweet 0046, MIT), la taille de l'écran et l'identité `AppleTV5,3` dans l'ADT, la
 recopie dans le framebuffer du chargeur (il est vivant sur HDMI, `docs/facts.md`), les réglages de
 `launchd`, puis `backboardd` et `PineBoard`. **Règle, ici plus qu'ailleurs : pas de contournement

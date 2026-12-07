@@ -25,7 +25,13 @@ cache (Q59, closed, says why). **Budget of gate G2b: six sessions, G2a being pas
 third** (set on 2026-12-07, G1a having taken one session: gate 2 has no recipe for this GPU, and
 asks for a driver, a port of Mesa, a Metal device and the drawing of CoreAnimation). **Budget of gate G1c: six
 sessions**, set by the author on 2026-12-07 (ADR 0012, second amendment), `PineBoard` on the
-HDMI output being the goal he names.
+HDMI output being the goal he names. **The third session (2026-12-07, from 08:30) goes to it.**
+The whole root of tvOS 16.6 is on the card. The driver of the card is written (patches 0049 and
+0050: the card as a block device and as the root under QEMU, behind a fake host; the controller
+tested against a fake only; the board under way). Under QEMU the services of the display are
+ported from ios-sweet (six patches in a checkout of their own) and work as far as tvOS uses them;
+`backboardd` stops before them on its shared system container. Two walls before the first frame:
+a root that userland can write to (Q70, Q71).
 
 **Test target (HIL bench, branch `hil/pi5-bringup`):** Raspberry Pi 5 Model B, 4 GB, board
 revision `c04171` (rev 1.1, Sony UK), bootloader `086b83e3`, FT232R adapter on the PiKVM's

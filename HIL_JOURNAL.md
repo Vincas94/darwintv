@@ -1657,6 +1657,31 @@ file, its subcaches and one more) of the same digest as the image's; `/Applicati
 The card ejected at 09:06: it goes back into the Pi 5, for the driver of the card, which is being
 written without the bench until then.
 
+*The card back in the Pi 5, 09:13.* Anthony put it back at about 09:12. The bench was read first
+as neutral: the plug off, the service `inactive`, `not-found`, the root filesystem of the PiKVM
+read-only. One boot from the card, the service staying uninstalled (`logs/uart_20261207-091258.log`,
+1,375 lines; `logs/screen_20261207-091258.jpg`: `signal`, lit 1.80 %): `Boot mode: NETWORK (02)` at
+boot +5.54 s, `Boot mode: SD (01)` at +49.13 s, `Loading 'payload.bin'` at +51.93 s,
+`DarwinTV loader` at +81.26 s, XNU at +95.95 s by the summary: the times of the two boots of G1b
+again. The capture stopped at 110 s and the plug was cut at 09:14:56.
+
+*The display under QEMU, 09:25 to 11:10 (a sub-agent, in a second checkout).* `IOSurface` and
+`IOMobileFramebuffer` ported from ios-sweet (MIT; six patches, 0051 to 0056, in the XNU tree of
+`~/dev/darwintv-display`, not yet in this tree). Under QEMU, with a root of the interface of
+1,935 MiB (`tvos-root-display-d1.img`: the whole cache, the applications, the frameworks) and a
+framebuffer of 8 MiB in RAM that the tree describes: the two services start (`dtv surface:
+IOCoreSurfaceRoot registered`, `dtv fb: 1920x1080 stride 7680 at 0x80000000`), MobileGestaltHelper
+opens the display (selector 8 answered: the size), and the service writes the framebuffer (its
+four bands read back from the RAM of the guest: 100 % of the pixels). `backboardd` does not reach
+the display: 17 lives in 421 s, each ended by `SIGABRT` with `-[NSURL initFileURLWithPath:]: nil
+string parameter`, thrown in BaseBoard after it asked for its shared system container;
+`containermanagerd` is up when it asks, and leaves (`exit(0)`, "a dirty state") after each crash.
+Whether the request fails for want of the entitlement `com.apple.security.system-container` or on
+the root mounted read-only is not known: the `os_log` of the two processes is not on the console.
+The next wall of G1c is the container, then the display. `PineBoard` runs from +17.4 s and waits.
+The report, the scripts and the fact rows: `~/dev/darwintv-apple/notes-t3/s3/display/REPORT.md`
+(outside the repository).
+
 ## Dead ends (do not retry)
 
 | Idea | Why not |
