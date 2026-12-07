@@ -21,9 +21,10 @@ Commence par la section 1, puis vérifie l'état de départ (section 2) au lieu 
 1. `AGENTS.md` (les règles dures du dépôt), puis `STATUS.md` et `docs/ai-handoff.md`.
 2. `docs/decisions/0012-resume-behind-two-gates.md` : les deux portes, leur budget, ce qui est
    décidé (`BNCH`, les licences, rien de public).
-3. `docs/open-questions.md` : Q53 (décidé, à réaliser), Q40 (à me demander le moment venu),
-   Q54 à Q58.
-4. `docs/patches.md` : les correctifs appliqués (0001 à 0042) et le plan à partir de 0043.
+3. `docs/open-questions.md` : Q40 (à me demander le moment venu), Q59 à Q63 (ce que le boot de
+   tvOS réclame encore), Q54 à Q58 (le banc et le GPU).
+4. `docs/patches.md` : les correctifs appliqués (0001 à 0047), dont « Apple's launchd on a root
+   of tvOS », et le plan.
 5. La racine de tvOS : `docs/decisions/0011-the-root-for-tvos-two-roads.md` (la voie B et ses
    portes B0 à B3), `docs/research/2026-12-06-tvos-root-two-roads.md`, `docs/ipsw.md`, et
    `docs/research/2026-12-06-ios-sweet-notes.md` (la voie A : la recette de la racine, ce que
@@ -38,21 +39,26 @@ Commence par la section 1, puis vérifie l'état de départ (section 2) au lieu 
   d'intégration `Vincas94/darwintv#13`, à `f6bd7b0`), puis repris le même soir. Ce que tu écris
   maintenant reste privé : l'arbre local et mon Forgejo (remote `forgejo`). **Ne pousse rien vers
   `github` ni `origin`** : ce qui est public l'est pour de bon.
-- Noyau : `xnu-8796.141.3` + `patches/0001`–`0042`, construit sans KDK par
+- Noyau : `xnu-8796.141.3` + `patches/0001`–`0047`, construit sans KDK par
   `scripts/build-xnu.sh`, pages de 16 Kio, un seul CPU. Sous QEMU `virt` et sur le vrai Pi 5 il va
   jusqu'au shell racine `dtv# ` (au banc : démarrage réseau par TFTP, bannière à +40 s, toute la
   RAM, console du noyau sur HDMI, interruption de réception de la console sur SPI 120 ;
   `STATUS.md`). Sous QEMU : `docs/building-xnu.md`, « Boot it under QEMU ».
-- **La porte B1 de l'ADR 0011 est arrêtée à `BNCH`.** Sous QEMU, l'image préliée de 9 kexts
-  démarre, `AppleImage4` exécute son module start et panique sans le haché du nonce de
-  démarrage. **Décidé (ADR 0012, point 4) : j'accepte un `BNCH` local**, une valeur à nous dans
-  `/chosen`, jamais rien d'Apple. C'est la première chose à réaliser.
-- Le `launchd` d'Apple n'a jamais démarré sur notre noyau. Aucun pilote : ni carte SD, ni RP1
-  (donc ni réseau ni USB), ni GPU.
+- **La porte G1a est passée (2026-12-06 à 23:01, session 1 sur trois ou quatre).** Sous QEMU, le
+  `launchd` de tvOS 16.6 est le processus 1 de notre noyau et lance les démons de tvOS
+  (`docs/patches.md`, « Apple's launchd on a root of tvOS »). La voie prise : la voie A, avec le
+  HFS+ fermé d'Apple prélié depuis le kernelcache (0043), puis les correctifs 0044 à 0047. `BNCH`
+  (Q53) et le nœud `/product` sont écrits ; la porte B1 de l'ADR 0011 reste en réserve, arrêtée
+  au nœud `/options`. La recette du boot : `scripts/mktvosroot.sh`, `scripts/build-tvos-qemu.sh`,
+  `scripts/boot-tvos-qemu.sh`.
+- Rien de cela n'a tourné sur le Pi 5. Sous QEMU le boot s'arrête quand `watchdogd` quitte (Q62) ;
+  `PineBoard` et `backboardd` sont lancés et plantent avant de dessiner (Q61). Aucun pilote : ni
+  carte SD, ni RP1 (donc ni réseau ni USB), ni GPU.
 - IPSW de tvOS 16.6 : `~/dev/darwintv-apple/`, hors du dépôt (un test refuse tout fichier Apple
   sous la racine, ignoré ou non). Son volume système fait 6,1 Go en APFS sensible à la casse,
   162 198 fichiers, cache partagé de 2 Go (`docs/facts.md`) : il ne tient pas dans les 4 Go du
-  Pi 5.
+  Pi 5. Une copie élaguée de 2,3 Go (`scripts/mktvosroot.sh`) est la racine sous QEMU ; pour le
+  Pi 5, le choix est à faire (Q59).
 - Références clonées (ignorées) dans `third_party/refs/` : `make refs` les remet en place.
   ios-sweet (MIT, même tag XNU) a fait démarrer le `launchd` d'Apple jusqu'à l'écran d'accueil
   d'iOS : c'est la recette de la porte 1. HakiOS et UniXNU se lisent : les licences pièce par
@@ -65,7 +71,7 @@ Commence par la section 1, puis vérifie l'état de départ (section 2) au lieu 
   lorsqu'elle est dans le lecteur du Mac : pour itérer, passe par TFTP. Hors du Pi 5, rangée par
   moi : la carte NasPi, l'OS de mon NAS. Lis l'UART au début pour savoir quelle carte est en
   place ; avec la nôtre, `hil-power off` prend `--wait-sd 0`.
-- Banc au départ : laissé neutre le 2026-12-06 à 18:47 et pas touché depuis (prise coupée, alias
+- Banc au départ : laissé neutre le 2026-12-06 à 21:18 et pas touché depuis (prise coupée, alias
   et MAC vérifiés ; PiKVM allumé ; service DHCP + TFTP désinstallé ; racine TFTP vide ; EEPROM
   inchangée). Vérifie-le. La montre du PiKVM est à l'heure UTC (quatre heures d'avance).
 - Le harnais : `./hil_tools/hil`, `hil-power`, `hil-uart`, `hil-screen`, `hil-deploy`. `hil run`
@@ -80,8 +86,9 @@ Commence par la section 1, puis vérifie l'état de départ (section 2) au lieu 
 
 **Porte 1 : le lanceur d'Apple, puis l'écran dessiné par le processeur.**
 
-- **G1a, sous QEMU** : le `launchd` de tvOS 16.6 est le processus 1 de notre noyau et démarre un
-  des démons d'Apple ; une ligne de son journal le prouve. **Budget : trois ou quatre sessions.**
+- **G1a, sous QEMU — passée le 2026-12-06 à 23:01, en une session.** Le `launchd` de tvOS 16.6
+  est le processus 1 de notre noyau et démarre un des démons d'Apple ; une ligne de son journal
+  le prouve. **Budget : trois ou quatre sessions.**
   C'est une porte de sortie : si elle n'est pas passée dans ce budget, arrête-toi, laisse le banc
   neutre, écris l'état et ce qu'il faudrait pour passer. Ne continue pas « encore un peu ».
 - **G1b, sur le Pi 5** : la même chose. Il faut du stockage : un pilote de la carte SD (le 0049 du
@@ -106,11 +113,11 @@ précisément qu'un constat passé.
 **Départ.** Lis, vérifie l'état (section 2), `make check`, état du banc sur l'UART. Note dans
 `HIL_JOURNAL.md` où en est le budget de G1a (la ligne de `STATUS.md`), et mets-la à jour à la fin.
 
-**1. `BNCH` (Q53).** Écris la propriété dans l'ADT (`tools/adt`), 48 octets à nous, avec leur
+**1. `BNCH` (Q53) — fait (session 1).** Écris la propriété dans l'ADT (`tools/adt`), 48 octets à nous, avec leur
 source dans `docs/facts.md`. Un boot sous QEMU. Puis suis ce que `AppleImage4` demande ensuite,
 un boot à la fois (la porte B1 de l'ADR 0011) ; ferme la ligne Q53 avec le boot qui passe.
 
-**2. Jusqu'au `launchd` d'Apple, sous QEMU (G1a).** Deux voies sont décrites dans l'ADR 0011 :
+**2. Jusqu'au `launchd` d'Apple, sous QEMU (G1a) — fait (session 1), par la voie A et le HFS+ du kernelcache.** Deux voies sont décrites dans l'ADR 0011 :
 la voie B (les kexts d'Apple préliés, APFS d'Apple, un pilote de disque pour QEMU, l'image système
 de l'IPSW comme racine) et la voie A (une racine HFS+ copiée depuis le volume système, avec les
 correctifs d'ios-sweet : HFS+, AMFI avec droits, politique sandbox, les réglages de `launchd`).
@@ -118,7 +125,7 @@ Prends celle qui mène le plus vite à G1a et écris pourquoi dans `HIL_JOURNAL.
 un commit = un boot ; chaque correctif porté garde son numéro d'origine et sa licence (ADR 0010) ;
 ce qu'un projet sans licence a montré est réécrit.
 
-**3. Sur le Pi 5 : le stockage, puis G1b.** La carte SD d'abord (SDHCI : SPI 273 dans l'arbre, à
+**3. Sur le Pi 5 : le stockage, puis G1b — c'est ici que la prochaine session reprend.** La carte SD d'abord (SDHCI : SPI 273 dans l'arbre, à
 lire sur la carte avant de le croire ; le pilote de Linux `sdhci-brcmstb.c` se lit et ne se copie
 pas ; `docs/research/2026-12-06-pi5-storage-pcie-rp1.md`), ou l'image élaguée. La racine de tvOS
 va sur `p2` quand j'ai mis la carte dans le lecteur du Mac. Les CPU secondaires (0044) viennent

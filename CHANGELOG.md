@@ -11,6 +11,23 @@ Branch `hil/pi5-bringup`, 2026-12-06:
 
 ### Added
 
+- **Gate G1a passed under QEMU (2026-12-06, 23:01): Apple's `launchd` of tvOS 16.6 is process 1
+  and starts the daemons of tvOS** — `Successfully spawned watchdogd[28]`,
+  `service state: running`, and the daemon's own `watchdogd: ERROR: failed to discover watchdog
+  KEXT service`; more than 25 daemons in the first 37 seconds, `PineBoard` and `backboardd` exec'd
+  and crashing, the boot ending on `watchdogd[68] exited`. Four patches of the kernel, one boot
+  each: 0044 the shared cache of a root made by a plain user maps; 0045 the SHA-1 of the kernel
+  image (ours, from FIPS 180-4, checked against CommonCrypto on the host); 0046 the files of such
+  a root reported as root's; 0047 AMFI with entitlements and the binaries of the root as platform
+  binaries (ios-sweet 0035 and 0036, MIT). In session 1 of the three or four allowed
+  (`docs/patches.md`, "Apple's launchd on a root of tvOS").
+- The recipe of that boot, in three scripts: `scripts/mktvosroot.sh` (the pruned copy of the
+  system volume, outside the repository), `scripts/build-tvos-qemu.sh` (the kernel of the tree
+  prelinked with HFS+, packed for 4 GiB of guest RAM) and `scripts/boot-tvos-qemu.sh` (the RAM
+  of the guest backed by a file, the root at `0x90000000`).
+- On the way, a fact corrected: the ceiling of 64 MiB on a payload is the loader's own
+  (`PAYLOAD_MAX_SIZE`), not a limit of QEMU's `-initrd`.
+
 - `BNCH`, the boot nonce hash, a value of our own in the ADT: 48 bytes, the SHA-384 of one
   sentence of ours, a property of the node `/chosen/manifest-properties` and not of `/chosen`
   (the first boot with it in `/chosen` panicked as before; the kext reads it in that node, a
@@ -27,7 +44,7 @@ Branch `hil/pi5-bringup`, 2026-12-06:
   the files of that volume (2026-12-06, 21:50 and 21:53). That is Road A's root with no port of
   the open-source HFS+, and without the closure of APFS (AppleImage4, CoreTrust,
   AppleEffaceableStorage). `make -C tools/init root-hfs.img` (`tools/init/mkhfsroot.sh`).
-  Measured on the way: QEMU hands `-initrd` to the loader up to 64 MiB only.
+  Measured on the way: the loader takes a payload up to 64 MiB only.
 - An empty node `/product` in the ADT: `AppleImage4` looks it up by its path and stops with
   `ENODEV` without it ("failed to get ephemeral data mode property: 19"); with it, the boot
   under QEMU passes that demand and stops on the next, the node `/options` ("unexpected nvram

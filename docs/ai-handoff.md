@@ -16,6 +16,12 @@ question to ask the author). The new work stays on the author's Forgejo: nothing
 public fork or to another repository without his go. `STATUS.md` counts the sessions spent on
 G1a, and `NEXT_TASK.md` is the mission of a session.
 
+**Gate G1a is passed** (2026-12-06, 23:01 Atlantic time, in session 1 of three or four): under
+QEMU, Apple's `launchd` of tvOS 16.6 is process 1 and starts the daemons of tvOS. The next gates
+are G1b (the same on the Pi 5: storage first, Q59) and G1c (a frame of Apple's interface drawn by
+the processor). What the boot still lacks is in `docs/patches.md`, "Apple's launchd on a root of
+tvOS", and in the P2 table of `docs/open-questions.md`.
+
 If you pick it up, everything below still holds, and the bench of the author does not come with
 it unless he hands it to you. QEMU is the test bed (`docs/building-xnu.md`); a board of your own
 needs the harness of `hil_tools/` and the rules of "The bench" below.
@@ -36,7 +42,7 @@ needs the harness of `hil_tools/` and the rules of "The bench" below.
 
 ## Current state in one paragraph
 
-XNU `xnu-8796.141.3` plus `patches/0001`–`0042` builds with Xcode alone, as the `BCM2712`
+XNU `xnu-8796.141.3` plus `patches/0001`–`0047` builds with Xcode alone, as the `BCM2712`
 configuration of the Raspberry Pi 5 (`scripts/build-xnu.sh`), and it **boots on a real Pi 5 to
 a root shell** since 2026-12-06 09:43: through our loader, fetched over the network from the
 PiKVM, it prints its banner, takes its timer interrupt and, since 18:46, the receive interrupt of
@@ -47,9 +53,14 @@ platform expert, mounts a FAT RAM disk as root, and its `launchd` runs four test
 for FP/SIMD (0035, its own `isb`, validated with a loader that enables nothing) and since 10:43
 it has a PRNG of its own (0036, the first patch ported from `ios-sweet` under ADR 0010),
 and 0037 and 0038 give the prelinking kit the two exports it looks for (gate B0 of ADR 0011
-passed on the host). Gate B1 is not passed: since 0040 a prelinked kext runs its module start
-under QEMU, and `AppleImage4` stops the boot on the boot nonce hash `BNCH`, which the tree of the
-IPSW does not carry (Q53, the decision of Anthony). Since 12:50 the
+passed on the host). Gate B1 stands at the node `/options`: `BNCH` of our own is written (Q53 closed at 21:22)
+and so is `/product`, but `AppleImage4` asks for the NVRAM next, which XNU will not serve
+without a bank in Apple's format. The evening took Road A instead, with Apple's closed HFS+ of
+the kernelcache prelinked alone (0043): **under QEMU, Apple's `launchd` of tvOS 16.6 is process
+1 and starts the daemons of tvOS since 23:01 (gate G1a passed)**, on a pruned copy of the
+system volume made by a plain user, with patches 0044 to 0047 (`docs/patches.md`, "Apple's
+launchd on a root of tvOS"). That boot ends on `watchdogd` exiting, and `PineBoard` and
+`backboardd` crash before drawing: nothing of it has run on the Pi 5. Since 12:50 the
 kernel has the whole memory of the board (Q37 closed: a window of `0xfd000000` from the kernel's
 base, the hole between the banks withheld by 0039, 255,606 free pages). The
 loader reads the firmware's tree alike everywhere and reports PSCI (`smc`), the four cores, the

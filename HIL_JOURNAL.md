@@ -1122,6 +1122,154 @@ by a block device of QEMU or by a RAM disk loaded at an address of its own.
 
 **The bench in the meantime:** off and neutral since 21:18:25; nothing was deployed.
 
+**The road for gate G1a, decided in this session (22:03): Road A, with Apple's HFS+ of the
+kernelcache in place of a port.** `NEXT_TASK.md` asks for the road that reaches G1a the soonest,
+and for the reason:
+
+- What Road B costs is now counted, not guessed. Its file system, APFS, declares two security
+  extensions and AppleEffaceableStorage. The first of them, `AppleImage4`, asked for six things
+  in a row this evening (`crypto-hash-method`, `mix-n-match-prevention-status`,
+  `manifest-properties`, `BNCH`, the node `/product`, the node `/options`), has at least two more
+  in its error paths (`long os version`, `previous stage manifest hash`), and the sixth made XNU
+  itself stop: a `/options` node is XNU's NVRAM service, which wants a bank in Apple's format.
+  Behind it stand `CoreTrust`, the four trust caches, patch 0018 reversed, the personalities of
+  `AppleARMPlatform` dropped, and the limit of the kit at `com.apple.kec.Libm` for the sets that
+  AMFI needs (Q51). On the Pi 5 the 6.1 GB volume does not fit the RAM of the board either.
+- What Road A cost is one kernel patch. Its file system was the largest of its ports (ios-sweet
+  0026 with a staging script); tonight the closed HFS+ of the cache mounted a root of ours, with
+  the change of 0043 and a volume made by `hdiutil` as a plain user. None of the demands above
+  is made on this road: HFS+ declares no kext but the kernel's interfaces.
+- What remains on Road A is what both roads need before launchd says anything: AMFI with
+  entitlements, a sandbox policy, the stores of Apple (AppleKeyStore, IOWatchdog), crash reports
+  with a reason, a writable root. ios-sweet wrote each for this XNU tag and this userland, under
+  MIT, with a diary of every wall (`docs/research/2026-12-06-ios-sweet-notes.md`, section 6).
+- Road B is kept, not dropped: `BNCH` and `/product` are done, the bank of NVRAM is being read,
+  and APFS on the sealed system volume of a card may be the road of G1b. Its demands are written
+  down as precisely as if it had passed (`docs/patches.md`).
+
+The first root of Apple's files was then copied: the whole system volume, 5.3 GB (1.9 GB of it
+the shared cache), into a case-sensitive HFS+ image outside the repository. A plain user copies
+it, so every file is owned by that user: the kernel wants the shared cache owned by root
+(`bsd/vm/vm_unix.c`, "The shared cache file must be owned by root"), and the daemons of Apple
+check owners and modes of their own. That is the next thing the boots will say.
+
+**A root of gigabytes under QEMU (22:08–22:18).** The whole volume does not enter the guest of
+this host: the image of 8 GiB is on disk, but the Mac has its swap almost full. A pruned copy
+does. Left out: the frameworks, whose code is in the shared cache; ten directories of data; and
+the symbol file of the cache (367 MB, for debuggers alone). `rsync -a` as a plain user into a
+case-sensitive HFS+ volume of 2.5 GiB: 2.3 GiB on the volume, 26,553 entries, the file
+`tvos-root-slim2.img` outside the repository. How it enters the guest took two tries:
+
+| Boot | Time | What carried the root | Result |
+|---|---|---|---|
+| tv1 | 22:16 | `-device loader`, as for the volume of 256 MB | QEMU refuses it: its loader reads a file in one piece the size of an `int`, and 2,621,440,000 bytes do not fit |
+| tv2 | 22:18 | the guest RAM backed by a file (`memory-backend-file`, `share=on`): the root is laid once in a sparse file of 4 GiB, which is the RAM of the guest from `0x40000000` | the boot below |
+
+A copy by the loader would also have doubled the memory of the host, the buffer of QEMU and the
+RAM of the guest. The RAM backed by a file reaches no swap.
+
+Before that, the mechanism on a small scale (22:07, `rd256.log`): a volume of 256 MB loaded by
+`-device loader` at `0x90000000` and declared in `/reserved-memory` of the device tree gives
+`fdt: withheld 1 range, 16384 pages`, `reserved ranges: 1, 16384 pages withheld`,
+`hfs: mounted DTVROOT`, and the four programs and the shell of the regression.
+
+**tv2, 22:18, kernel 0043 + HFS+, 9 s under QEMU (`logs/qemu_20261206-t3-tv2.log`).**
+
+| Line | What it says |
+|---|---|
+| `reserved ranges: 1, 160000 pages withheld` | the loader kept the 2.5 GiB of the root out of the free lists |
+| `Added memory device md0/rmd0 … for 000000009C400000` | the root is the memory device |
+| `hfs: mounted TVOS on device b(1, 0)` | Apple's HFS+ mounts a volume of 26,553 files in seconds |
+| `ignite() returned 8`, `ignition disabled` | dyld goes on without ignition |
+| `Library not loaded: /usr/lib/libSystem.B.dylib`, `Referenced from: … /sbin/launchd` | **Apple's dyld ran**: the `exec` of Apple's `launchd` passed |
+| `shared_region: … map('dyld_shared_cache_arm64'): owned by uid=501 instead of 0` | the wall: the kernel refuses the shared cache of a root copied by a plain user |
+
+The `exec` of a program with 24 entitlements (`codesign -d --entitlements` on `sbin/launchd`)
+passed the interface of 0029: nothing attaches entitlements to a signature here, and the
+interface refuses only a signature that carries some. The wall is the owner.
+
+**Patch 0044, and Apple's `launchd` speaks (tv3, 22:27, kernel 0044 + HFS+, 6 s under QEMU,
+`logs/qemu_20261206-t3-tv3.log`).** Before it maps the shared cache, the kernel asks two things
+of it (`bsd/vm/vm_unix.c`): that root owns it, and that it carries the restricted flag. A plain
+user can give it neither, and the two checks guard a chain of trust these boards do not have
+(patches 0019, 0029). On BCM2837 and BCM2712 the kernel now reports the two and goes on.
+
+| Line | What it says |
+|---|---|
+| `shared_region: 'dyld_shared_cache_arm64' is owned by uid 501, not by root: taken anyway on this board` | one line per subcache, up to `.26.dyldlinkedit`: the 27 map |
+| `com.apple.xpc.launchd\|1970-01-01 00:00:01.238606 <Notice>: hello` | **Apple's `launchd` runs on the kernel** |
+| `… <Notice>: Darwin Bootstrapper Version 7.0.0: Sun Jun 25 16:48:54 PDT 2023; root:libxpc_executables-2462.140.4~2/launchd/RELEASE_ARM64` | the program is the one of tvOS 16.6 |
+| `… <Notice>: boot-args = debug=0xc serial=1 …` | it reads what the loader was given |
+| `… <Error>: assertion failed: 99Z999: launchd + 66148 …: 0xffffffffffffffff` | the first thing it lacks (not read yet) |
+| `… (system) <Notice>: entering ondemand mode` | |
+| `skip attaching fsw to lo0 using legacy TX model`, then `Kernel data abort … far 0x28` | the wall: `SHA1Init (corecrypto_sha1.c:43)`, from `in6_nigroup (in6_ifattach.c:650)`. The kernel image carries a SHA-256 of its own (0026), and no SHA-1 |
+
+**Patch 0045, and `launchd` finishes its start (tv5, 22:38, kernel 0045 + HFS+, no panic in
+300 s, `logs/qemu_20261206-t3-tv5.log`).** The SHA-1 of the kernel image is now written for this
+project from FIPS 180-4 (`libkern/crypto/sha1.c`), checked on the host against the standard's
+vectors and 16,720 digests of CommonCrypto. No BearSSL, no new licence. The boot between tv3 and
+tv5, tv4, is the same panic as tv3: its build had failed and the old kernel was booted.
+
+| Line | What it says |
+|---|---|
+| `(system) <Notice>: created`, `(commit-boot-mode) <Notice>: Doing boot task`, `(init-with-data-volume) <Notice>: Doing boot task` | the boot tasks run, or are skipped by their own condition (`Skipping boot-task`) |
+| `launchd logging initialized. name: com.apple.xpc.launchd pid: 1` | it is process 1 |
+| `Unable to parse MRM cache`, `<Warning>: Unable to load cache` | no job cache on the volume: it reads the plists |
+| `(boot) <Notice>: Early boot complete. Continuing system boot.` | |
+| `(system) <Notice>: entering bootstrap mode` | |
+| `(system/com.apple.bootpd) <Error>: Caller specified a plist with bad ownership/permissions: path = /System/Library/LaunchDaemons/bootps.plist, caller = launchd[1]` | the wall: 636 lines, one per job of the volume. Every file is owned by the user who copied it |
+| `(system) <Notice>: exiting bootstrap mode`, `exiting ondemand mode` | no job was taken: it idles |
+
+`Unable to record system event. Result: -1 errno: 1` follows each task: the audit event is
+refused (not read). The 636 jobs are read from `/System/Library/LaunchDaemons` and
+`LaunchAgents`: PineBoard, which draws the interface, is among them.
+
+**Patch 0046, and `launchd` spawns (tv6, 22:49, kernel 0046 + HFS+, 9 s under QEMU,
+`logs/qemu_20261206-t3-tv6.log`).** A job comes only from a plist that root owns, and no account
+of root's can change the owners of the image. On BCM2837 and BCM2712 the kernel now reports every
+file of the root file system as `root:wheel` when the root directory itself is not root's; an
+image made by root keeps its owners.
+
+| Line | What it says |
+|---|---|
+| `(com.apple.BTServer.avrcp) <Error>: ThrottleInterval set to zero. You're not that important. Ignoring.` | the 636 plists are read as they are |
+| `(system) <Notice>: pending spawn, domain in on-demand-only mode: com.apple.DumpPanic` | a job waits for its client |
+| `(system/com.apple.UserEventAgent-System) <Notice>: internal event: WILL_SPAWN, code = 0`, then `service state: spawning` | the first job launches |
+| `(system/com.apple.UserEventAgent-System [3]) <Notice>: xpcproxy spawned with pid 3`, `internal event: SPAWNED, code = 0` | a program of Apple's is process 3 |
+| `(system/com.apple.PineBoard) <Notice>: This service is defined to be constantly running and is inherently inefficient.` | the service that draws the interface is loaded |
+| `panic(…): userspace panic: unexpected exec of non-platform binary: /Applications/PineBoard.app/PineBoard: com.apple.PineBoard [5]` | the wall: `launchd` stops the system when a service execs a program the kernel does not report as a platform binary |
+
+Honest reading for gate G1a: process 3 is `xpcproxy`, the launcher of Apple's services, not a
+daemon; the journal does not show `UserEventAgent` itself running. The gate is not passed yet.
+
+**Patch 0047, AMFI with entitlements (tv7, 22:55 and tv8, 23:01, `logs/qemu_20261206-t3-tv8.log`).**
+Ported from ios-sweet 0035 and 0036 (MIT): the entitlements of a signature become its
+OSEntitlements, and a policy "DarwinTV AMFI" marks every signed binary of the root as a platform
+binary. One thing differs from theirs. They register the policy from `bsd_init()`; on this kernel
+the constant data is read-only by then, and the first boot stopped on `Unexpected fault in kernel
+static region` in `mac_policy_register()`. The policy now registers in a startup function, before
+`machine_lockdown()`.
+
+| Line | What it says |
+|---|---|
+| `amfi: platform binary policy registered (0)` | the policy is in |
+| `(system/com.apple.watchdogd [28]) <Notice>: Successfully spawned watchdogd[28] because semaphore`, `service state: running` | **Apple's `launchd` starts a daemon of Apple's** |
+| `watchdogd: ERROR: failed to discover watchdog KEXT service` | and the daemon runs: it speaks, and finds no `IOWatchdog` |
+| `Successfully spawned runningboardd[5]`, `fseventsd[7]`, `configd[13]`, `logd[22]`, `notifyd[49]`, `timed[34]`, `keybagd[21]`, `lockdownd[44]`, `mediaserverd[70]` | more than 25 daemons in 37 s |
+| `Process[65] crashed: PineBoard. Too many corpses being created.`, the same for `backboardd` | the two that draw the interface are exec'd, and crash |
+| `panic(…): watchdogd[68] exited -- exit reason namespace 2 subcode 0x5` | the wall: `watchdogd` leaves for want of its kext, and the kernel panics when its watchdog daemon is gone |
+
+**Gate G1a is passed under QEMU, in session 1 of three or four.** What remains for G1c is what the
+two that draw ask of the kernel: the stores of Apple (Q61, Q62).
+
+**The recipe, put in the repository (23:11, `t3-tv9`).** Three scripts in `scripts/`, run alone and in
+order, give the same boot: `mktvosroot.sh`, `build-tvos-qemu.sh`, `boot-tvos-qemu.sh`. The boot went
+a little further than tv8 before the same panic (`watchdogd[70] exited`): `backboardd[73]`,
+`fairplayd.T2[74]` and `bluetoothd[76]` are spawned, the last pid is 77.
+
+**The bench in the meantime:** off and neutral since 21:18:25; nothing was deployed; the Pi 5 has
+not run any of this.
+
 ## Dead ends (do not retry)
 
 | Idea | Why not |

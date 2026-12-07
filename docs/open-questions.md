@@ -77,6 +77,25 @@ those of [the study](research/2026-12-06-tvos-root-two-roads.md). Gates B0 and B
 | Q57 | Are the two interrupts of the GPU where the tree puts them, SPI 250 and 249? | The first driver of the GPU; the trees were wrong for the console (Q54) | With a job that ends by interrupt: read the pending bits of INTIDs 282 and 281 at the Distributor before the handler acknowledges, and type the numbers as the console's were read |
 | Q58 | Does a device of the Pi 5 reach the RAM at its physical address through the IOMMU, or must it be mapped? | The GPU reads the surfaces that the processor wrote; a driver that assumes one answer and gets the other corrupts memory | Under Linux on the card: the IOMMU group and the domains of `v3d` (`/sys/kernel/iommu_groups`). From our kernel: the GPU reads a pattern the processor wrote and returns its checksum |
 
+## P2 — Apple's launchd and the daemons of tvOS (2026-12-06, night)
+
+Gate G1a is passed under QEMU (`docs/patches.md`, "Apple's launchd on a root of tvOS"). What the
+boot still shows, in the order in which it stops things:
+
+| ID | Question | Why it matters | How to answer |
+|---|---|---|---|
+| Q59 | How does a root of tvOS reach the Pi 5 for G1b: a RAM root, or the card? | The pruned root is 2.3 GiB on a board of 4 GiB; the loader takes a payload of 64 MiB, and the card has no driver (SDHCI) | With the figures of `docs/facts.md`: a RAM root leaves the kernel 1.4 GiB and asks the firmware to fetch 2.5 GiB over TFTP (its limit for a `ramfsfile` is to be measured, 3.4 MB/s was measured for 10 MB); the card asks for SDHCI first. Write the choice and its reason in `HIL_JOURNAL.md` before the bench is powered |
+| Q60 | Who makes the root with root's account? | Every file of the present root belongs to the user who copied it; the kernel reports them all as root's (patch 0046), so `mobile` has no file of its own, and tvOS keeps its data under `/private/var/mobile` | Build the image once with root's account on the Mac (`chown -R 0:0` in the mount, then the owners of the volume): the rule of 0046 stays unused, since the root directory is root's |
+| Q61 | What do `PineBoard` and `backboardd` crash on first? | They draw the interface of tvOS (G1c); both are exec'd and both crash from their first boot | The crash reports in the kernel (ios-sweet 0043, 0044, 0051, 0066), then their own lines. `Setup.app`, `mobileactivationd` and `PineBoard` are read, never written to: Q40 asks before any local state |
+| Q62 | The watchdog: a store of ours, or disarmed? | Every boot ends on `watchdogd[68] exited`: the kernel panics when its watchdog daemon leaves, and `watchdogd` leaves for want of the kext `IOWatchdog` | ios-sweet has both (0040 an `IOWatchdog` with no hardware behind it, 0045 a PMU as primary; and the boot-arguments `wdt=-1 wdt_test=no_user_checkin`). The board has no watchdog in the tree that we know: a store of ours must say so, as theirs does; nothing may claim a hardware watchdog (`AGENTS.md`) |
+| Q63 | What does `launchd` lack in `assertion failed: 99Z999: launchd + 66148 …: 0xffffffffffffffff`, and in `Unable to record system event. Result: -1 errno: 1`? | Neither stops the boot; the second follows each boot task, and may be the audit of the kernel refusing an event | `launchd + 66148` from the UUID of `launchd` in the shared cache (`dyld_shared_cache_arm64`), disassembled; the second by stopping the kernel on the entry points of the audit (`bsd/kern/kern_audit.c`) under QEMU and reading the error they return |
+
+Road B keeps its reserve questions above; two readings of 2026-12-06 sharpen them: by its code,
+`AppleImage4` cannot finish its start without a node `/options` that carries the NVRAM variable
+`40A0DDD2-77F8-4392-B4A3-1E7304206516:nonce-seeds`, which is where boot p7 stood; and the APFS of
+the cache has a path of its own for `rd=mdX` ("boot from ramdisk"), so Road B may not need a block
+driver under QEMU (`docs/facts.md`, the rows of the two readings).
+
 ## Answered questions
 
 Move answered items here with a one-line answer and a link to the fact row. Do not delete the
