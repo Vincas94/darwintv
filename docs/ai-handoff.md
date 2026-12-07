@@ -34,7 +34,9 @@ or delete a subcache of the dyld cache; a stub keeps the first 224 KiB of it; `.
 `.25` and `.26` must be whole; build the loader of the bench with `LOAD_ADDR=0x00080000`; to
 boot from the card, the netboot service stays uninstalled; TFTP carries 100 MB (the firmware ends
 a read 30 s after its request), and the card is read in 29.5 s for the present payload (Q66).
-The budget of gate 2 is set: six sessions, G2a being passed by the third (ADR 0012, amendment).
+The budget of G1c is six sessions, set by the author on 2026-12-07 (`PineBoard` on the HDMI
+output being the goal he names), and that of gate 2 is six sessions, G2a being passed by the
+third (ADR 0012, amendments).
 
 If you pick it up, everything below still holds, and the bench of the author does not come with
 it unless he hands it to you. QEMU is the test bed (`docs/building-xnu.md`); a board of your own

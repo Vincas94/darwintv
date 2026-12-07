@@ -7,8 +7,8 @@ de sortie ([ADR 0012](docs/decisions/0012-resume-behind-two-gates.md)). Ce promp
 plusieurs sessions ; `STATUS.md` compte les sessions dépensées sur la première porte.
 
 Mis à jour le 2026-12-07 après la deuxième session : G1a et G1b sont passées (section 2) et
-l'étape 3 est faite (section 4) : la prochaine session reprend à l'étape 4, par le pilote de la
-carte.
+l'étape 3 est faite (section 4). La troisième session ouvre l'étape 4 (G1c), dont le budget est
+de six sessions (ADR 0012, deuxième amendement).
 
 ---
 
@@ -132,7 +132,10 @@ Commence par la section 1, puis vérifie l'état de départ (section 2) au lieu 
   proposé : trois sessions** (l'ADR 0012 n'en fixe pas) : passée en deux.
 - **G1c, sur le Pi 5** : une image de l'interface d'Apple (son écran de réglages initiaux ou son
   écran d'accueil) sur la sortie HDMI, dessinée par le processeur et capturée par le banc.
-  **Budget proposé : quatre sessions** (l'ADR 0012 n'en fixe pas : à me faire confirmer).
+  **Budget : six sessions**, fixé par Anthony le 2026-12-07 (ADR 0012, deuxième amendement) ;
+  l'objectif qu'il nomme est `PineBoard` à l'écran, et une image de l'écran de réglages initiaux
+  passe la porte comme le dit le critère. S'il n'y a rien de l'interface d'Apple sur la capture à
+  la fin de la sixième session, arrête-toi là, banc neutre et état écrit.
   Ce que G1b a appris pour elle : `backboardd` et `PineBoard` lient douze sous-caches, le cache
   entier (1,59 Gio) ; la racine de G1c ne peut donc pas venir dans le ramdisk (616 Mio au plus,
   et leur lecture dure déjà 29,5 s). Il faut le pilote de la carte (SDHCI) et la racine sur `p2`.
@@ -181,8 +184,8 @@ matériel exact. Deux questions restent ouvertes sur la voie prise (Q65, Q66), a
 G1c. Les CPU secondaires (0044) viennent quand quelque chose les réclame, ou quand G1c est trop
 lente.
 
-**4. L'écran dessiné par le processeur (G1c) — c'est ici que la prochaine session reprend,** par
-le stockage de l'étape 3. `IOSurface` et `IOMobileFramebuffer` en rendu
+**4. L'écran dessiné par le processeur (G1c) — en cours depuis la troisième session (2026-12-07,
+08:30), par le stockage de l'étape 3.** `IOSurface` et `IOMobileFramebuffer` en rendu
 logiciel (ios-sweet 0046, MIT), la taille de l'écran et l'identité `AppleTV5,3` dans l'ADT, la
 recopie dans le framebuffer du chargeur (il est vivant sur HDMI, `docs/facts.md`), les réglages de
 `launchd`, puis `backboardd` et `PineBoard`. **Règle, ici plus qu'ailleurs : pas de contournement

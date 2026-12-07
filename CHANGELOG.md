@@ -44,6 +44,8 @@ Branch `hil/pi5-bringup`, 2026-12-06 and 2026-12-07:
   (`unregistered type 8`). Three routes left (Q59, Q64). Eight boots were spent on one
   configuration, a script having pushed each trial under its own name.
 - The budget of gate 2: six sessions, G2a being passed by the third (ADR 0012, amendment).
+- The budget of gate G1c: six sessions, set by the author on 2026-12-07 (ADR 0012, second
+  amendment).
 
 - **Gate G1a passed under QEMU (2026-12-06, 23:01): Apple's `launchd` of tvOS 16.6 is process 1
   and starts the daemons of tvOS** — `Successfully spawned watchdogd[28]`,

@@ -23,8 +23,9 @@ root of tvOS pruned to 616 MiB, and `launchd` runs its daemons (`HIL_JOURNAL.md`
 that draw, whose images are not in that root; a driver of the card for a root that keeps the whole
 cache (Q59, closed, says why). **Budget of gate G2b: six sessions, G2a being passed by the
 third** (set on 2026-12-07, G1a having taken one session: gate 2 has no recipe for this GPU, and
-asks for a driver, a port of Mesa, a Metal device and the drawing of CoreAnimation). G1c carries
-no budget in ADR 0012; `NEXT_TASK.md` proposes four sessions, for the author to confirm.
+asks for a driver, a port of Mesa, a Metal device and the drawing of CoreAnimation). **Budget of gate G1c: six
+sessions**, set by the author on 2026-12-07 (ADR 0012, second amendment), `PineBoard` on the
+HDMI output being the goal he names.
 
 **Test target (HIL bench, branch `hil/pi5-bringup`):** Raspberry Pi 5 Model B, 4 GB, board
 revision `c04171` (rev 1.1, Sony UK), bootloader `086b83e3`, FT232R adapter on the PiKVM's

@@ -80,6 +80,14 @@ through Mesa by the end of the third session, the work stops there with the stat
 G1b and G1c carry no budget in this record; the session of 2026-12-06 proposes three and four
 in `NEXT_TASK.md`, for the author to confirm or change.
 
+## Second amendment (2026-12-07, 08:30)
+
+G1b was passed in two sessions. The author sets the budget of G1c at **six sessions**: what he
+names is `PineBoard` on the HDMI output of the Pi 5, drawn by the processor; a frame of the
+setup screen still passes the gate, as the criterion says. If nothing of Apple's interface is on
+the capture at the end of the sixth session, the work stops there with the state written. The
+budget of G1c does not change that of gate 2.
+
 ## Alternatives considered
 
 - **Stay closed:** rejected by the author after the study.
