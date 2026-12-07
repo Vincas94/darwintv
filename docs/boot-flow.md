@@ -6,7 +6,8 @@
 BCM2712 boot ROM
   └─ SPI EEPROM bootloader (rpi-eeprom)
       ├─ reads config.txt from the FAT boot partition
-      ├─ loads kernel8.img / kernel_2712.img at 0x200000
+      ├─ loads kernel8.img / kernel_2712.img at 0x200000, then relocates it to 0x80000
+      ├─ loads the ramdisk of `ramfsfile` into the lower bank, and says where in `/chosen`
       ├─ loads the DTB and passes its address in x0
       └─ TF-A BL31 armstub runs at EL3, drops to EL2
           └─ DarwinTV bootloader (EL2)
@@ -68,6 +69,7 @@ Apple TV's `DeviceTree.j42dap.im4p` so `MobileGestalt` and `PineBoard` see the r
 | ADT | after the kernel |
 | `boot_args` | after the ADT |
 | Kernel RAM window | `0x03000000` … min(RAM, 4 GB) |
+| Ramdisk of the firmware (`ramfsfile`) | where `ramfsaddr` says, in the lower bank only (`0x08000000` by default; at `ramfsaddr=0x40000000` the firmware refuses it). The root image, when there is one, follows the payload at the next multiple of 16 KiB: `/chosen/memory-map/RAMDisk`, withheld through `/chosen/reserved-ranges` |
 
 The BCM2712 `soc` block at `0x10_7c000000` is about 65.9 GiB, well above the 16 GiB maximum RAM
 (the 16 GiB end is `0x4_0000_0000`). It is not a RAM conflict. The first boot caps the kernel
@@ -79,6 +81,12 @@ marked `C` in `docs/facts.md`.
 
 The Pi 5 firmware's documented 64-bit load address is `0x200000`. The loader must end before
 `0x03000000`, where the XNU kernel image begins. The linker script asserts this.
+
+On the bench, the firmware of the EEPROM loads the image at `0x200000` and relocates it to
+`0x80000` (`Kernel relocated to 0x80000`), so the image of the bench is linked for `0x80000`:
+`make -C bootloader BOARD=pi5 LOAD_ADDR=0x00080000 BUILD_NAME=pi5-0x80000`. One linked for
+`0x200000` stops on `DarwinTV: wrong load address; update EEPROM` (`docs/facts.md`, "Where the
+firmware of the bench runs the loader").
 
 
 ## Secondary cores

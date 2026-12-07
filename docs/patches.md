@@ -720,6 +720,18 @@ What the series says of itself:
   `__DATA_CONST`).
 - Nothing of this ran on the Pi 5.
 
+### On the board: the root does not fit (2026-12-07, after midnight)
+
+The loader takes a root behind the payload, in the ramdisk the firmware loads (`5a7efb8`,
+`6c48e03`): it names what follows the payload as `/chosen/memory-map/RAMDisk`, withholds it,
+and copies nothing. Under QEMU, with the RAM of the guest backed by a file, that root boots
+tvOS (`logs/qemu_20261207-g1b-q2.log`). On the board the loader reads the region the firmware
+declares (`initrd: 0x0000000008000000+0x0000000000100000`), but the firmware keeps its ramdisk
+in the lower bank, where about 948 MiB are free, and the cache of dyld of the root is 1.59 GiB
+that dyld refuses to open with any subcache missing or cut. So G1b is not passed. What was
+measured, and the three routes left, are in `docs/facts.md` ("The root of tvOS on the board")
+and in `docs/open-questions.md` (Q59, Q64).
+
 ## Planned series (the numbers are those of the plan)
 
 A row takes the next free number of the applied series on the day it lands: 0043 was this row's
@@ -733,7 +745,7 @@ number and landed as the mockfs patch above. The numbers below are names for the
 | 0046 | Apple's user-side libpthread | 0022 | Threads were exercised through the kernel's ABI alone; Apple's libpthread needs headers the public SDK lacks | ios-sweet 0019  |
 | 0047 | a writable root | 0034 | The RAM-disk root is read-only and FAT gives every file one mode | ios-sweet 0029 (unsealed root), 0031 (`rootrw=1`), 0052 (atomic renames) |
 | 0048 | entropy from the board | 0036 | A PRNG fed by the board, in place of the seed the loader builds | xnu-on-pi `b80a4ff`, read: the RNG200 protocol, an `entropy-source` node and the kernel reader |
-| 0049 | SDHCI | 0041 | microSD block device; no QEMU model, hardware only | Inokinoki 0038 (`bcm2837_sd.c`: the controller of the Pi 3 and 4, not the Pi 5's)  |
+| 0049 | SDHCI | 0041 | microSD block device; no QEMU model, hardware only. Since 2026-12-07 the route of G1c in every case, and of G1b if the compressed root of Q64 does not work: the root of tvOS does not fit the ramdisk of the firmware (Q59) | Inokinoki 0038 (`bcm2837_sd.c`: the controller of the Pi 3 and 4, not the Pi 5's)  |
 | 0050 | HFS+ | 0049 | tvOS root mount; `bsd/hfs` is not in the published tree. **Landed otherwise on 2026-12-06:** Apple's HFS+ of the kernelcache, prelinked by the kit with no kext but the kernel interfaces, mounts a volume of ours as the root under QEMU, and 0043 lets `vfs_mountroot()` reach it ("The HFS+ of the cache on a root of ours"). What remains of the row is a block device and a root of tvOS for the board; a pruned copy of the system volume is the root under QEMU ("Apple's launchd on a root of tvOS") | ios-sweet 0026; Inokinoki 0035 (both read; neither ported) |
 | 0051 | launchd and the shared cache | 0034, 0036, 0050, 0054, 0055 | Apple's userland from a tvOS IPSW, on the HFS+ root of 0047, with the entitlements of 0051 and the policy of 0052 first. **Landed on 2026-12-06 as patches 0044 to 0047:** Apple's `launchd` is process 1 under QEMU and starts the daemons of tvOS (gate G1a). What remains is what the daemons ask of the kernel: 0054 to 0056 below | ios-sweet 0029, 0031, 0052 for the root; 0059 and 0061 for the identity and the display size |
 | 0052 | Display | 0051 | `MiniIOSurface`, `MiniIOMobileFramebuffer` (adapted) | ios-sweet 0046, 0056; Inokinoki 0047 to 0049  |
