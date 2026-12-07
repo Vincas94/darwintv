@@ -149,6 +149,41 @@ def test_console_names_its_interrupt_in_the_cells_of_its_machine(
     assert 0 < board.uart_spi < 987  # the controller numbers it 32 + this, below 1019
 
 
+# The SD Host Controller of the microSD slot of the Pi 5: its host registers, then
+# the cfg block of the SoC (docs/facts.md, "microSD controller").
+SDIO1 = [(0x1000FFF000, 0x260), (0x1000FFF400, 0x200)]
+
+
+def test_pi5_tree_names_the_controller_of_the_card() -> None:
+    """The driver of the card (patch 0050) finds the controller by what it is
+    compatible with and takes the addresses of its two regions from the tree."""
+    _, children = parse_tree(pi5_adt())
+    _arm_io_props, arm_io = children["arm-io"]
+
+    sdio1_props, _sdio1_children = arm_io["sdio1"]
+    assert sdio1_props["compatible"] == b"brcm,bcm2712-sdhci\0"
+
+    # The controller is below the window: its offsets from the base of the window are
+    # negative, and the kernel adds two 64-bit words.
+    (window,) = struct.unpack("<Q", sdio1_props["reg"][0:8])
+    assert window == (SDIO1[0][0] - PI5.soc_base) % (1 << 64)
+    assert [(offset + PI5.soc_base) % (1 << 64) for offset, _size in pairs(sdio1_props["reg"])] == [
+        address for address, _size in SDIO1
+    ]
+    assert [size for _offset, size in pairs(sdio1_props["reg"])] == [0x260, 0x200]
+    gic_props, _gic_children = arm_io["gic"]
+    assert sdio1_props["interrupt-parent"] == gic_props["AAPL,phandle"]
+    # What the firmware's tree says: a shared interrupt, number 273, high level (4).
+    assert struct.unpack("<3I", sdio1_props["interrupts"]) == (0, 273, 4)
+
+
+def test_virt_tree_names_no_controller_of_the_card() -> None:
+    """QEMU models no SDHCI controller: with no node, the kernel asks the next host."""
+    _, children = parse_tree(virt_adt())
+    _arm_io_props, arm_io = children["arm-io"]
+    assert "sdio1" not in arm_io
+
+
 @pytest.mark.parametrize(("build", "board", "uart", "gic"), CONSOLES, ids=["pi5", "virt"])
 def test_xnu_finds_what_it_panics_without(
     build: Callable[[], bytes], board: Board, uart: int, gic: list[tuple[int, int]]

@@ -101,6 +101,16 @@ class Board:
     device tree of the machine numbers it: the controller takes it as 32 plus
     that number (``pexpert/arm/pe_gicv2.c``, patch 0041).  With it the console
     reads the UART by interrupt; without it the kernel polls.
+
+    ``sdio1_reg`` names the SD Host Controller behind the microSD slot
+    (``sdio1`` in the firmware's tree), on a machine whose tree has one: the
+    offset and the size of its host registers, then of the ``cfg`` block of
+    the SoC, both from ``soc_base``, as 64-bit words: the controller is
+    below the window, so the offsets are negative, and the kernel adds the
+    two words as it adds the console's.  ``sdio1_spi`` is its shared
+    peripheral interrupt.  The driver of the card reads the node at run time and does
+    not depend on the number (bsd/dev/dtv_sdhci_bcm2712.c, patch 0050):
+    with no node, or with a number that is not the board's, it polls.
     """
 
     compatible: str
@@ -112,6 +122,8 @@ class Board:
     gic_compatible: str
     timebase_hz: int
     uart_spi: int
+    sdio1_reg: tuple[tuple[int, int], tuple[int, int]] | None = None
+    sdio1_spi: int = 0
 
 
 # Raspberry Pi 5 (BCM2712); addresses: docs/hardware/pi5.md.
@@ -136,6 +148,19 @@ PI5 = Board(
     # arrive, its pending state gone when the UART masks its interrupt, and nothing
     # at 121 (docs/facts.md, "The interrupt of the console UART on the board").
     uart_spi=120,
+    # The firmware's tree: `mmc@fff000`, `interrupts = <0 273 4>`, whose second
+    # region is `cfg` (docs/facts.md, "microSD controller").  273 is what the trees
+    # say.  For the console the trees say one more than the board answers
+    # (uart_spi above, docs/open-questions.md, Q54): the first boot from the card
+    # reads the line of the driver on the UART to learn whether it is the same here.
+    # Below the window of the console: the controller is at 0x10_00fff000 and the
+    # base of the window at 0x10_7c000000 (docs/hardware/pi5.md).  The offsets are
+    # -0x7b001000 and -0x7b000c00, written as the 64-bit words they are.
+    sdio1_reg=(
+        ((-0x7B001000) % (1 << 64), 0x260),
+        ((-0x7B000C00) % (1 << 64), 0x200),
+    ),
+    sdio1_spi=273,
 )
 
 # QEMU ``-M virt,gic-version=2`` (scripts/run-qemu.sh, BOARD=qemu-virt-dtb), from
@@ -409,6 +434,16 @@ def build_adt(
     timer.prop("compatible", "arm,armv8-timer")
     timer.prop("interrupt-parent", u32(2))
     timer.prop("interrupts", u32(1) + u32(TIMER_VIRTUAL_PPI) + u32(0xF08))
+
+    # The SD Host Controller of the microSD slot, on a machine whose tree has one.
+    # Its "reg" is two pairs, as the console's is one; its interrupt is in the cells
+    # of the GIC: a shared interrupt, active at the high level.
+    if board.sdio1_reg is not None:
+        sdio1 = arm_io.child("sdio1")
+        sdio1.prop("compatible", "brcm,bcm2712-sdhci")
+        sdio1.prop("reg", b"".join(u64(word) for reg in board.sdio1_reg for word in reg))
+        sdio1.prop("interrupt-parent", u32(2))
+        sdio1.prop("interrupts", u32(0) + u32(board.sdio1_spi) + u32(4))
 
     defaults = root.child("defaults")
     defaults.prop("serial-device", u32(1))
