@@ -1730,6 +1730,20 @@ capture (its output path was under a directory that did not exist): no power-on,
 at 14:41:39. The bench was left neutral at 14:47: service `inactive`, `not-found`; TFTP root
 empty; plug off.
 
+*Under QEMU, the bench staying neutral, 14:50 to 15:40 (the main session).* Two boots of the
+interface root on a RAM disk that userland can write to, with the sampler of 0060. Without any
+identity in the tree (`logs/qemu_20261207-s3d-d9-long.log`, 882 s): `migrationpluginwrapper` runs
+from +1:05, exits with 0 at +6:49, is respawned at once and still runs at +14:39; `PineBoard` in
+`checkInAndWaitForDataMigration:completionBlock:` from +6:30; the frame black. With
+`/chosen/unique-chip-id` and `chip-id` in the tree of the guest, an experiment not committed
+(`-d10-uuid.log`, 1,200 s): the same, the plugin leaving at +6:32; no `ByHost` directory in
+twenty minutes. **The guest says why in its own files:** its root read back from the RAM file holds
+three stack reports of `datamigrator`, and their `reason` is quoted in `docs/facts.md` ("Why the
+data migration does not end"): the migration of an erase install fails at
+`com.apple.securityd.KeychainMigrator`, which answers NO from `-performMigration:`. The kernel
+has no key store (`AppleKeyStore`): the stand-in of ios-sweet (0038, MIT) is being ported as
+patch 0062 by a sub-agent, in the second checkout, with the test under QEMU.
+
 ## Dead ends (do not retry)
 
 | Idea | Why not |
@@ -1791,6 +1805,10 @@ empty; plug off.
 | `log() { date '+%T' "$*"; }` in a script of the session | `date` reads the message as a time to set ("illegal time format") and prints nothing: the log lines of the copy of the root were lost (08:59). `echo "$(date '+%T') $*"` |
 | `pgrep -f <script>` to wait for a script of the session | The pattern matches the shell that runs the wait itself: it never ends (09:05). `pgrep -x`, or a file the script writes at its end |
 | Number a patch before the series of the other worker is known (2026-12-07) | Two patches took 0051, the rate of the driver and `IOSurface`; the rate is 0061. The main session numbers what it integrates |
+| `dd` to read the root out of the file that backs the RAM of a guest (2026-12-07, 15:25) | It returns other bytes than the file holds at that offset (`bs=4096 skip=336384`: a catalog node where the volume header is), and `hdiutil` mounts nothing. Read the slice with `os.pread` |
+| Name a process for the sampler of 0060 by the name `launchd` prints | `dtvsample` is compared with the name of the kernel, 16 characters at most: `com.apple.datamigrator` is `com.apple.datami`, `com.apple.migrationpluginwrapper` is `com.apple.migrat`. Nothing is sampled, and nothing says so |
+| Give `hdiutil attach` a live copy of a root | It fails with "no mountable file system" when the copy came from `dd` (above). A copy read with `pread` mounts, and macOS replays its journal on it |
+| Find the files a guest wrote with `-newermt '1970-01-01'` | The clock of the guest starts at midnight UTC and the Mac is four hours behind Atlantic time: the bound excludes them. `-newermt '1969-12-31'` |
 
 ## Open questions raised on the bench
 
