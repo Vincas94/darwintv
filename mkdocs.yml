@@ -77,6 +77,7 @@ nav:
       - xnu-on-pi on the Pi 5 (2026-12-06): research/2026-12-06-xnu-on-pi-pi5-notes.md
       - HakiOS, UniXNU and the Pi 4 ports (2026-12-06): research/2026-12-06-hakios-unixnu-notes.md
       - The root for tvOS, two roads (2026-12-06): research/2026-12-06-tvos-root-two-roads.md
+      - The GPU of the Pi 5 through Mesa (2026-12-06): research/2026-12-06-gpu-through-mesa.md
   - Decisions:
       - Index: decisions/README.md
       - "0001 — Fresh repository": decisions/0001-fresh-repo.md
@@ -90,4 +91,5 @@ nav:
       - "0009 — BCM2712 backport": decisions/0009-bcm2712-backport.md
       - "0010 — Port from the ecosystem": decisions/0010-port-from-the-ecosystem.md
       - "0011 — The root for tvOS: two roads": decisions/0011-the-root-for-tvos-two-roads.md
+      - "0012 — Resuming behind two exit gates": decisions/0012-resume-behind-two-gates.md
   - Contributing: contributing.md

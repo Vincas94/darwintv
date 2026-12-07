@@ -1,6 +1,6 @@
 # Roadmap
 
-Status as of 2026-12-05, branch `hil/pi5-bringup`. A milestone is done only when its exit
+Status as of 2026-12-06, branch `hil/pi5-bringup`. A milestone is done only when its exit
 criterion is reproducible by someone else.
 
 | Milestone | Status | Exit criterion | Main work |
@@ -13,13 +13,27 @@ criterion is reproducible by someone else.
 | **M5 — PineBoard** | planned | tvOS home screen drawn at 1080p | IOSurface, IOMobileFramebuffer, HID, identity |
 | **M6 — Long tail** | planned | usable input/network/GPU | RP1/PCIe, USB, BT, V3D |
 
+## Exit gates ([ADR 0012](docs/decisions/0012-resume-behind-two-gates.md))
+
+The work was closed and published on 2026-12-06 and resumed the same evening behind two gates.
+A gate that is not passed within its budget stops the work.
+
+| Gate | Criterion | Where | Budget |
+|---|---|---|---|
+| G1a | Apple's `launchd` is process 1 and starts one of Apple's daemons | QEMU | three or four sessions |
+| G1b | the same | the Pi 5 | |
+| G1c | a frame of Apple's interface on HDMI, drawn by the processor | the Pi 5 | |
+| G2a | a program of ours clears the screen through Mesa | the Pi 5 | set when G1a passes |
+| G2b | CoreAnimation draws through a Metal device of ours over Mesa | the Pi 5 | set when G1a passes |
+
 ## Deliberately deferred
 
 - SMP (`cpus=1` first; PSCI + GIC SGIs later).
 - High memory above 4 GB (the first boot caps the kernel window below the BCM2712
   peripheral hole).
 - RP1 (USB, Ethernet, 40-pin GPIO).
-- GPU acceleration (CPU rendering first).
+- GPU acceleration after gate 1, through Mesa
+  ([the study](docs/research/2026-12-06-gpu-through-mesa.md)).
 
 ## Non-goals
 

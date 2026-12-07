@@ -24,6 +24,8 @@ at offset X is at CPU `0x10_00000000 + X`: the `ranges` of that node is
 | Wi-Fi `sdio2` | `0x10_01100000` | SDHCI, IRQ SPI 274 |
 | Bluetooth `uarta` | `0x10_7d50c000` | `brcm,bcm7271-uart`, IRQ SPI 276 |
 | Firmware mailbox | `0x10_7c013880` | property tags / framebuffer |
+| **GPU (VideoCore VII, V3D 7.1)** | **`hub` `0x10_02000000`** (0x4000), `core0` `0x10_02008000` (0x6000), `sms` `0x10_02030800` (0x700) | `gpu@1002000000`, `brcm,2712-v3d`; IRQs SPI 250 and 249, level; power domain and reset in the PM block `0x10_7d200000`; clock from the firmware (`firmware_clocks` 5, over the mailbox), so nothing is known of it without `start4.elf` (Q56); read on the board before a driver trusts it (`docs/research/2026-12-06-gpu-through-mesa.md`) |
+| IOMMU | `0x10_00000510` | 0x80; `brcm,bcm2712-iommu`; aperture of 4 GiB (Q58) |
 | HDMI0 | `0x10_7c701400` | first of nine `hdmi@7ef00700` ranges; firmware framebuffer is simpler |
 | HDMI1 | `0x10_7c706400` | first of nine `hdmi@7ef05700` ranges |
 | Bootloader framebuffer | the end of the first RAM bank: `0x3f400000` over the network at 32 bpp, `0x3f800000` from the card and over the network at 16 bpp | 1920×1080; set by the EEPROM bootloader, which alone runs (no `start4.elf`), and live on HDMI after the handoff (2026-12-06); in no node of the device tree, stated in the log of the bootloader (`/chosen/log`), which the loader reads for `boot_args.Video` (`docs/facts.md`, "The framebuffer the bootloader sets", "The log of the bootloader") |

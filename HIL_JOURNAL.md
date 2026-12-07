@@ -22,7 +22,8 @@ board for the first time (2026-12-06 04:46, after the EEPROM change and the netw
 The PiKVM keeps UTC: its file times and logs are four hours ahead of the Atlantic times of
 this journal.
 
-**End of the work:** closed for its author on 2026-12-06, evening, and published (`NEXT_TASK.md`).
+**State of the work:** closed and published on 2026-12-06, evening, then resumed behind two exit
+gates ([ADR 0012](docs/decisions/0012-resume-behind-two-gates.md)); no boot since.
 The board has been off since 18:47:29, the TFTP root empty, the DHCP and TFTP service
 uninstalled, the EEPROM untouched.
 

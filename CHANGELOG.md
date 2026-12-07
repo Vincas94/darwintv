@@ -11,9 +11,14 @@ Branch `hil/pi5-bringup`, 2026-12-06:
 
 ### Added
 
-- The branch is published and the work is closed for its author (2026-12-06): the fork
-  `elkir0/darwintv`, the pull request `Vincas94/darwintv#13`, and a note to each project this one
-  read (`NEXT_TASK.md`).
+- The branch was published on 2026-12-06: the fork `elkir0/darwintv`, the pull request
+  `Vincas94/darwintv#13`, and a note to each project this one read.
+- A study of the GPU of the Pi 5 through Mesa (`docs/research/2026-12-06-gpu-through-mesa.md`):
+  what HakiOS, UniXNU and `metal2vulkan` built, with sizes and licences; what Mesa and Linux have
+  for this GPU; the node of the GPU in the firmware tree; what nobody has.
+- ADR 0012: the work resumes behind two exit gates, gate 1 Apple's userland drawn by the
+  processor, gate 2 the GPU through Mesa. A local `BNCH` is accepted (Q53 decided); Q56 to Q58
+  opened; the rows of the GPU and of the IOMMU in `docs/facts.md` and `docs/hardware/pi5.md`.
 - XNU 0041, the entry of the IRQ gives each shared peripheral interrupt of the GIC to the handler
   installed for its ID (`pe_gicv2_configure()`, `pe_gicv2_install()`, `pe_gicv2_enable()`,
   `pexpert/pexpert/arm/gicv2.h`; `GICD_IGROUPR` is never written for an SPI), and 0042, the
@@ -120,6 +125,9 @@ Branch `hil/pi5-bringup`, 2026-12-06:
 - `hil_tools/hil.env.example`, the inventory of the bench and the journal no longer name the LAN,
   the plug, the MAC addresses or the serial numbers of the author's bench: documentation
   addresses and placeholders stand in.
+- `NEXT_TASK.md` is the mission of task 3, in French again: the two gates, their budgets, the
+  bench rules and the method. `STATUS.md`, `docs/ai-handoff.md`, `ROADMAP.md` and
+  `HIL_JOURNAL.md` follow the resumption; `STATUS.md` counts the sessions spent on gate G1a.
 - `STATUS.md` and `docs/ai-handoff.md` describe the bench after the night: the EEPROM tries the
   network first, the loader runs at `0x80000`, the NAS OS boots again when nothing is served.
 - `docs/patches.md`: the fourth step is applied and the board series is planned from `0035`,

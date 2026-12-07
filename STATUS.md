@@ -3,11 +3,13 @@
 **Snapshot:** 2026-12-06 · **Phase:** pre-alpha · **XNU on a Pi 5:** a root shell on the serial
 console (2026-12-06, 09:43 Atlantic time).
 
-**State of the work:** closed for its author on 2026-12-06, and published the same evening. The
-branch is public as [`elkir0/darwintv`](https://github.com/elkir0/darwintv), proposed upstream
-as [`Vincas94/darwintv#13`](https://github.com/Vincas94/darwintv/pull/13), and notes were left to
-the projects this one read (`NEXT_TASK.md`). Nobody is
-working on the branch; everything below describes it as it stopped.
+**State of the work:** closed and published on 2026-12-06, then resumed the same evening behind
+two exit gates (ADR 0012 (`docs/decisions/0012-resume-behind-two-gates.md`)). The fork
+[`elkir0/darwintv`](https://github.com/elkir0/darwintv) and the pull request
+[`Vincas94/darwintv#13`](https://github.com/Vincas94/darwintv/pull/13) show the branch as it was
+published, at `f6bd7b0`; the new work stays on the author's Forgejo until he asks for more. The
+mission of a session is `NEXT_TASK.md`. **Budget of gate G1a:** 0 of three or four sessions spent
+(2026-12-06).
 
 **Test target (HIL bench, branch `hil/pi5-bringup`):** Raspberry Pi 5 Model B, 4 GB, board
 revision `c04171` (rev 1.1, Sony UK), bootloader `086b83e3`, FT232R adapter on the PiKVM's
@@ -60,6 +62,9 @@ from what is assumed, and lists what is blocked on hardware.
   layout is not the one XNU paints), no HID, no RP1 driver (the firmware leaves the PCIe link
   down: Q23).
 - No tvOS root image; `PineBoard` has never run.
+- No driver of the GPU. The road is measured in the study of 2026-12-06
+  (`docs/research/2026-12-06-gpu-through-mesa.md`): Mesa knows this GPU,
+  a Metal device for Darwin 16 exists elsewhere, and the driver of the kernel is to be written.
 
 ## The bench
 
@@ -84,9 +89,12 @@ What the night settled, and what stays:
    +141.7 s); the service is uninstalled at the end of a run, and the Pi 5 is left off from the
    plug.
 
-## Immediate task queue
+## Task queue
 
-Nobody is working on it: these are the next steps for whoever continues.
+The order is ADR 0012 (`docs/decisions/0012-resume-behind-two-gates.md`): gate G1a first (a local
+`BNCH`, then Apple's `launchd` under QEMU), then G1b and G1c on the board (storage, then a frame
+of Apple's interface drawn by the processor), then the GPU through Mesa. The list below is what
+those gates draw on.
 
 1. **The loader and the serial input, before the kernel series:** the `ram end` of the loader,
    which runs over a reservation of the firmware (Q39); what the loader reads of the firmware

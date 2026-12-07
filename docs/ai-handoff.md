@@ -3,18 +3,22 @@
 You are an AI agent picking up DarwinTV. This page tells you how to continue without guessing or
 breaking the project.
 
-## The work is closed (2026-12-06, evening)
+## The work resumed behind two gates (2026-12-06, evening)
 
-The author stopped here: without a driver for the GPU, the result is a proof of concept rather
-than a system to use, and XNU has none for the GPU of the Pi 5. The branch is public as it
-stopped: the fork [`elkir0/darwintv`](https://github.com/elkir0/darwintv), the pull request
-[`Vincas94/darwintv#13`](https://github.com/Vincas94/darwintv/pull/13), and four notes to the
-projects this one read (`NEXT_TASK.md`). Nobody is working on the branch.
+The author closed the work on 2026-12-06, had it published (the fork `elkir0/darwintv` and the
+pull request `Vincas94/darwintv#13`, at `f6bd7b0`), and resumed it the same evening after
+[the study of the GPU](research/2026-12-06-gpu-through-mesa.md):
+[ADR 0012](decisions/0012-resume-behind-two-gates.md). The order is gate 1 (Apple's `launchd`
+under QEMU within three or four sessions, then on the board, then a frame of Apple's interface
+drawn by the processor), then gate 2 (the GPU through Mesa). A gate that is not passed within its
+budget stops the work. A local `BNCH` is accepted; an activation bypass is not (Q40 stays a
+question to ask the author). The new work stays on the author's Forgejo: nothing goes to the
+public fork or to another repository without his go. `STATUS.md` counts the sessions spent on
+G1a, and `NEXT_TASK.md` is the mission of a session.
 
 If you pick it up, everything below still holds, and the bench of the author does not come with
-it. QEMU is the test bed (`docs/building-xnu.md`); a board of your own needs the harness of
-`hil_tools/` and the rules of "The bench" below. The first steps are the task queue of
-`STATUS.md`; the decision on `BNCH` (Q53) is the first of them.
+it unless he hands it to you. QEMU is the test bed (`docs/building-xnu.md`); a board of your own
+needs the harness of `hil_tools/` and the rules of "The bench" below.
 
 ## Read in this order
 
