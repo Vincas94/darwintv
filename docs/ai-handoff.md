@@ -42,7 +42,7 @@ needs the harness of `hil_tools/` and the rules of "The bench" below.
 
 ## Current state in one paragraph
 
-XNU `xnu-8796.141.3` plus `patches/0001`–`0047` builds with Xcode alone, as the `BCM2712`
+XNU `xnu-8796.141.3` plus `patches/0001`–`0048` builds with Xcode alone, as the `BCM2712`
 configuration of the Raspberry Pi 5 (`scripts/build-xnu.sh`), and it **boots on a real Pi 5 to
 a root shell** since 2026-12-06 09:43: through our loader, fetched over the network from the
 PiKVM, it prints its banner, takes its timer interrupt and, since 18:46, the receive interrupt of
@@ -59,8 +59,10 @@ without a bank in Apple's format. The evening took Road A instead, with Apple's 
 the kernelcache prelinked alone (0043): **under QEMU, Apple's `launchd` of tvOS 16.6 is process
 1 and starts the daemons of tvOS since 23:01 (gate G1a passed)**, on a pruned copy of the
 system volume made by a plain user, with patches 0044 to 0047 (`docs/patches.md`, "Apple's
-launchd on a root of tvOS"). That boot ends on `watchdogd` exiting, and `PineBoard` and
-`backboardd` crash before drawing: nothing of it has run on the Pi 5. Since 12:50 the
+launchd on a root of tvOS"). With the key `_PanicOnCrash` of the jobs renamed
+(`tools/tvosroot/nopanic.py`) and the sandbox policy of 0048, that boot runs for five minutes:
+49 daemons spawned, `PineBoard` and `backboardd` starting and leaving. Nothing of it has run
+on the Pi 5. Since 12:50 the
 kernel has the whole memory of the board (Q37 closed: a window of `0xfd000000` from the kernel's
 base, the hole between the banks withheld by 0039, 255,606 free pages). The
 loader reads the firmware's tree alike everywhere and reports PSCI (`smc`), the four cores, the

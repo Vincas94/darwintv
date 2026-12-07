@@ -23,9 +23,11 @@ The PiKVM keeps UTC: its file times and logs are four hours ahead of the Atlanti
 this journal.
 
 **State of the work:** closed and published on 2026-12-06, evening, then resumed behind two exit
-gates ([ADR 0012](docs/decisions/0012-resume-behind-two-gates.md)); no boot since.
-The board has been off since 18:47:29, the TFTP root empty, the DHCP and TFTP service
-uninstalled, the EEPROM untouched.
+gates ([ADR 0012](docs/decisions/0012-resume-behind-two-gates.md)). In the first session of task 3
+(2026-12-06, 21:13 to 23:40), gate G1a was passed under QEMU: Apple's `launchd` of tvOS 16.6 is
+process 1 on our kernel and starts the daemons of tvOS (`docs/patches.md`, "Apple's launchd on a
+root of tvOS"). The board has not been powered since 21:18:25: the TFTP root is empty, the DHCP
+and TFTP service uninstalled, the EEPROM untouched.
 
 ## State of the DUT
 
@@ -33,8 +35,8 @@ uninstalled, the EEPROM untouched.
 |---|---|---|
 | EEPROM bootloader | `086b83e3`, 2026/05/26 16:01:25, `BUILD_TIMESTAMP=1779807685`; never to be updated (`rpi-eeprom-update` would flash a newer release) | factory/previous owner |
 | EEPROM config | `BOOT_UART=1`, `POWER_OFF_ON_HALT=0`, `BOOT_ORDER=0xf12` (upper slot; the lower one keeps `0xf461`): network first, then the SD card | 2026-12-05 23:33, the one EEPROM write |
-| SD card | the DarwinTV card (16 GB: FAT32 `BOOT` with the loader at `0x80000` and a known-good payload, empty HFS+ `TVOS`), put in the board by Anthony on 2026-12-06; the NAS card (NasPi) is out of the board | 2026-12-06 |
-| Power | off since 18:47:29, by the plug, `hil-power off --wait-sd 0` | 2026-12-06 |
+| SD card | the DarwinTV card (16 GB: FAT32 `BOOT` with the loader at `0x80000` and a payload of its own, empty HFS+ `TVOS`), put in the board by Anthony on 2026-12-06; the NAS card (NasPi) is out of the board. **That payload is stale:** it is the kernel of 03:47, before the fix of Q36, and it panics on the board (21:15). It can be replaced only with the card in the reader of the Mac | 2026-12-06 |
+| Power | off since 21:18:25, by the plug, `hil-power off --wait-sd 0` | 2026-12-06 |
 
 ## Experiments
 
@@ -1059,7 +1061,7 @@ IOKit exists (planned, 0043).
 **The bench as it was left (18:47).** Plug off (alias and MAC verified, 18:47:29); `/srv/tftp`
 empty (`hil-deploy --empty`); `darwintv-netboot.service` inactive, not found.
 
-### 2026-12-06, 21:13–… — the work resumes (task 3): the start checked, and gate B1 past the boot nonce under QEMU
+### 2026-12-06, 21:13–23:40 — the work resumes (task 3): the start checked, and gate G1a passed under QEMU
 
 The mission is `NEXT_TASK.md` (ADR 0012). This entry is written as the session goes; the time in
 its title is closed at the end.
@@ -1267,8 +1269,58 @@ order, give the same boot: `mktvosroot.sh`, `build-tvos-qemu.sh`, `boot-tvos-qem
 a little further than tv8 before the same panic (`watchdogd[70] exited`): `backboardd[73]`,
 `fairplayd.T2[74]` and `bluetoothd[76]` are spawned, the last pid is 77.
 
+**Two changes to the root, none to the kernel (tv10, 23:13; tv11, 23:20,
+`logs/qemu_20261206-t3-tv11.log`).**
+
+- tv10: the kernel's own arguments `wdt=-1 wdt_test=no_user_checkin` change nothing. The panic is
+  not a watchdog of the kernel: it is the crash behaviour that `launchd` gives `watchdogd`
+  (`_PanicOnCrash`, `PanicOnConsecutiveCrash`, in its job plist), which the kernel honours in
+  `proc_handle_critical_exit()` (`bsd/kern/kern_exit.c`). The boot shows the next wall on the
+  way: `denied lookup: name = com.apple.mobilegestalt.xpc, requestor = mediaserverd[58], error =
+  159: Sandbox restriction`.
+- tv11: `_PanicOnCrash` renamed `_PanicOnCrasX` in the 7 job plists that carry it, on a copy of
+  the image (`tvos-root-nopanic.img`), by `tools/tvosroot/nopanic.py`: the idea of
+  `tools/patch-launchd-plist.py` of ios-sweet, which renames the key in the job cache of
+  `launchd`; here `launchd` reads the plists of the jobs. **153 s, no panic, 7,500 lines.**
+
+| What | Count in tv11 |
+|---|---|
+| daemons spawned at least once | 34 (`powerd`, `amfid`, `misd`, `dasd`, `cloudpaird` joined those of tv8) |
+| `mediaserverd` spawned | 27 (crashed 20) |
+| `watchdogd` | 15 (11) |
+| `PineBoard` | 15 (10) |
+| `backboardd` | 14 (9) |
+| `locationd` | 10 (7) |
+| `denied lookup … error = 159: Sandbox restriction` | 1,629 |
+
+The wall is now single: no policy named `Sandbox` in the kernel, so every call of
+libsystem_sandbox fails and `launchd` denies the lookups of its daemons.
+
+**Patch 0048, a policy named `Sandbox` (tv12, 23:26; tv13, 23:32, `logs/qemu_20261206-t3-tv13.log`).**
+Ported from ios-sweet 0050 (MIT): the operations of the sandbox interface succeed, the four that
+must return data answer `ENOENT`, and the first use of each operation number is logged.
+
+| Boot | Length | What it shows |
+|---|---|---|
+| tv12 | 150 s | `sandbox: policy registered (0)`, `sandbox: launchd op 2`, and no denial left; `mDNSResponder` runs; `(system/com.apple.PineBoard [190]) <Notice>: job state = running`; `(system/com.apple.backboardd [188]) <Notice>: service state: running` |
+| tv13 | 300 s | no panic in 10,702 lines; 49 daemons spawned at least once (`securityd`, `cfprefsd`, `nsurlsessiond`, `mobileassetd`, `nehelper` joined); `locationd` crashes 80 times, `mediaserverd` 52, `watchdogd` 29, `bluetoothuserd` 28, `backboardd` 13; `PineBoard` is spawned 6 times and does not stay |
+
+Under QEMU, then, the kernel runs the userland of tvOS 16.6 for five minutes: `PineBoard` and
+`backboardd` start, and leave, for want of what they draw with and of the stores of Apple (Q61,
+Q62). The three images of the root are outside the repository, in `~/dev/darwintv-apple/root/`:
+`tvos-root-hfs.img` (the whole volume, 8 GiB), `tvos-root-slim2.img` (the pruned copy, the one of
+tv2 to tv10) and `tvos-root-nopanic.img` (the same with the key renamed, the one of tv11 to tv13).
+
 **The bench in the meantime:** off and neutral since 21:18:25; nothing was deployed; the Pi 5 has
-not run any of this.
+not run any of this. Verified again at 23:35: the plug off (alias and MAC verified), the TFTP
+root empty, `darwintv-netboot.service` `inactive`, `not-found`.
+
+**The session closes at 23:40.** `make check` passes (258 tests); the work is committed and
+pushed to `forgejo`, nowhere else. Gate G1a is passed, in one session of the three or four allowed.
+What is not passed: G1b (the same on the Pi 5) and G1c, neither tried; the choice of storage for
+the board is to write before it is powered (Q59). The three sub-agents of the session read ahead
+(about 100 M tokens between them, heavy for what the boots settled faster): their reports are
+beside the IPSW, in `notes-t3/agents/`.
 
 ## Dead ends (do not retry)
 

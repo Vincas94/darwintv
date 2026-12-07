@@ -23,7 +23,7 @@ Commence par la section 1, puis vérifie l'état de départ (section 2) au lieu 
    décidé (`BNCH`, les licences, rien de public).
 3. `docs/open-questions.md` : Q40 (à me demander le moment venu), Q59 à Q63 (ce que le boot de
    tvOS réclame encore), Q54 à Q58 (le banc et le GPU).
-4. `docs/patches.md` : les correctifs appliqués (0001 à 0047), dont « Apple's launchd on a root
+4. `docs/patches.md` : les correctifs appliqués (0001 à 0048), dont « Apple's launchd on a root
    of tvOS », et le plan.
 5. La racine de tvOS : `docs/decisions/0011-the-root-for-tvos-two-roads.md` (la voie B et ses
    portes B0 à B3), `docs/research/2026-12-06-tvos-root-two-roads.md`, `docs/ipsw.md`, et
@@ -39,7 +39,7 @@ Commence par la section 1, puis vérifie l'état de départ (section 2) au lieu 
   d'intégration `Vincas94/darwintv#13`, à `f6bd7b0`), puis repris le même soir. Ce que tu écris
   maintenant reste privé : l'arbre local et mon Forgejo (remote `forgejo`). **Ne pousse rien vers
   `github` ni `origin`** : ce qui est public l'est pour de bon.
-- Noyau : `xnu-8796.141.3` + `patches/0001`–`0047`, construit sans KDK par
+- Noyau : `xnu-8796.141.3` + `patches/0001`–`0048`, construit sans KDK par
   `scripts/build-xnu.sh`, pages de 16 Kio, un seul CPU. Sous QEMU `virt` et sur le vrai Pi 5 il va
   jusqu'au shell racine `dtv# ` (au banc : démarrage réseau par TFTP, bannière à +40 s, toute la
   RAM, console du noyau sur HDMI, interruption de réception de la console sur SPI 120 ;
@@ -47,13 +47,16 @@ Commence par la section 1, puis vérifie l'état de départ (section 2) au lieu 
 - **La porte G1a est passée (2026-12-06 à 23:01, session 1 sur trois ou quatre).** Sous QEMU, le
   `launchd` de tvOS 16.6 est le processus 1 de notre noyau et lance les démons de tvOS
   (`docs/patches.md`, « Apple's launchd on a root of tvOS »). La voie prise : la voie A, avec le
-  HFS+ fermé d'Apple prélié depuis le kernelcache (0043), puis les correctifs 0044 à 0047. `BNCH`
+  HFS+ fermé d'Apple prélié depuis le kernelcache (0043), puis les correctifs 0044 à 0048 (0048 :
+  une politique `Sandbox` qui n'enferme rien). `BNCH`
   (Q53) et le nœud `/product` sont écrits ; la porte B1 de l'ADR 0011 reste en réserve, arrêtée
-  au nœud `/options`. La recette du boot : `scripts/mktvosroot.sh`, `scripts/build-tvos-qemu.sh`,
+  au nœud `/options`. Avec la clé de panique des tâches renommée (`tools/tvosroot/nopanic.py`),
+  le boot sous QEMU tourne cinq minutes : 49 démons lancés, `PineBoard` et `backboardd` démarrent
+  puis s'en vont. La recette du boot : `scripts/mktvosroot.sh`, `scripts/build-tvos-qemu.sh`,
   `scripts/boot-tvos-qemu.sh`.
-- Rien de cela n'a tourné sur le Pi 5. Sous QEMU le boot s'arrête quand `watchdogd` quitte (Q62) ;
-  `PineBoard` et `backboardd` sont lancés et plantent avant de dessiner (Q61). Aucun pilote : ni
-  carte SD, ni RP1 (donc ni réseau ni USB), ni GPU.
+- Rien de cela n'a tourné sur le Pi 5. Sous QEMU, `locationd`, `mediaserverd` et `watchdogd`
+  plantent en boucle (Q61, Q62) ; `PineBoard` et `backboardd` démarrent puis s'en vont. Aucun
+  pilote : ni carte SD, ni RP1 (donc ni réseau ni USB), ni GPU.
 - IPSW de tvOS 16.6 : `~/dev/darwintv-apple/`, hors du dépôt (un test refuse tout fichier Apple
   sous la racine, ignoré ou non). Son volume système fait 6,1 Go en APFS sensible à la casse,
   162 198 fichiers, cache partagé de 2 Go (`docs/facts.md`) : il ne tient pas dans les 4 Go du

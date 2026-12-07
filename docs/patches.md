@@ -631,7 +631,7 @@ Limits of the proof, all under QEMU 11.1.0 and in five seconds of boot:
   tvOS", below).
 - Not tried on the Pi 5.
 
-## Applied series: Apple's launchd on a root of tvOS (0044–0047)
+## Applied series: Apple's launchd on a root of tvOS (0044–0048)
 
 The road of gate G1a is Road A with Apple's HFS+ of the kernelcache (`HIL_JOURNAL.md`, 2026-12-06
 22:03). Each patch of the series lifts what the kernel asks of that root, in the order the boots
@@ -655,6 +655,12 @@ mem-path=…,share=on` and `-machine memory-backend=…`. The root is laid once 
 Nothing of it reaches the swap of the host. The file is written again before each boot: the guest
 writes its RAM into it.
 
+A second image, the one of tv11 to tv13, has the key `_PanicOnCrash` of its 7 jobs renamed by
+`tools/tvosroot/nopanic.py`: `launchd` gives the jobs that carry it a crash behaviour that the
+kernel honours with a panic (`proc_handle_critical_exit()`, `bsd/kern/kern_exit.c`), and
+`watchdogd`, which finds no `IOWatchdog`, took the system down at 37 s. The three images of the
+root live outside the repository, in `~/dev/darwintv-apple/root/`.
+
 Three scripts carry the recipe, and `t3-tv9` (23:11) was booted with them alone:
 `scripts/mktvosroot.sh` makes the image, `scripts/build-tvos-qemu.sh` prelinks the kernel of the
 tree with HFS+ and packs the payload, `scripts/boot-tvos-qemu.sh` lays the image in the RAM file,
@@ -666,6 +672,7 @@ writes the device tree and runs QEMU.
 | 0045 | The kernel's own SHA-1 | `libkern/crypto/sha1.c`, from FIPS 180-4; `SHA1Init()`, `SHA1Update()` and `SHA1Final()` use it when no crypto module has registered | Ours |
 | 0046 | The files of such a root are reported as root's | `vnode_getattr()` (`bsd/vfs/kpi_vfs.c`): every file of the root file system as `root:wheel` when the root directory is not root's | Ours |
 | 0047 | AMFI with entitlements, and the binaries of the root as platform binaries | `bsd/kern/amfi_static.c` and `iokit/Kernel/arm/DtvEntitlements.cpp`: the XML entitlements of a signature become its OSEntitlements; the policy "DarwinTV AMFI" marks the signature `CS_SIGNED` and every signed binary of the root `CS_PLATFORM_BINARY`; it registers before `machine_lockdown()` | ios-sweet 0035 and 0036 (MIT) |
+| 0048 | A policy named "Sandbox", which runs without one | `bsd/kern/amfi_static.c`: the policy takes the syscall of the sandbox interface, lets the operations succeed, answers `ENOENT` to the four that must return data, and registers as 0047 does | ios-sweet 0050 (MIT) |
 
 | Boot | Time | Kernel | What the serial line shows |
 |---|---|---|---|
@@ -675,6 +682,10 @@ writes the device tree and runs QEMU.
 | tv6 | 22:49 | 0046 | the 636 jobs are imported; `xpcproxy spawned with pid 3`; `userspace panic: unexpected exec of non-platform binary: /Applications/PineBoard.app/PineBoard` |
 | tv7 | 22:55 | 0047, the policy registered from `bsd_init()` | `Unexpected fault in kernel static region`: `mac_policy_register (mac_base.c:718)`. The constant data of the kernel is read-only by then |
 | tv8 | 23:01 | 0047 | `amfi: platform binary policy registered (0)`; the daemons of tvOS start; `watchdogd[68] exited` at 37 s |
+| tv10 | 23:13 | 0047, with `wdt=-1 wdt_test=no_user_checkin` | the same panic: it is not the watchdog of the kernel, it is the key `_PanicOnCrash` of the job. And 1,629 `denied lookup: … error = 159: Sandbox restriction` |
+| tv11 | 23:20 | 0047, the root with the key renamed | 153 s, no panic: 34 daemons, and the denials of the sandbox |
+| tv12 | 23:26 | 0048 | `sandbox: policy registered (0)`; no denial left; `PineBoard` and `backboardd` reach `job state = running` |
+| tv13 | 23:32 | 0048 | 300 s, no panic, 10,702 lines: 49 daemons spawned; `PineBoard` and `backboardd` start and leave |
 
 tv4 is the panic of tv3: its build had failed, and the old kernel was booted.
 
@@ -697,9 +708,13 @@ What the series says of itself:
   a root made with root's account (Q60); the two patches then do nothing.
 - With 0047, a program of the root runs whatever signed it, and carries every entitlement its
   signature declares. Nothing looks a trust cache up. It is the largest limit of the kernel.
-- The stores of Apple are still absent: `PineBoard` and `backboardd` crash before drawing, and
-  `watchdogd` ends the boot. ios-sweet has each (0038 AppleKeyStore, 0040 IOWatchdog, 0043 and
-  0044 crash reports, 0050 a sandbox policy): the rows 0054 to 0056 of the plan.
+- With the policy of 0048 and the key of the jobs renamed, the boot runs for five minutes:
+  `PineBoard` and `backboardd` start and leave, `locationd`, `mediaserverd`, `watchdogd` and
+  `bluetoothuserd` crash in loops. The stores of Apple (AppleKeyStore, IOWatchdog), crash reports
+  with a reason, and what the two that draw need (IOSurface, the framebuffer) remain: the rows
+  0047 and 0052 to 0056 of the plan, and Q61.
+- These boards have no sandbox (0048): a daemon of tvOS is allowed everything it asks of the
+  kernel through the interface of the sandbox.
 - A MAC policy registers before `machine_lockdown()`, in a startup function of `EARLY_BOOT`: from
   `bsd_init()` the lists of the framework are read-only (`SECURITY_READ_ONLY_LATE`, in
   `__DATA_CONST`).
@@ -714,7 +729,7 @@ number and landed as the mockfs patch above. The numbers below are names for the
 | Plan | Patch | Depends on | Purpose | Ported from |
 | 0043 | An `IOInterruptController` over the GIC | 0041, 0042 | a driver of IOKit owns an `IOInterruptEventSource`: the controller registers under the name `IODTMapOneInterrupt()` looks up (`IOInterruptController%08X`, the `AAPL,phandle` of `gic`: `iokit/Kernel/IODeviceTreeSupport.cpp`), reads the three cells itself (the base class takes its vector number from the first, the type), and masks at the GIC while a work loop defers; every device node of the ADT carries `interrupt-parent` and `interrupts`. A driver built into the kernel needs none of it today: `pe_gicv2_configure()`, `pe_gicv2_install()`, `pe_gicv2_enable()` | Inokinoki 0040 (`BCM2711GIC.cpp`), read: it registers under a fixed name that the tree mapping never looks up and writes `GICD_IGROUPR` |
 | 0044 | Secondary CPUs | 0035, 0036, 0041 | An `IOCPU` for BCM2712 (the kernel links the generic ones of `IOCPU.cpp`), PSCI `CPU_ON`, IPIs; `cpus=` above 1 | ios-sweet 0018, 0065, 0078; Inokinoki 0023 (the boot CPU as an `IOCPU`); xnu-on-pi, read: PSCI `CPU_ON` through a trampoline of the loader, the boot CPU registered first |
-| 0045 | SHA-1 and SHA-384/512 without the crypto module | 0026, 0033 | `corecrypto_sha1.c` and `corecrypto_sha2.c` still read the table the module never registers. **Landed in part on 2026-12-06, as patch 0045:** the SHA-1, ours from FIPS 180-4. SHA-384 and SHA-512 remain: written and checked on the host the same night, not in the tree, for no boot has asked for them | ios-sweet 0032, 0033 (BearSSL); Inokinoki 0028, 0029  |
+| 0045 | SHA-1 and SHA-384/512 without the crypto module | 0026, 0033 | `corecrypto_sha1.c` and `corecrypto_sha2.c` still read the table the module never registers. **Landed in part on 2026-12-06, as patch 0045:** the SHA-1, ours from FIPS 180-4. SHA-384 and SHA-512 remain: written and checked on the host the same night (41,670 digests against CommonCrypto), not in the tree, for no boot has asked for them; the file and its test are beside the IPSW, in `notes-t3/sha512/` of `~/dev/darwintv-apple/` | ios-sweet 0032, 0033 (BearSSL); Inokinoki 0028, 0029  |
 | 0046 | Apple's user-side libpthread | 0022 | Threads were exercised through the kernel's ABI alone; Apple's libpthread needs headers the public SDK lacks | ios-sweet 0019  |
 | 0047 | a writable root | 0034 | The RAM-disk root is read-only and FAT gives every file one mode | ios-sweet 0029 (unsealed root), 0031 (`rootrw=1`), 0052 (atomic renames) |
 | 0048 | entropy from the board | 0036 | A PRNG fed by the board, in place of the seed the loader builds | xnu-on-pi `b80a4ff`, read: the RNG200 protocol, an `entropy-source` node and the kernel reader |
@@ -724,7 +739,7 @@ number and landed as the mockfs patch above. The numbers below are names for the
 | 0052 | Display | 0051 | `MiniIOSurface`, `MiniIOMobileFramebuffer` (adapted) | ios-sweet 0046, 0056; Inokinoki 0047 to 0049  |
 | 0053 | HID | 0052 | `IOHIDFamily` + UART-injected events | ios-sweet 0058  |
 | 0054 | AMFI with entitlements, and AppleKeyStore | 0029 | ios-sweet 0035, 0036 and 0038 replace our 0029, which refuses every entitlement: Apple's launchd needs some. **Landed in part on 2026-12-06, as patch 0047:** AMFI with entitlements and the platform binaries. AppleKeyStore and IOWatchdog remain (Q62) | ios-sweet 0038, 0040, 0045 (AppleKeyStore and watchdog stand-ins) |
-| 0055 | a sandbox policy | 0054 | Apple's userland expects one where our kernel has none | ios-sweet 0050, 0064 (the permissive policy and `PRIV_WORK_INTERVAL`) |
+| 0055 | a sandbox policy | 0054 | Apple's userland expects one where our kernel has none. **Landed on 2026-12-06 as patch 0048.** `PRIV_WORK_INTERVAL` (0064) remains | ios-sweet 0050, 0064 (the permissive policy and `PRIV_WORK_INTERVAL`) |
 | 0056 | crash reports with a reason | 0051 | Apple's daemons die with a reason that the serial line must show: the bench has no other channel | ios-sweet 0043, 0044, 0066 |
 | 0057 | AES without the crypto module | — | `g_crypto_funcs` is still NULL on ours; their kernel died in `tcp_init` and on `lo0` without it | ios-sweet 0020 |
 | 0058 | a clean restart | 0019 | `PSCI_SYSTEM_RESET` in the `haltRestart` of our expert: the only restart path the reference has for BCM2712, and a clean reboot for the bench | xnu-on-pi, read |

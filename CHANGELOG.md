@@ -21,6 +21,10 @@ Branch `hil/pi5-bringup`, 2026-12-06:
   a root reported as root's; 0047 AMFI with entitlements and the binaries of the root as platform
   binaries (ios-sweet 0035 and 0036, MIT). In session 1 of the three or four allowed
   (`docs/patches.md`, "Apple's launchd on a root of tvOS").
+- XNU 0048, a policy named `Sandbox`, which runs without one (ios-sweet 0050, MIT), and
+  `tools/tvosroot/nopanic.py`, which renames `_PanicOnCrash` in the job plists of the root (the
+  idea of a tool of ios-sweet): under QEMU the boot of tvOS then runs five minutes without a
+  panic, 49 daemons spawned, `PineBoard` and `backboardd` starting and leaving (23:32).
 - The recipe of that boot, in three scripts: `scripts/mktvosroot.sh` (the pruned copy of the
   system volume, outside the repository), `scripts/build-tvos-qemu.sh` (the kernel of the tree
   prelinked with HFS+, packed for 4 GiB of guest RAM) and `scripts/boot-tvos-qemu.sh` (the RAM
