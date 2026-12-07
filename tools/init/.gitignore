@@ -1,4 +1,5 @@
-# Built by make -C tools/init: the programs, the linker maps and the FAT image.
+# Built by make -C tools/init: the programs, the linker maps, the FAT image, the HFS+ image
+# and the stamp of their tree.
 dtv-init
 dtv-echo
 dtv-fork
@@ -10,5 +11,7 @@ launchd
 *.map
 rootfs.img
 rootfs/
+rootfs.tree
+root-hfs.img
 dtv-page
 dtv-page.map

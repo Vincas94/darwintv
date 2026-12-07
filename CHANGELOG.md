@@ -18,6 +18,16 @@ Branch `hil/pi5-bringup`, 2026-12-06:
   the nonce (Q53 closed) and asks next for a node `/product`, then for a node `/options`: gate
   B1 continues one boot at a time (`docs/patches.md`, "Under QEMU, the gate resumed").
   `MANIFEST_PROPERTIES_OF_OURS` in `tools/adt/adt.py`; one test more in `tests/test_adt.py`.
+- XNU 0043, mockfs claims only a device that holds a Mach-O (the part on mockfs of ios-sweet
+  0026, MIT): `vfs_mountroot()` calls every file system of `vfsconf` in the order they
+  registered, and mockfs, built into the image, took any device before a file system that came
+  as a kext. With it, **Apple's closed HFS+ of the tvOS 16.6 kernelcache, prelinked by the kit as
+  its only component, mounts a case-sensitive HFS+ volume of ours as the root under QEMU**:
+  `hfs: mounted DTVROOT on device b(1, 0)`, then fork, exec, a pipe, threads and the shell from
+  the files of that volume (2026-12-06, 21:50 and 21:53). That is Road A's root with no port of
+  the open-source HFS+, and without the closure of APFS (AppleImage4, CoreTrust,
+  AppleEffaceableStorage). `make -C tools/init root-hfs.img` (`tools/init/mkhfsroot.sh`).
+  Measured on the way: QEMU hands `-initrd` to the loader up to 64 MiB only.
 - An empty node `/product` in the ADT: `AppleImage4` looks it up by its path and stops with
   `ENODEV` without it ("failed to get ephemeral data mode property: 19"); with it, the boot
   under QEMU passes that demand and stops on the next, the node `/options` ("unexpected nvram

@@ -1096,6 +1096,32 @@ has not been powered since; the bench stayed neutral for the rest of the session
 `/chosen/manifest-properties`. There, the boot passes the nonce (p5, 21:22: Q53 closed) and the
 first security extension asks for a node `/product`, then for a node `/options`.
 
+**Apple's HFS+ on a root of ours (21:35–21:54, under QEMU).** While three agents read the demands
+to come (the rest of the kext, a bank of NVRAM that XNU accepts, a root on a RAM disk), the session
+tried what the study of the two roads had only hoped for: the kernelcache holds Apple's closed
+HFS+ too, and it declares no kext but the kernel's interfaces, where APFS brings `AppleImage4`,
+`CoreTrust` and `AppleEffaceableStorage`, whose demands were being paid one boot at a time. The
+kit, with the single root `com.apple.filesystems.hfs.kext`: one component, nothing else.
+
+| Boot | Kernel | RAM disk | Result |
+|---|---|---|---|
+| hfs1 | 0042 + HFS+ | the FAT volume of the tests | the four programs and `dtv# `: the kext starts and breaks nothing |
+| hfs3 | the same | an HFS+ volume of 16 MB | mockfs, built into the image, took the device and served its header as the program: `errno 8` |
+| hfs4 | 0043 + HFS+ | the same, built empty by a script of mine | `hfs: mounted DTVROOT on device b(1, 0)`, then `errno 2`: the kext mounts, the volume has no `/sbin/launchd` |
+| hfs5 | the same | the volume as meant | mounted, and `dtv-init` is process 1 from HFS+ |
+| hfs6 | the same | `make -C tools/init root-hfs.img` | mounted; the four programs and the shell, the whole regression of the kernel, from files of that volume |
+
+**What it shows.** Apple's HFS+ of the kernelcache starts on our kernel and mounts a volume made
+by `hdiutil` as the root (`logs/qemu_20261206-t3-hfs5.log`, `-hfs6.log`). It took one kernel
+patch, 0043: `vfs_mountroot()` tries every file system in the order they registered, and mockfs
+took any device before a kext could be reached (the part on mockfs of ios-sweet 0026, MIT).
+
+**Measured on the way.** QEMU hands `-initrd` to the loader up to 64 MiB: four payloads of 62.2
+to 69.5 MB, found up to 66,375,952 bytes and not from 68,473,104. A root of gigabytes will come
+by a block device of QEMU or by a RAM disk loaded at an address of its own.
+
+**The bench in the meantime:** off and neutral since 21:18:25; nothing was deployed.
+
 ## Dead ends (do not retry)
 
 | Idea | Why not |

@@ -3,9 +3,13 @@
 #   make -C tools/init               builds dtv-init, a freestanding arm64 Mach-O executable
 #   make -C tools/init all           also builds launchd and the programs of /bin, the same way
 #   make -C tools/init rootfs.img    a FAT image of them: launchd is /sbin/launchd (mkrootfs.sh)
+#   make -C tools/init root-hfs.img  the same tree on a case-sensitive HFS+ volume of 16 MB
+#                                    (mkhfsroot.sh; a payload over 64 MiB is not carried
+#                                    by QEMU's -initrd),
+#                                    for a kernel prelinked with Apple's HFS+ from the kernelcache
 #   make -C tools/init clean
 #
-# Needs Xcode's clang and ld only; rootfs.img also needs macOS's hdiutil and diskutil.
+# Needs Xcode's clang and ld only; the images also need macOS's hdiutil and diskutil.
 # The executable is built for the iOS platform, the one the kernel is built for
 # (scripts/build-xnu.sh: PLATFORM=iPhoneOS), and for no minimum OS lower than the
 # SDK: these programs call the kernel, nothing else.  -Wl,-adhoc_codesign: the
@@ -47,20 +51,29 @@ dtv-sh: sh.c
 
 all: dtv-init $(PROGRAMS)
 
-# The image: /sbin/launchd and the programs, with the directories the kernel mounts
-# on or needs (devfs at /dev).  The root is read-only and FAT keeps no permissions.
+# The tree of the images: /sbin/launchd and the programs, with the directories the kernel
+# mounts on or needs (devfs at /dev).  The root is read-only, and neither FAT nor an HFS+
+# volume made as a plain user keeps the permissions a tvOS root needs.
 ROOTFS = rootfs
-rootfs.img: mkrootfs.sh dtv-init $(PROGRAMS)
+$(ROOTFS).tree: dtv-init $(PROGRAMS)
 	rm -rf $(ROOTFS)
 	mkdir $(ROOTFS) $(ROOTFS)/sbin $(ROOTFS)/bin $(ROOTFS)/dev $(ROOTFS)/etc $(ROOTFS)/tmp
 	cp launchd $(ROOTFS)/sbin/launchd
 	cp dtv-init dtv-echo dtv-fork dtv-exec dtv-page dtv-pipe dtv-pthread dtv-sh \
 		$(ROOTFS)/bin
+	touch $@
+
+# The FAT image: msdosfs mounts it, before any file system that came as a kext.
+rootfs.img: mkrootfs.sh $(ROOTFS).tree
 	./mkrootfs.sh -s 16m -o $@ $(ROOTFS)
+
+# The HFS+ volume: Apple's HFS+ mounts it where it is prelinked (mkhfsroot.sh).
+root-hfs.img: mkhfsroot.sh $(ROOTFS).tree
+	./mkhfsroot.sh -s 16m -o $@ $(ROOTFS)
 
 clean:
 	rm -f dtv-init dtv-echo dtv-fork dtv-exec dtv-page dtv-pipe dtv-pthread dtv-sh launchd \
 		*.map
-	rm -rf $(ROOTFS) rootfs.img
+	rm -rf $(ROOTFS) rootfs.img root-hfs.img $(ROOTFS).tree
 
 .PHONY: all clean

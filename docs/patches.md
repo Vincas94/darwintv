@@ -578,10 +578,65 @@ carriage return, and a capture writes a line without its end only when it ends);
 receive timeout interrupt; a probe that prints from the poll; two static arrays of one name in
 two files.
 
-## Board series (planned, from 0043)
+## Applied series: a root of ours on Apple's HFS+ (0043)
 
-| # | Patch | Depends on | Purpose | Ported from |
-|---|---|---|---|---|
+Ours in its mechanism, taken from ios-sweet: see the row of the provenance table. The study of the
+two roads foresaw it ("if B1 shows that a prelinked file system starts on our kernel, the HFS+ root
+of Road A can be mounted by it"): the evening of 2026-12-06 showed it under QEMU.
+
+| # | Patch | What it does | Ported from |
+|---|---|---|---|
+| 0043 | mockfs claims only a device that holds a Mach-O | `bsd/miscfs/mockfs/mockfs_vfsops.c`: `mockfs_mountroot()` reads the first block of the root device through `buf_meta_bread()` and answers `EINVAL` unless it begins with the magic of a Mach-O, thin or fat; the block is invalidated before it is released. `vfs_mountroot()` then goes to the next file system of `vfsconf` | ios-sweet 0026, `sweet-builtin-hfs` (MIT): the function `mockfs_check_macho()` and its call |
+
+What it changes:
+
+- `vfs_mountroot()` (`bsd/vfs/vfs_subr.c`) calls the mountroot routine of every file system of
+  `vfsconf`, in the order they registered, and keeps the first that answers 0. The ones built into
+  the kernel image come first; a file system that arrives as a kext, prelinked or loaded, comes
+  after. mockfs served the whole device as one executable and took any device, so nothing behind
+  it could ever mount the root.
+- A memory device that holds a Mach-O is mockfs's, as before: the RAM disks of the tests of the
+  kernel boot the same way.
+
+### The HFS+ of the cache on a root of ours (2026-12-06, evening)
+
+The kit, the plain path, with the single root `com.apple.filesystems.hfs.kext`: one component, no
+codeless entry, 761 pointer sites into the kernel and 649 into the kext, none unresolved;
+37,011,456 bytes at the slide `0x2300000`. Apple's closed HFS+ (627.100.6) declares no kext but the
+interfaces of the kernel: where APFS brings two security extensions and AppleEffaceableStorage,
+HFS+ brings nothing, so none of the demands of `/chosen`, `/product` and `/options` is made on this
+road.
+
+| Payload | Kernel | Root | What the serial line shows |
+|---|---|---|---|
+| hfs1 | 0042, prelinked with HFS+ | the FAT RAM disk of the tests | the four programs and `dtv# `, as without the kext |
+| hfs3 | the same | a RAM disk holding an HFS+ volume of 16 MB (`sbin/launchd` is `dtv-init`) | mockfs took the device and served its volume header as the program: `Process 1 exec of /sbin/launchd failed, errno 8` |
+| hfs4 | 0043 (`xnu-8796.141.3-10-g2234296`), prelinked with HFS+ | the same volume, built empty by mistake | `hfs: mounted DTVROOT on device b(1, 0)`, then `errno 2`: there was no `/sbin/launchd` |
+| hfs5 | the same | the volume as built, three directories and two programs | `hfs: mounted DTVROOT on device b(1, 0)`, `load_init_program`, and the ticks of `dtv-init` as process 1 |
+
+So Apple's HFS+ starts on our kernel and mounts a volume of ours as the root, with no port of the
+open-source HFS+. The volume is made on the Mac as a plain user: `hdiutil create -fs "Case-sensitive
+Journaled HFS+"`, the files copied into the mount, the image copied out raw (`tools/init/mkhfsroot.sh`).
+
+Limits of the proof, all under QEMU 11.1.0 and in five seconds of boot:
+
+- Nothing of Apple's userland ran from such a root yet: only our static program. What launchd needs
+  from the kernel is the series planned below (AMFI, the sandbox policy, the stores of Apple).
+- The root is read-only, as every root is: a writable one is a planned patch.
+- The volume was written by macOS and read by the kext of tvOS 16.6; the hard links, the compressed
+  files and the owners of the system volume of tvOS are not in it.
+- QEMU hands `-initrd` to the loader up to 64 MiB (a payload of 66,375,952 bytes is found, one of
+  68,473,104 is not, and the loader falls back to its fixed address): a root of gigabytes needs
+  another way in (a block device of QEMU, or a RAM disk loaded at an address the payload names).
+- Not tried on the Pi 5.
+
+## Planned series (the numbers are those of the plan)
+
+A row takes the next free number of the applied series on the day it lands: 0043 was this row's
+number and landed as the mockfs patch above. The numbers below are names for the rows, used by
+`NEXT_TASK.md`, `STATUS.md` and `docs/ai-handoff.md`; they are read as "the row 00NN of the plan".
+
+| Plan | Patch | Depends on | Purpose | Ported from |
 | 0043 | An `IOInterruptController` over the GIC | 0041, 0042 | a driver of IOKit owns an `IOInterruptEventSource`: the controller registers under the name `IODTMapOneInterrupt()` looks up (`IOInterruptController%08X`, the `AAPL,phandle` of `gic`: `iokit/Kernel/IODeviceTreeSupport.cpp`), reads the three cells itself (the base class takes its vector number from the first, the type), and masks at the GIC while a work loop defers; every device node of the ADT carries `interrupt-parent` and `interrupts`. A driver built into the kernel needs none of it today: `pe_gicv2_configure()`, `pe_gicv2_install()`, `pe_gicv2_enable()` | Inokinoki 0040 (`BCM2711GIC.cpp`), read: it registers under a fixed name that the tree mapping never looks up and writes `GICD_IGROUPR` |
 | 0044 | Secondary CPUs | 0035, 0036, 0041 | An `IOCPU` for BCM2712 (the kernel links the generic ones of `IOCPU.cpp`), PSCI `CPU_ON`, IPIs; `cpus=` above 1 | ios-sweet 0018, 0065, 0078; Inokinoki 0023 (the boot CPU as an `IOCPU`); xnu-on-pi, read: PSCI `CPU_ON` through a trampoline of the loader, the boot CPU registered first |
 | 0045 | SHA-1 and SHA-384/512 without the crypto module | 0026, 0033 | `corecrypto_sha1.c` and `corecrypto_sha2.c` still read the table the module never registers | ios-sweet 0032, 0033; Inokinoki 0028, 0029  |
@@ -589,7 +644,7 @@ two files.
 | 0047 | a writable root | 0034 | The RAM-disk root is read-only and FAT gives every file one mode | ios-sweet 0029 (unsealed root), 0031 (`rootrw=1`), 0052 (atomic renames) |
 | 0048 | entropy from the board | 0036 | A PRNG fed by the board, in place of the seed the loader builds | xnu-on-pi `b80a4ff`, read: the RNG200 protocol, an `entropy-source` node and the kernel reader |
 | 0049 | SDHCI | 0041 | microSD block device; no QEMU model, hardware only | Inokinoki 0038 (`bcm2837_sd.c`: the controller of the Pi 3 and 4, not the Pi 5's)  |
-| 0050 | HFS+ | 0049 | tvOS root mount; `bsd/hfs` is not in the published tree | ios-sweet 0026; Inokinoki 0035  |
+| 0050 | HFS+ | 0049 | tvOS root mount; `bsd/hfs` is not in the published tree. **Landed otherwise on 2026-12-06:** Apple's HFS+ of the kernelcache, prelinked by the kit with no kext but the kernel interfaces, mounts a volume of ours as the root under QEMU, and 0043 lets `vfs_mountroot()` reach it ("The HFS+ of the cache on a root of ours"). What remains of the row is a block device and a root image of tvOS | ios-sweet 0026; Inokinoki 0035 (both read; neither ported) |
 | 0051 | launchd and the shared cache | 0034, 0036, 0050, 0054, 0055 | Apple's userland from a tvOS IPSW, on the HFS+ root of 0047, with the entitlements of 0051 and the policy of 0052 first | ios-sweet 0029, 0031, 0052 for the root; 0059 and 0061 for the identity and the display size |
 | 0052 | Display | 0051 | `MiniIOSurface`, `MiniIOMobileFramebuffer` (adapted) | ios-sweet 0046, 0056; Inokinoki 0047 to 0049  |
 | 0053 | HID | 0052 | `IOHIDFamily` + UART-injected events | ios-sweet 0058  |
