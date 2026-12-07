@@ -15,3 +15,4 @@ rootfs.tree
 root-hfs.img
 dtv-page
 dtv-page.map
+dtv-shim-mount

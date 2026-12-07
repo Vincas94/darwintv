@@ -10,6 +10,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Branch `hil/pi5-bringup`, 2026-12-06 and 2026-12-07:
 
 ### Added
+- **A program of ours in place of Apple's `mount` on a root of tvOS (2026-12-07, evening, Q70):**
+  tvOS 16.6 has no shell, so the two scripts of the OnePlus port cannot run there;
+  `tools/init/shim_mount.c` (`make -C tools/init shim`) answers 0 to `mount -P` and gives every
+  other call to Apple's `mount`, renamed `mount.real`; `scripts/tvosroot-mount-shim.sh` installs
+  it on a root mounted on the Mac and puts Apple's file back with `--remove`. `launchd` reads the
+  identifier of the signature of each boot task and stops the machine when it is not Apple's, so
+  the program is signed ad hoc `com.apple.mount`. Under QEMU, on the root of a disk, the boot goes
+  on through ten boot tasks to `keybag`, which fails for want of the system keybag and of a SEP:
+  the next wall, for the author to decide. **Closed:** Q66: the ramdisk of the firmware has 653 MiB
+  of room, the root of the interface cannot come by it.
 - **A new reference (2026-12-07), asked by the author: macOS 27.3 on a OnePlus Pad 2 Pro**
   (`yzddmr6/onepluspad-2pro-macos`, BSD-2-Clause-Patent for its own code): another XNU
   (`xnu-12377`), macOS where we run tvOS, a tablet where we have a Pi. It answers the boot tasks

@@ -49,6 +49,28 @@ dtv-pipe: pipe.c
 dtv-pthread: pthread.c dtv_pthread.c dtv_pthread.S dtv_pthread.h
 dtv-sh: sh.c
 
+# The program that answers the boot task of launchd on a root of tvOS (Q70):
+# scripts/tvosroot-mount-shim.sh installs it as /sbin/mount.  It is not in the
+# images: it goes on a root of tvOS.  The first boot task, Apple's fsck, passes by
+# itself ("not booting main or diagnostic OS.  Skipping fsck on OS container") and
+# stays.
+#
+# launchd reads the identifier of the signature of each boot task and stops the
+# machine when it is not Apple's: `code signing identity mismatch for a boot-task
+# (fsck, /sbin/fsck) observed=dtv-shim-fsck expected=com.apple.fsck`
+# (logs/qemu_20261207-s4q-a2-disk-shims.log).  So the program is signed ad hoc
+# again, under the identifier of Apple's mount, whose path it takes.
+SHIM = dtv-shim-mount
+CODESIGN ?= codesign
+
+$(SHIM): dtv.h dtv.c dtv_start.S
+	$(CC) $(CFLAGS) -Wl,-e,_start $(LDFLAGS) -o $@ $(filter %.c %.S, $^)
+	$(CODESIGN) -f -s - -i com.apple.$(patsubst dtv-shim-%,%,$@) $@
+
+dtv-shim-mount: shim_mount.c
+
+shim: $(SHIM)
+
 all: dtv-init $(PROGRAMS)
 
 # The tree of the images: /sbin/launchd and the programs, with the directories the kernel
@@ -73,7 +95,8 @@ root-hfs.img: mkhfsroot.sh $(ROOTFS).tree
 
 clean:
 	rm -f dtv-init dtv-echo dtv-fork dtv-exec dtv-page dtv-pipe dtv-pthread dtv-sh launchd \
+		$(SHIM) \
 		*.map
 	rm -rf $(ROOTFS) rootfs.img root-hfs.img $(ROOTFS).tree
 
-.PHONY: all clean
+.PHONY: all clean shim
