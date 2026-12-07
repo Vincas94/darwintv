@@ -43,11 +43,15 @@ RESERVED_RANGES_PAIR = 2 * 8
 BNCH_SENTENCE = b"DarwinTV: the boot nonce hash of a Raspberry Pi 5, 2026-12-06"
 BNCH = hashlib.sha384(BNCH_SENTENCE).digest()
 
-# Properties of /chosen that the kexts of tvOS read at boot and that the device
-# tree of the IPSW carries (DeviceTree.j42dap of AppleTV5,3_16.6_20M73_Restore,
-# the node /chosen, read with ``read_prop``).  A property enters this table only
-# with its source there or in Apple's code, and only once a boot has shown a kext
-# stop without it.
+# The scale of the interface of tvOS on the canvas of ours (1920x1080: DISPLAY_WIDTH and
+# DISPLAY_HEIGHT, below): a point is a pixel.  docs/facts.md, "UI resolution": 1920x1080 for
+# the Apple TV HD, and the 4K models lay the interface out on 1920x1080 points too.
+DISPLAY_SCALE = 1
+
+# Properties of /chosen that the kexts and the daemons of tvOS read at boot and that the
+# device tree of the IPSW carries (DeviceTree.j42dap of AppleTV5,3_16.6_20M73_Restore, the
+# node /chosen, read with ``read_prop``).  A property enters this table only with its source
+# there or in Apple's code, and only once a boot has shown a kext or a daemon stop without it.
 CHOSEN_OF_APPLE_KEXTS: tuple[tuple[str, bytes | str | int], ...] = (
     # com.apple.security.AppleImage4, with no use-ddi-secure-boot in /chosen, reads
     # crypto-hash-method and panics "failed to get crypto algorithm: 2" without it
@@ -59,6 +63,14 @@ CHOSEN_OF_APPLE_KEXTS: tuple[tuple[str, bytes | str | int], ...] = (
     # policy as permitted when the first word is zero (read in its code).  The tree of
     # the IPSW has four zero bytes.
     ("mix-n-match-prevention-status", bytes(4)),
+    # libMobileGestalt reads display-scale in /chosen (the string is in libMobileGestalt.dylib
+    # of the cache of tvOS 16.6): the scale of the main screen.  At 0, backboardd builds a
+    # display mode "infxinf@0x (1920x1080/0) 60Hz", FrontBoardServices refuses it and
+    # backboardd dies by SIGTRAP, on each of its lives (under QEMU, 2026-12-07, with the root
+    # read-write: logs/qemu_20261207-s3d-d7-a.log, "FBSDisplayMode cannot be configured as
+    # requested").  The tree of the IPSW has the property, four zero bytes that iBoot fills.
+    # The interface of tvOS is laid out at 1x on 1920x1080 points (DISPLAY_SCALE).
+    ("display-scale", DISPLAY_SCALE.to_bytes(4, "little")),
 )
 
 # The node /chosen/manifest-properties, as the device tree of the IPSW carries it: 50
@@ -81,6 +93,20 @@ MANIFEST_PROPERTY_SLOTS: tuple[tuple[str, int, int], ...] = (
 # when it is missing, which it tolerates only at a security level other than 0.  The
 # decision of the author is a value of our own (BNCH, above).
 MANIFEST_PROPERTIES_OF_OURS: tuple[tuple[str, bytes], ...] = (("BNCH", BNCH),)
+
+# /arm-io/disp0: the display, which the framebuffer of ours serves (iokit/Kernel/arm/
+# DtvFramebuffer.cpp).  IOMobileFramebuffer.framework counts the children of /arm-io whose
+# device_type is "display-subsystem": that count is its number of displays, and it waits for as
+# many services of the class IOMobileFramebuffer, reading canvas-width and canvas-height on the
+# provider of each (read in the framework of iOS 16.7 by ios-sweet, NOTES.md, "IOMFB display
+# matching confirmed"; the framework of tvOS 16.6 carries the same strings, read in its subcache
+# .03).  The canvas is the size the interface of tvOS is laid out on for the Apple TV HD: 1920x1080
+# (docs/facts.md, "UI resolution").  The memory of the framebuffer is not described here: on the
+# Pi 5 it is where the log of the bootloader says, which the loader hands to XNU in boot_args.Video;
+# under QEMU, a node "simple-framebuffer" of the tree the guest is given.
+DISPLAY_COMPATIBLE = "darwintv,boot-framebuffer"
+DISPLAY_WIDTH = 1920
+DISPLAY_HEIGHT = 1080
 
 
 @dataclass(frozen=True)
@@ -360,6 +386,9 @@ def build_adt(
     ``/chosen`` carries the properties of ``CHOSEN_OF_APPLE_KEXTS``, for both boards,
     and its node ``manifest-properties`` the 50 placeholders of
     ``MANIFEST_PROPERTY_SLOTS`` and ``MANIFEST_PROPERTIES_OF_OURS``.
+
+    ``/arm-io/disp0`` names the display for both boards (``DISPLAY_COMPATIBLE``,
+    the canvas): the one display the framebuffer of ours serves.
     """
     if timebase is None:
         timebase = board.timebase_hz
@@ -444,6 +473,12 @@ def build_adt(
         sdio1.prop("reg", b"".join(u64(word) for reg in board.sdio1_reg for word in reg))
         sdio1.prop("interrupt-parent", u32(2))
         sdio1.prop("interrupts", u32(0) + u32(board.sdio1_spi) + u32(4))
+
+    display = arm_io.child("disp0")
+    display.prop("device_type", "display-subsystem")
+    display.prop("compatible", DISPLAY_COMPATIBLE)
+    display.prop("canvas-width", u32(DISPLAY_WIDTH))
+    display.prop("canvas-height", u32(DISPLAY_HEIGHT))
 
     defaults = root.child("defaults")
     defaults.prop("serial-device", u32(1))

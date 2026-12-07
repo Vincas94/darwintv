@@ -17,11 +17,14 @@
  *   loader_fdt_host <tree.dtb> log
  *   loader_fdt_host <log> fb-log
  *   loader_fdt_host <tree.dtb> framebuffer <log> <ram-end> [<base> <window> <image-end>]
+ *   loader_fdt_host <tree.dtb> fb-tree <ram-end> [<base> <window> <image-end>]
  *   loader_fdt_host - fb-placed <base> <width> <height> <stride> <ram-end> [<start> <size>...]
  *
  * log reads /chosen/log (fdt_bootloader_log); fb-log reads the framebuffer in
  * a log (fdt_fb_from_log) and prints what the loader would print; framebuffer
- * is fdt_framebuffer on a tree, with the log read from its file; fb-placed is
+ * is fdt_framebuffer on a tree, with the log read from its file; fb-tree is
+ * the framebuffer a node "simple-framebuffer" of the tree describes
+ * (fdt_fb_from_tree), placed as the loader places it; fb-placed is
  * fdt_framebuffer_placed alone. Each prints its result (-1 refused, 0 none,
  * 1 handed over) and the "fb:" line.
  *
@@ -176,39 +179,84 @@ static void report_framebuffer(const struct fdt_framebuffer *fb, int result)
 	fdt_framebuffer_report(fb);
 }
 
-/* fdt_framebuffer on a tree, with the log read from its file where the tree
- * says it is: /chosen/log is read from the tree, the framebuffer from the
- * file, whose length bounds the scan on the host. args: <log> <ram-end>
- * [<base> <window> <image-end>]; the last three widen the window
- * (fdt_withheld). */
+/* The framebuffer the tree hands over and the line the loader prints, once
+ * fdt_fb_from_tree read its node (or found none): placed as the loader
+ * places it. withheld is what fdt_withheld named, or none. */
+static void report_framebuffer_of_node(struct fdt *fdt, const struct fdt_withheld *withheld,
+				       uint64_t ram_end)
+{
+	struct fdt_framebuffer fb;
+
+	if (fdt_fb_from_tree(fdt, &fb) > 0) {
+		fb.status = fdt_framebuffer_placed(&fb, ram_end, withheld) != 0 ? FDT_FB_OK
+										: FDT_FB_REFUSED;
+	} else if (fb.in_tree) {
+		fb.status = FDT_FB_REFUSED;
+	}
+	report_framebuffer(&fb, fb.status == FDT_FB_OK ? 1 : fb.status == FDT_FB_NONE ? 0 : -1);
+}
+
+/* fdt_framebuffer on a tree, step by step as the loader runs it, with the
+ * log read from its file where the tree says it is: the log of the file
+ * when the tree names one and it states a framebuffer; else the node
+ * "simple-framebuffer" of the tree; else what the log says. The last three
+ * arguments widen the window (fdt_withheld). args: <log> <ram-end>
+ * [<base> <window> <image-end>] */
 static void report_framebuffer_of_tree(struct fdt *fdt, char **args)
 {
 	struct fdt_withheld withheld = {0, {{0, 0}}, 0, FDT_WITHHELD_NONE};
 	struct fdt_framebuffer fb;
 	struct fdt_region log;
 	const char *why = "";
+	const char *refusal = "";
 	uint32_t log_size = 0;
+	uint64_t ram_end = hex(args[1]);
 	uint8_t *text;
 
-	text = load(args[0], &log_size);
-	if (text == 0) {
-		pl011_puts(0, "no log\n");
-		return;
+	if (args[2] != 0) {
+		fdt_withheld(fdt, hex(args[2]), hex(args[3]), hex(args[4]), &withheld);
 	}
-	if (!fdt_bootloader_log(fdt, &log, &why)) {
-		fb.status = FDT_FB_NONE;
-		fb.refusal = why;
-		report_framebuffer(&fb, 0);
-	} else {
-		if (args[2] != 0) {
-			fdt_withheld(fdt, hex(args[2]), hex(args[3]), hex(args[4]), &withheld);
+	fb.status = FDT_FB_NONE;
+	fb.refusal = "the tree has no /chosen/log";
+	fb.base = 0;
+	fb.width = fb.height = fb.stride = fb.depth = 0;
+	fb.statement[0] = 0;
+	fb.in_tree = 0;
+	if (fdt_bootloader_log(fdt, &log, &why)) {
+		text = load(args[0], &log_size);
+		if (text == 0) {
+			pl011_puts(0, "no log\n");
+			return;
 		}
-		fdt_framebuffer_in(text, log_size, hex(args[1]), &withheld, &fb);
-		report_framebuffer(&fb, fb.status == FDT_FB_OK	   ? 1
-					: fb.status == FDT_FB_NONE ? 0
-								   : -1);
+		fdt_framebuffer_in(text, log_size, ram_end, &withheld, &fb);
+		free(text);
+		if (fb.status != FDT_FB_NONE) {
+			report_framebuffer(&fb, fb.status == FDT_FB_OK ? 1 : -1);
+			return;
+		}
+		refusal = fb.refusal;
 	}
-	free(text);
+	if (fdt_fb_from_tree(fdt, &fb) > 0) {
+		fb.status = fdt_framebuffer_placed(&fb, ram_end, &withheld) != 0 ? FDT_FB_OK
+										 : FDT_FB_REFUSED;
+	} else if (fb.in_tree) {
+		fb.status = FDT_FB_REFUSED;
+	} else if (refusal[0] != '\0' && fb.status == FDT_FB_NONE) {
+		fb.refusal = refusal; /* a log and no node: what the log says stands */
+	}
+	report_framebuffer(&fb, fb.status == FDT_FB_OK ? 1 : fb.status == FDT_FB_NONE ? 0 : -1);
+}
+
+/* fb-tree: the node "simple-framebuffer" of the tree alone. args: <ram-end>
+ * [<base> <window> <image-end>] */
+static void report_framebuffer_of_node_of_tree(struct fdt *fdt, char **args)
+{
+	struct fdt_withheld withheld = {0, {{0, 0}}, 0, FDT_WITHHELD_NONE};
+
+	if (args[1] != 0) {
+		fdt_withheld(fdt, hex(args[1]), hex(args[2]), hex(args[3]), &withheld);
+	}
+	report_framebuffer_of_node(fdt, &withheld, hex(args[0]));
 }
 
 /* fdt_framebuffer_placed alone. args: <base> <width> <height> <stride>
@@ -320,6 +368,12 @@ int main(int argc, char **argv)
 		report_framebuffer(&fb, result);
 	} else if (ok && (argc == 5 || argc == 8) && string_is(argv[2], "framebuffer")) {
 		report_framebuffer_of_tree(&fdt, argv + 3);
+	} else if ((argc == 4 || argc == 7) && string_is(argv[2], "fb-tree")) {
+		if (ok) {
+			report_framebuffer_of_node_of_tree(&fdt, argv + 3);
+		} else {
+			pl011_puts(0, "no tree\n");
+		}
 	} else if (argc >= 8 && string_is(argv[2], "fb-placed")) {
 		report_placed(argv + 3);
 	} else {

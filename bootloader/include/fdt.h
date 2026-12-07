@@ -73,6 +73,9 @@ struct fdt_framebuffer {
 
 	uint32_t at;
 	int status;
+	/* Read from a node of the tree, not from the log of the bootloader
+	 * (fdt_fb_from_tree). */
+	int in_tree;
 };
 
 struct fdt {
@@ -175,6 +178,19 @@ int fdt_bootloader_log(const struct fdt *fdt, struct fdt_region *out, const char
  */
 int fdt_fb_from_log(const uint8_t *log, uint32_t size, struct fdt_framebuffer *out);
 /*
+ * The framebuffer a node of the tree describes, for a firmware that sets
+ * none and keeps no log: under QEMU, where the tree of a test declares one
+ * in RAM that the loader withholds (/reserved-memory). The node is one whose
+ * compatible strings hold "simple-framebuffer" (Devicetree specification,
+ * "simple-framebuffer"), with reg, width, height, stride and a format of
+ * "a8r8g8b8" or "x8r8g8b8": 32 bits in a pixel, a byte each of alpha or
+ * padding, red, green, blue, the layout of the framebuffer the bootloader of
+ * the Pi 5 sets at 32 bpp. The pixels must hold in reg. 1 if read, 0 if the
+ * tree states none, -1 if it states one the loader cannot read (*refusal
+ * says why; status stays FDT_FB_NONE: fdt_framebuffer refuses it). No output.
+ */
+int fdt_fb_from_tree(const struct fdt *fdt, struct fdt_framebuffer *out);
+/*
  * Whether the kernel may draw in a framebuffer that fdt_fb_from_log read:
  * it must lie whole outside the window the kernel is given (ram_end is its
  * end), or inside one of the ranges the kernel withholds. 1 if so, else 0
@@ -184,9 +200,10 @@ int fdt_framebuffer_placed(struct fdt_framebuffer *fb, uint64_t ram_end,
 			   const struct fdt_withheld *withheld);
 /*
  * The framebuffer as boot_args.Video will describe it, or why none: the one
- * of the log, if the kernel may draw in it. The ranges are those of a widened
- * window (fdt_withheld); with today's window the framebuffer only has to lie
- * above it. No output.
+ * of the log, if the kernel may draw in it; else the one a node of the tree
+ * describes (fdt_fb_from_tree), placed the same way. The ranges are those of
+ * a widened window (fdt_withheld); with today's window the framebuffer only
+ * has to lie above it. No output.
  */
 void fdt_framebuffer_in(const uint8_t *log, uint32_t size, uint64_t ram_end,
 			const struct fdt_withheld *withheld, struct fdt_framebuffer *out);

@@ -1,0 +1,156 @@
+From f6136768bdf399116fa93d0e62f882fb346bdd11 Mon Sep 17 00:00:00 2001
+From: elkir0 <anthony.dhaene@gmail.com>
+Date: Mon, 7 Dec 2026 10:45:58 -0400
+Subject: [PATCH] iokit: the display shows the latest frame ten times a second
+
+Upstream: ios-sweet 0056, "sweet-fb-throttled-present" (dipa-studio/ios-sweet,
+xnu/patches/0056-sweet-fb-throttled-present.patch, at 45263be), MIT,
+Copyright (c) 2026 dipa-studio: iokit/Kernel/arm/SweetFramebuffer.cpp.
+
+A swap (IOMobileFramebuffer selector 5) now only records the 0x46c bytes
+of the frame; the vsync timer copies the enabled layers of the latest
+frame into the framebuffer every fFlushTicks ticks: ten times a second by
+default, and the boot argument dtvfb_hz sets the rate (0, or 60 and above:
+every tick).  On the phone of ios-sweet, where backboardd presents at
+60 Hz, the copy on every swap took the whole CPU (NOTES.md, boot 0055n).
+
+For BCM2712 and tvOS: the code is that of ios-sweet under the names of
+this tree (DtvFramebuffer::present, dtvfb_hz); the count of swaps is
+logged every 1000 on the serial line; the new fields are cleared in
+start().
+
+Under QEMU (virt machine), 2026-12-07: built with the series ("undefined
+symbols: 0").  Exercised once the root is read-write (0057),
+/chosen/display-scale = 1 and 0059: "dtv fb: swap 3 layer 0 surface 3
+1920x1080 fmt 0x42475241 bpr 7680 a 0,0 1920x1080 b 0,0 1920x1080", the
+first of sixteen logged presents in the boot (log
+qemu_20261207-s3d-d8-a.log, 4572), and the framebuffer read back from the
+RAM of the guest holds one pixel value (black): the layer 0 of backboardd
+was copied there.  Without the root read-write, no swap reached the
+kernel in the boots of the morning.
+On the board: pending.
+
+Signed-off-by: elkir0 <anthony.dhaene@gmail.com>
+---
+ iokit/Kernel/arm/DtvFramebuffer.cpp | 54 +++++++++++++++++++++++++++--
+ 1 file changed, 51 insertions(+), 3 deletions(-)
+
+diff --git a/iokit/Kernel/arm/DtvFramebuffer.cpp b/iokit/Kernel/arm/DtvFramebuffer.cpp
+index 395fcfb..bfa621b 100644
+--- a/iokit/Kernel/arm/DtvFramebuffer.cpp
++++ b/iokit/Kernel/arm/DtvFramebuffer.cpp
+@@ -24,8 +24,10 @@
+  * Everything else is accepted.  On the serial line, the first calls of each
+  * selector on each connection are logged with the name of the process.
+  *
+- * SwapEnd copies the enabled layers' surfaces into the framebuffer (no
+- * scaling, CPU copy). Vsync (notification type 5) is a 60 Hz timer that
++ * SwapEnd records the frame; the vsync timer copies the enabled layers'
++ * surfaces of the latest one into the framebuffer (no scaling, CPU copy)
++ * every fFlushTicks ticks, ten times a second unless dtvfb_hz says otherwise.
++ * Vsync (notification type 5) is a 60 Hz timer that
+  * sends (count, mach_absolute_time, 0) as 32-bit halves to clients that
+  * enabled it, through the port they registered (IOConnectSetNotificationPort).
+  *
+@@ -44,6 +46,10 @@
+  * the kernel console is not ported: on these boards the console is on the
+  * serial line (serial=1 or 3), and the switch of PE_initialize_console after
+  * the lockdown of the kernel writes read-only data (ios-sweet 0067).
++ *
++ * ios-sweet 0056, sweet-fb-throttled-present (MIT, Copyright (c) 2026
++ * dipa-studio): the swap records the frame and the vsync timer presents the
++ * latest one (boot-arg dtvfb_hz for the rate, sweetfb_hz there).
+  */
+ #include "DtvSurface.h"
+ 
+@@ -78,6 +84,7 @@ enum {
+ #define DTV_FB_NOTIFY_VSYNC           5
+ #define DTV_FB_VSYNC_US               16667
+ #define DTV_FB_DOT_PITCH              55      /* ppi, a 40-inch 1080p panel: what an Apple TV answers is not known */
++#define DTV_FB_FLUSH_HZ               10      /* frames shown per second (boot-arg dtvfb_hz) */
+ #define DTV_FB_FORMAT_BGRA            0x42475241
+ 
+ /* The name IOMobileFramebuffer.framework matches by class: any registered
+@@ -109,11 +116,15 @@ public:
+ 	IOLock       *fLock;            /* swaps and client list */
+ 	OSArray      *fClients;
+ 	uint32_t      fSwapID;
++	uint8_t       fPending[DTV_FB_SWAP_REC_SIZE];  /* the latest swap, not shown yet */
++	bool          fDirty;
++	uint32_t      fFlushTicks;   /* vsync ticks between copies to the framebuffer */
+ 
+ 	bool start(IOService *provider) APPLE_KEXT_OVERRIDE;
+ 	void addClient(DtvFramebufferUserClient *client);
+ 	void removeClient(DtvFramebufferUserClient *client);
+ 	void swap(const uint8_t *rec);
++	void present(const uint8_t *rec);
+ };
+ 
+ OSDefineMetaClassAndStructors(DtvFramebuffer, IOMobileFramebuffer);
+@@ -205,6 +216,11 @@ DtvFramebuffer::start(IOService *provider)
+ 		return false;
+ 	}
+ 	fVsync->setTimeoutUS(DTV_FB_VSYNC_US);
++	uint32_t hz = DTV_FB_FLUSH_HZ;
++	PE_parse_boot_argn("dtvfb_hz", &hz, sizeof(hz));
++	fFlushTicks = (hz == 0 || hz >= 60) ? 1 : 60 / hz;
++	bzero(fPending, sizeof(fPending));
++	fDirty = false;
+ 	if (PE_parse_boot_argn("dtvfb_pattern", &pattern, sizeof(pattern)) && pattern != 0) {
+ 		dtv_fb_paint_pattern(this);
+ 	}
+@@ -236,7 +252,20 @@ DtvFramebuffer::vsyncFired(OSObject *owner, IOTimerEventSource *sender)
+ 		    (DtvFramebufferUserClient *)fb->fClients->getObject(i);
+ 		client->notify(DTV_FB_NOTIFY_VSYNC, values, 6);
+ 	}
++	bool flush = fb->fDirty && (count % fb->fFlushTicks) == 0;
++	uint8_t *rec = NULL;
++	if (flush) {
++		rec = (uint8_t *)IOMallocData(DTV_FB_SWAP_REC_SIZE);
++		if (rec != NULL) {
++			memcpy(rec, fb->fPending, DTV_FB_SWAP_REC_SIZE);
++			fb->fDirty = false;
++		}
++	}
+ 	IOLockUnlock(fb->fLock);
++	if (rec != NULL) {
++		fb->present(rec);
++		IOFreeData(rec, DTV_FB_SWAP_REC_SIZE);
++	}
+ 	sender->setTimeoutUS(DTV_FB_VSYNC_US);
+ }
+ 
+@@ -268,10 +297,29 @@ get32(const uint8_t *p, uint32_t off)
+ }
+ 
+ static uint32_t dtv_fb_swaps_logged;
++static uint64_t dtv_fb_swap_count;
+ 
+-/* Copy each enabled layer's surface into the framebuffer (no scaling). */
++/*
++ * A swap only records the frame.  Copying the layers into the framebuffer on
++ * every swap took the whole CPU of the phone of ios-sweet, where backboardd
++ * presents at 60 Hz (ios-sweet NOTES.md, boot 0055n): the vsync timer shows
++ * the latest frame every fFlushTicks ticks.
++ */
+ void
+ DtvFramebuffer::swap(const uint8_t *rec)
++{
++	IOLockLock(fLock);
++	memcpy(fPending, rec, DTV_FB_SWAP_REC_SIZE);
++	fDirty = true;
++	IOLockUnlock(fLock);
++	if ((++dtv_fb_swap_count % 1000) == 0) {
++		IOLog("dtv fb: %llu swaps\n", dtv_fb_swap_count);
++	}
++}
++
++/* Copy each enabled layer's surface into the framebuffer (no scaling). */
++void
++DtvFramebuffer::present(const uint8_t *rec)
+ {
+ 	uint32_t mask = get32(rec, 0x104);
+ 
+-- 
+2.52.0
+

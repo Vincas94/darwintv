@@ -1,0 +1,613 @@
+From 6fd3ba56ace098b0633483559e1e7dd055eedacf Mon Sep 17 00:00:00 2001
+From: elkir0 <anthony.dhaene@gmail.com>
+Date: Mon, 7 Dec 2026 10:18:32 -0400
+Subject: [PATCH] iokit: IOMobileFramebuffer on the framebuffer the loader
+ hands over
+
+backboardd draws the interface of tvOS through a service of the class
+IOMobileFramebuffer: IOMobileFramebuffer.framework counts the children of
+/arm-io whose device_type is display-subsystem, waits for as many services
+of that class, opens each and swaps layers of IOSurface into it.  The tree
+tools/adt builds names one display now (/arm-io/disp0); the kernel had no
+service for it, and under QEMU backboardd aborted twenty seconds after each
+of its starts.
+
+Ported from dipa-studio/ios-sweet (MIT licence, Copyright (c) 2026
+dipa-studio): patch 0046, sweet-iosurface-iomfb (its iokit/Kernel/arm/
+SweetFramebuffer.cpp), read in a clone at 45263be.
+
+What it does:
+
+- DtvFramebuffer, an IOMobileFramebuffer (the base class keeps that name:
+  the framework matches by class), matched on the /arm-io/disp0 nub by
+  darwintv,boot-framebuffer.
+- Its memory is the framebuffer of the bootloader, as the loader hands it
+  to XNU in boot_args.Video: on the Pi 5 read from the log of the
+  bootloader, under QEMU from a node simple-framebuffer of the tree the
+  guest is given.  The address is taken as the console of XNU takes it.
+  That memory is published as an IOSurface and answered as the default
+  surface of a layer (selector 3).
+- The user client answers the selectors CoreAnimation calls: 3, 4
+  (SwapBegin), 5 (SwapEnd: a record of 0x46c bytes names four layers by
+  IOSurface id, with a source and a destination rectangle each, and a mask
+  of the enabled ones), 7, 8, 18, 28 and 72; the others are accepted and
+  logged.  SwapEnd copies the enabled layers into the framebuffer (no
+  scaling).  Vsync is a timer of 60 Hz that sends its count and
+  mach_absolute_time, as 32-bit halves, to the clients that asked for the
+  notification of type 5.
+
+What changed for this tree: the guard (BCM2712), the names (Dtv*), the
+address masked as the console of XNU masks it, and the pause of the kernel
+console is not ported: on these boards the console is on the serial line
+(serial=1 or 3), and the switch of PE_initialize_console after the lockdown
+of the kernel writes read-only data (ios-sweet 0067).  With dtvfb_pattern=1
+four bands (white, blue, green, red) are painted when the service starts,
+through the mapping a swap copies to: on the board they are read on the
+capture of the HDMI output; under QEMU they are the reverse of the bands
+the test paints before the boot, so a frame read back tells what this
+service wrote, and a present from both.
+
+Under QEMU (virt machine), on the root tvos-root-display-d1 of
+2026-12-07: the loader hands the framebuffer over ("fb: 0x80000000
+1920x1080x32, stride 7680, from the tree's simple-framebuffer"), "dtv
+fb: 1920x1080 stride 7680 at 0x80000000, default surface 1", and
+IOMobileFramebuffer.framework finds and opens the service from
+MobileGestaltHelper ("dtv fb: MobileGestaltHelper opened the display",
+"dtv fb: MobileGestaltHelper sel 8 in 0/0 out 2/0 -> 0x0").  With
+dtvfb_pattern=1, the four bands are read back from the RAM of the guest
+on the host: 100 % of the pixels.  backboardd never opens the display in
+these boots: it aborts before, on the path of a container that
+containermanagerd does not give (the diagnostic commit of the series
+prints why).  So no swap reached the kernel, and the selectors of
+CoreAnimation (3, 4, 5, 72) are not exercised.
+
+Not on the Pi 5.  The dot pitch answers 55 ppi (a panel of 40 inches in
+1080p): what an Apple TV answers is not known.
+
+Signed-off-by: elkir0 <anthony.dhaene@gmail.com>
+---
+ iokit/Kernel/arm/DtvFramebuffer.cpp | 505 ++++++++++++++++++++++++++++
+ iokit/KernelConfigTables.cpp        |   5 +
+ iokit/conf/files.arm64              |   1 +
+ 3 files changed, 511 insertions(+)
+ create mode 100644 iokit/Kernel/arm/DtvFramebuffer.cpp
+
+diff --git a/iokit/Kernel/arm/DtvFramebuffer.cpp b/iokit/Kernel/arm/DtvFramebuffer.cpp
+new file mode 100644
+index 0000000..395fcfb
+--- /dev/null
++++ b/iokit/Kernel/arm/DtvFramebuffer.cpp
+@@ -0,0 +1,505 @@
++/*
++ * Built-in IOMobileFramebuffer for the BCM2712 kernel: the framebuffer the
++ * EEPROM bootloader of the Raspberry Pi set (1920x1080 a8r8g8b8 in RAM; the
++ * display scans it out by itself, with no firmware running) as the main
++ * display, driven by CoreAnimation's CPU renderer.
++ *
++ * IOMobileFramebuffer.framework (iOS 16.7) counts /arm-io children with
++ * device_type "display-subsystem", waits for that many services matching
++ * IOServiceMatching("IOMobileFramebuffer"), opens each with type 0 and
++ * reads canvas-width/canvas-height from the service's provider. The class
++ * here (DtvFramebuffer, an IOMobileFramebuffer) matches the /arm-io/disp0
++ * nub. The framework of tvOS 16.6 carries the same strings (read in its
++ * subcache .03: display-subsystem, ext-display-subsystem, canvas-width,
++ * canvas-height, external, AppleTV, paravirtualizedgraphics,gpu).
++ *
++ * User client selectors used by CoreAnimation:
++ *   3  GetLayerDefaultSurface [layer, ?] -> [IOSurface port name]
++ *   4  SwapBegin -> [swap id]
++ *   5  SwapEnd, struct 0x46c: +0x50 swap id, +0x54 IOSurface id per layer
++ *      (4 layers), +0x64 rect a / +0xc4 rect b per layer (int x,y,w,h),
++ *      +0x104 enabled layer mask
++ *   6  SwapWait, 7 GetID, 8 GetDisplaySize -> [w, h], 18 IsMainDisplay,
++ *   28 GetDotPitch, 72 Enable/DisableNotifications [func, refcon, type, 0]
++ * Everything else is accepted.  On the serial line, the first calls of each
++ * selector on each connection are logged with the name of the process.
++ *
++ * SwapEnd copies the enabled layers' surfaces into the framebuffer (no
++ * scaling, CPU copy). Vsync (notification type 5) is a 60 Hz timer that
++ * sends (count, mach_absolute_time, 0) as 32-bit halves to clients that
++ * enabled it, through the port they registered (IOConnectSetNotificationPort).
++ *
++ * The framebuffer itself is published as an IOSurface and returned as the
++ * default framebuffer surface. Its address, size and stride are those the
++ * loader hands XNU in boot_args.Video (PE_current_console): on the Pi 5,
++ * read from the log of the bootloader, since no node of the firmware's tree
++ * describes it (docs/facts.md, "The framebuffer the bootloader sets"); under
++ * QEMU, from a node "simple-framebuffer" of the tree the guest is given.
++ *
++ * ios-sweet 0046, sweet-iosurface-iomfb (MIT, Copyright (c) 2026
++ * dipa-studio): iokit/Kernel/arm/SweetFramebuffer.cpp.  For this tree: the
++ * class is DtvFramebuffer (the base class keeps the name IOMobileFramebuffer,
++ * which the framework matches by class), the address of the video is taken
++ * as XNU's own console takes it (bit 0 and bit 1 cleared), and the pause of
++ * the kernel console is not ported: on these boards the console is on the
++ * serial line (serial=1 or 3), and the switch of PE_initialize_console after
++ * the lockdown of the kernel writes read-only data (ios-sweet 0067).
++ */
++#include "DtvSurface.h"
++
++#if defined(BCM2712)
++#include <IOKit/IOService.h>
++#include <IOKit/IOUserClient.h>
++#include <IOKit/IOKitKeys.h>
++#include <IOKit/IOLib.h>
++#include <IOKit/IOLocks.h>
++#include <IOKit/IOWorkLoop.h>
++#include <IOKit/IOTimerEventSource.h>
++#include <IOKit/system.h>
++#include <pexpert/pexpert.h>
++#include <kern/clock.h>
++#include <sys/proc.h>
++
++enum {
++	kDtvFBGetLayerDefaultSurface  = 3,
++	kDtvFBSwapBegin               = 4,
++	kDtvFBSwapEnd                 = 5,
++	kDtvFBSwapWait                = 6,
++	kDtvFBGetID                   = 7,
++	kDtvFBGetDisplaySize          = 8,
++	kDtvFBIsMainDisplay           = 18,
++	kDtvFBGetDotPitch             = 28,
++	kDtvFBNotifications           = 72,
++};
++
++#define DTV_FB_SWAP_REC_SIZE          0x46c
++#define DTV_FB_LAYERS                 4
++#define DTV_FB_NOTIFY_TYPES           8
++#define DTV_FB_NOTIFY_VSYNC           5
++#define DTV_FB_VSYNC_US               16667
++#define DTV_FB_DOT_PITCH              55      /* ppi, a 40-inch 1080p panel: what an Apple TV answers is not known */
++#define DTV_FB_FORMAT_BGRA            0x42475241
++
++/* The name IOMobileFramebuffer.framework matches by class: any registered
++ * subclass is a display of the framework (ios-sweet NOTES.md, "IOMFB display
++ * matching"). */
++class IOMobileFramebuffer : public IOService {
++	OSDeclareDefaultStructors(IOMobileFramebuffer);
++};
++
++OSDefineMetaClassAndStructors(IOMobileFramebuffer, IOService);
++
++class DtvFramebufferUserClient;
++
++class DtvFramebuffer : public IOMobileFramebuffer {
++	OSDeclareDefaultStructors(DtvFramebuffer);
++
++	IOWorkLoop         *fWorkLoop;
++	IOTimerEventSource *fVsync;
++	uint64_t            fVsyncCount;
++
++	static void vsyncFired(OSObject *owner, IOTimerEventSource *sender);
++
++public:
++	uint64_t      fPhys;
++	uint32_t      fWidth, fHeight, fRowBytes;
++	uintptr_t     fPixels;          /* kernel mapping of the framebuffer */
++	IOMemoryMap  *fMap;
++	DtvSurface *fSurface;           /* the framebuffer as an IOSurface */
++	IOLock       *fLock;            /* swaps and client list */
++	OSArray      *fClients;
++	uint32_t      fSwapID;
++
++	bool start(IOService *provider) APPLE_KEXT_OVERRIDE;
++	void addClient(DtvFramebufferUserClient *client);
++	void removeClient(DtvFramebufferUserClient *client);
++	void swap(const uint8_t *rec);
++};
++
++OSDefineMetaClassAndStructors(DtvFramebuffer, IOMobileFramebuffer);
++
++class DtvFramebufferUserClient : public IOUserClient {
++	OSDeclareDefaultStructors(DtvFramebufferUserClient);
++
++public:
++	DtvFramebuffer        *fFB;
++	task_t              fTask;
++	mach_port_t         fPort;
++	io_user_reference_t fFunc[DTV_FB_NOTIFY_TYPES];
++	io_user_reference_t fRefcon[DTV_FB_NOTIFY_TYPES];
++	char                fName[24];       /* the process that opened, for the log */
++	uint8_t             fCalls[64];      /* calls of each selector on this connection */
++
++	bool initWithTask(task_t owningTask, void *securityID, UInt32 type) APPLE_KEXT_OVERRIDE;
++	bool start(IOService *provider) APPLE_KEXT_OVERRIDE;
++	IOReturn clientClose(void) APPLE_KEXT_OVERRIDE;
++	IOReturn registerNotificationPort(mach_port_t port, UInt32 type,
++	    io_user_reference_t refCon) APPLE_KEXT_OVERRIDE;
++	IOReturn externalMethod(uint32_t selector, IOExternalMethodArguments *args,
++	    IOExternalMethodDispatch *dispatch, OSObject *target,
++	    void *reference) APPLE_KEXT_OVERRIDE;
++	void notify(uint32_t type, const uint64_t *values, uint32_t count);
++};
++
++OSDefineMetaClassAndStructors(DtvFramebufferUserClient, IOUserClient);
++
++/*
++ * With dtvfb_pattern=1, four bands (white, blue, green, red) are painted at
++ * start, through the mapping a swap copies to: on the board, they are read on
++ * the capture of the HDMI output; under QEMU, the order is the reverse of the
++ * bands the test paints before the boot (notes-t3/s3/display/qemu-display.sh),
++ * so a frame read back tells what this service wrote from what was there,
++ * and a present from both.  A pixel is a little-endian word A R G B: blue is
++ * its first byte, as XNU's own console writes it (video_console.c,
++ * v_pixelFormat "BBBBBBBBGGGGGGGGRRRRRRRR").
++ */
++static void
++dtv_fb_paint_pattern(DtvFramebuffer *fb)
++{
++	static const uint32_t bands[4] = { 0xffffffffu, 0xff0000ffu, 0xff00ff00u, 0xffff0000u };
++	uint32_t *pixels = (uint32_t *)fb->fPixels;
++
++	for (uint32_t y = 0; y < fb->fHeight; y++) {
++		uint32_t band = bands[y * 4u / fb->fHeight];
++		for (uint32_t x = 0; x < fb->fWidth; x++) {
++			pixels[y * (fb->fRowBytes / 4u) + x] = band;
++		}
++	}
++}
++
++bool
++DtvFramebuffer::start(IOService *provider)
++{
++	PE_Video video;
++	int pattern = 0;
++
++	if (!IOService::start(provider)) {
++		return false;
++	}
++	PE_current_console(&video);
++	/* As XNU's console takes it (video_console.c, initialize_screen): bit 0
++	 * says the address is physical, and the low bits are no address. */
++	fPhys = video.v_baseAddr & ~3ULL;
++	fWidth = (uint32_t)video.v_width;
++	fHeight = (uint32_t)video.v_height;
++	fRowBytes = (uint32_t)video.v_rowBytes;
++	if (fPhys == 0 || fWidth == 0 || fHeight == 0 || fRowBytes < fWidth * 4 ||
++	    video.v_depth != 32) {
++		IOLog("dtv fb: no framebuffer of 32 bpp was handed over\n");
++		return false;
++	}
++	fLock = IOLockAlloc();
++	fClients = OSArray::withCapacity(4);
++	fSurface = dtv_surface_create_physical(fPhys, fWidth, fHeight, fRowBytes, DTV_FB_FORMAT_BGRA);
++	fPixels = fSurface != NULL ? fSurface->kernelAddress() : 0;
++	fWorkLoop = IOWorkLoop::workLoop();
++	if (fLock == NULL || fClients == NULL || fPixels == 0 || fWorkLoop == NULL) {
++		IOLog("dtv fb: setup failed\n");
++		OSSafeReleaseNULL(fSurface);    /* stays published: also held by the table */
++		OSSafeReleaseNULL(fWorkLoop);
++		return false;
++	}
++	fVsync = IOTimerEventSource::timerEventSource(this, &DtvFramebuffer::vsyncFired);
++	if (fVsync == NULL || fWorkLoop->addEventSource(fVsync) != kIOReturnSuccess) {
++		IOLog("dtv fb: no vsync timer\n");
++		return false;
++	}
++	fVsync->setTimeoutUS(DTV_FB_VSYNC_US);
++	if (PE_parse_boot_argn("dtvfb_pattern", &pattern, sizeof(pattern)) && pattern != 0) {
++		dtv_fb_paint_pattern(this);
++	}
++
++	setProperty(kIOUserClientClassKey, "DtvFramebufferUserClient");
++	setProperty("external", false);
++	setProperty("DisplayPipePlaneBaseAlignment", 64ULL, 32);
++	registerService();
++	IOLog("dtv fb: %ux%u stride %u at 0x%llx, default surface %u\n",
++	    fWidth, fHeight, fRowBytes, fPhys, fSurface->id);
++	return true;
++}
++
++void
++DtvFramebuffer::vsyncFired(OSObject *owner, IOTimerEventSource *sender)
++{
++	DtvFramebuffer *fb = (DtvFramebuffer *)owner;
++	uint64_t now = mach_absolute_time();
++	uint64_t count = ++fb->fVsyncCount;
++	uint64_t values[6] = {
++		(uint32_t)count, (uint32_t)(count >> 32),
++		(uint32_t)now, (uint32_t)(now >> 32),
++		0, 0,
++	};
++
++	IOLockLock(fb->fLock);
++	for (unsigned int i = 0; i < fb->fClients->getCount(); i++) {
++		DtvFramebufferUserClient *client =
++		    (DtvFramebufferUserClient *)fb->fClients->getObject(i);
++		client->notify(DTV_FB_NOTIFY_VSYNC, values, 6);
++	}
++	IOLockUnlock(fb->fLock);
++	sender->setTimeoutUS(DTV_FB_VSYNC_US);
++}
++
++void
++DtvFramebuffer::addClient(DtvFramebufferUserClient *client)
++{
++	IOLockLock(fLock);
++	fClients->setObject(client);
++	IOLockUnlock(fLock);
++}
++
++void
++DtvFramebuffer::removeClient(DtvFramebufferUserClient *client)
++{
++	IOLockLock(fLock);
++	unsigned int i = fClients->getNextIndexOfObject(client, 0);
++	if (i != (unsigned int)-1) {
++		fClients->removeObject(i);
++	}
++	IOLockUnlock(fLock);
++}
++
++static uint32_t
++get32(const uint8_t *p, uint32_t off)
++{
++	uint32_t v;
++	memcpy(&v, p + off, 4);
++	return v;
++}
++
++static uint32_t dtv_fb_swaps_logged;
++
++/* Copy each enabled layer's surface into the framebuffer (no scaling). */
++void
++DtvFramebuffer::swap(const uint8_t *rec)
++{
++	uint32_t mask = get32(rec, 0x104);
++
++	for (uint32_t layer = 0; layer < DTV_FB_LAYERS; layer++) {
++		uint32_t id = get32(rec, 0x54 + 4 * layer);
++		const uint8_t *a = rec + 0x64 + 16 * layer;
++		const uint8_t *b = rec + 0xc4 + 16 * layer;
++		int32_t sx = (int32_t)get32(a, 0), sy = (int32_t)get32(a, 4);
++		int32_t dx = (int32_t)get32(b, 0), dy = (int32_t)get32(b, 4);
++		int32_t w = (int32_t)get32(b, 8), h = (int32_t)get32(b, 12);
++
++		if (!(mask & (1u << layer)) || id == 0) {
++			continue;
++		}
++		DtvSurface *s = dtv_surface_copy(id);
++		if (dtv_fb_swaps_logged < 16) {
++			dtv_fb_swaps_logged++;
++			IOLog("dtv fb: swap %u layer %u surface %u %ux%u fmt 0x%x bpr %u a %d,%d %ux%u b %d,%d %dx%d\n",
++			    get32(rec, 0x50), layer, id, s ? s->width : 0, s ? s->height : 0,
++			    s ? s->pixelFormat : 0, s ? s->bytesPerRow : 0, sx, sy, get32(a, 8),
++			    get32(a, 12), dx, dy, w, h);
++		}
++		if (s == NULL || s == fSurface) {
++			OSSafeReleaseNULL(s);
++			continue;
++		}
++		uintptr_t src = s->kernelAddress();
++		uint32_t bpe = s->bytesPerElement ? s->bytesPerElement : 4;
++		if (w <= 0 || h <= 0) {
++			w = (int32_t)s->width;
++			h = (int32_t)s->height;
++		}
++		if (sx < 0 || sy < 0) {
++			sx = sy = 0;
++		}
++		if (dx < 0 || dy < 0) {
++			dx = dy = 0;
++		}
++		if (w > (int32_t)s->width - sx) {
++			w = (int32_t)s->width - sx;
++		}
++		if (h > (int32_t)s->height - sy) {
++			h = (int32_t)s->height - sy;
++		}
++		if (w > (int32_t)fWidth - dx) {
++			w = (int32_t)fWidth - dx;
++		}
++		if (h > (int32_t)fHeight - dy) {
++			h = (int32_t)fHeight - dy;
++		}
++		uint64_t last = (uint64_t)s->offset + (uint64_t)(sy + h - 1) * s->bytesPerRow +
++		    (uint64_t)(sx + w) * 4;
++		if (w <= 0 || h <= 0 || s->elementWidth != 1 || s->elementHeight != 1 ||
++		    s->memory == NULL || last > s->memory->getLength()) {
++			src = 0;
++		}
++		if (src != 0 && bpe == 4) {
++			for (int32_t y = 0; y < h; y++) {
++				memcpy((void *)(fPixels + (uint64_t)(dy + y) * fRowBytes + (uint64_t)dx * 4),
++				    (const void *)(src + s->offset + (uint64_t)(sy + y) * s->bytesPerRow + (uint64_t)sx * 4),
++				    (size_t)w * 4);
++			}
++		}
++		s->release();
++	}
++}
++
++bool
++DtvFramebufferUserClient::initWithTask(task_t owningTask, void *securityID, UInt32 type)
++{
++	if (!IOUserClient::initWithTask(owningTask, securityID, type)) {
++		return false;
++	}
++	fTask = owningTask;
++	return true;
++}
++
++bool
++DtvFramebufferUserClient::start(IOService *provider)
++{
++	fFB = OSDynamicCast(DtvFramebuffer, provider);
++	if (fFB == NULL || !IOUserClient::start(provider)) {
++		return false;
++	}
++	bzero(fCalls, sizeof(fCalls));
++	proc_selfname(fName, sizeof(fName));
++	IOLog("dtv fb: %s opened the display\n", fName);
++	fFB->addClient(this);
++	return true;
++}
++
++IOReturn
++DtvFramebufferUserClient::clientClose(void)
++{
++	if (fFB != NULL) {
++		fFB->removeClient(this);
++		IOLockLock(fFB->fLock);
++		mach_port_t old = fPort;
++		fPort = MACH_PORT_NULL;
++		IOLockUnlock(fFB->fLock);
++		if (old != MACH_PORT_NULL) {
++			releaseNotificationPort(old);
++		}
++		IOLog("dtv fb: %s closed the display\n", fName);
++	}
++	terminate();
++	return kIOReturnSuccess;
++}
++
++IOReturn
++DtvFramebufferUserClient::registerNotificationPort(mach_port_t port, __unused UInt32 type,
++    __unused io_user_reference_t refCon)
++{
++	mach_port_t old;
++	IOLockLock(fFB->fLock);
++	old = fPort;
++	fPort = port;
++	IOLockUnlock(fFB->fLock);
++	if (old != MACH_PORT_NULL) {
++		releaseNotificationPort(old);
++	}
++	return kIOReturnSuccess;
++}
++
++/* Called with the framebuffer lock held. */
++void
++DtvFramebufferUserClient::notify(uint32_t type, const uint64_t *values, uint32_t count)
++{
++	OSAsyncReference64 ref;
++
++	if (type >= DTV_FB_NOTIFY_TYPES || fFunc[type] == 0 || fPort == MACH_PORT_NULL) {
++		return;
++	}
++	bzero(ref, sizeof(ref));
++	setAsyncReference64(ref, fPort, (mach_vm_address_t)fFunc[type], fRefcon[type], fTask);
++	sendAsyncResult64WithOptions(ref, kIOReturnSuccess, (io_user_reference_t *)values, count,
++	    kIOUserNotifyOptionCanDrop);
++}
++
++/*
++ * The serial line is the only witness of a boot under QEMU: the first calls
++ * of each selector on a connection are logged, with the name of the process,
++ * so that each life of a daemon that crashes and restarts (it opens again)
++ * reads in full.
++ */
++#define DTV_FB_LOG_CALLS           4
++
++IOReturn
++DtvFramebufferUserClient::externalMethod(uint32_t selector, IOExternalMethodArguments *args,
++    __unused IOExternalMethodDispatch *dispatch, __unused OSObject *target,
++    __unused void *reference)
++{
++	IOReturn ret = kIOReturnSuccess;
++	uint64_t out[2] = { 0, 0 };
++	uint32_t outCount = 0;
++
++	switch (selector) {
++	case kDtvFBGetLayerDefaultSurface:
++		out[0] = dtv_surface_port_in_task(fFB->fSurface, fTask);
++		outCount = 1;
++		break;
++	case kDtvFBSwapBegin:
++		IOLockLock(fFB->fLock);
++		out[0] = ++fFB->fSwapID;
++		IOLockUnlock(fFB->fLock);
++		outCount = 1;
++		break;
++	case kDtvFBSwapEnd: {
++		uint8_t rec[DTV_FB_SWAP_REC_SIZE];
++		if (args->structureInputDescriptor != NULL ||
++		    args->structureInputSize < DTV_FB_SWAP_REC_SIZE) {
++			ret = kIOReturnBadArgument;
++			break;
++		}
++		memcpy(rec, args->structureInput, sizeof(rec));
++		fFB->swap(rec);
++		break;
++	}
++	case kDtvFBGetID:
++		out[0] = 0;
++		outCount = 1;
++		break;
++	case kDtvFBGetDisplaySize:
++		out[0] = fFB->fWidth;
++		out[1] = fFB->fHeight;
++		outCount = 2;
++		break;
++	case kDtvFBIsMainDisplay:
++		out[0] = 1;
++		outCount = 1;
++		break;
++	case kDtvFBGetDotPitch:
++		out[0] = DTV_FB_DOT_PITCH;
++		outCount = 1;
++		break;
++	case kDtvFBNotifications:
++		if (args->scalarInputCount >= 3 && args->scalarInput[2] < DTV_FB_NOTIFY_TYPES) {
++			uint32_t type = (uint32_t)args->scalarInput[2];
++			IOLockLock(fFB->fLock);
++			fFunc[type] = args->scalarInput[0];
++			fRefcon[type] = args->scalarInput[1];
++			IOLockUnlock(fFB->fLock);
++			IOLog("dtv fb: %s notifications type %u %s\n", fName, type,
++			    args->scalarInput[0] ? "on" : "off");
++		}
++		break;
++	case kDtvFBSwapWait:
++	default:
++		break;
++	}
++
++	for (uint32_t i = 0; i < args->scalarOutputCount; i++) {
++		args->scalarOutput[i] = i < outCount ? out[i] : 0;
++	}
++	if (args->structureOutputDescriptor == NULL && args->structureOutput != NULL) {
++		bzero(args->structureOutput, args->structureOutputSize);
++	}
++	/* The counter stops at its limit: a byte that wraps would log again. */
++	if (selector >= 64) {
++		IOLog("dtv fb: %s sel %u in %u/%u out %u/%u -> 0x%x\n", fName, selector,
++		    args->scalarInputCount, args->structureInputSize,
++		    args->scalarOutputCount, args->structureOutputSize, ret);
++	} else if (fCalls[selector] < DTV_FB_LOG_CALLS) {
++		bool last = ++fCalls[selector] == DTV_FB_LOG_CALLS;
++		IOLog("dtv fb: %s sel %u in %u/%u out %u/%u -> 0x%x%s\n", fName, selector,
++		    args->scalarInputCount, args->structureInputSize,
++		    args->scalarOutputCount, args->structureOutputSize, ret, last ? " (then quiet)" : "");
++	}
++	return ret;
++}
++#endif /* BCM2712 */
+diff --git a/iokit/KernelConfigTables.cpp b/iokit/KernelConfigTables.cpp
+index 0d38295..a25328f 100644
+--- a/iokit/KernelConfigTables.cpp
++++ b/iokit/KernelConfigTables.cpp
+@@ -46,6 +46,11 @@ const char * gIOKernelConfigTables =
+     "     'IOProviderClass' = IOResources;"
+     "     'IOMatchCategory' = DtvSurfaceRoot;"
+     "   },"
++    "   {"
++    "     'IOClass'         = DtvFramebuffer;"
++    "     'IOProviderClass' = IOPlatformDevice;"
++    "     'IONameMatch'     = 'darwintv,boot-framebuffer';"
++    "   },"
+ #endif
+     "   {"
+     "     'IOClass'         = IOPanicPlatform;"
+diff --git a/iokit/conf/files.arm64 b/iokit/conf/files.arm64
+index 6460d01..d268e93 100644
+--- a/iokit/conf/files.arm64
++++ b/iokit/conf/files.arm64
+@@ -9,3 +9,4 @@ iokit/Kernel/arm/AppleARMSMP.cpp    					optional iokitcpp
+ iokit/Kernel/arm/BCM2712PlatformExpert.cpp				optional iokitcpp
+ iokit/Kernel/arm/DtvEntitlements.cpp                           optional iokitcpp
+ iokit/Kernel/arm/DtvSurface.cpp                               optional iokitcpp
++iokit/Kernel/arm/DtvFramebuffer.cpp                            optional iokitcpp
+-- 
+2.52.0
+

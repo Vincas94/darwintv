@@ -1269,6 +1269,7 @@ int fdt_fb_from_log(const uint8_t *log, uint32_t size, struct fdt_framebuffer *o
 	out->width = out->height = out->stride = out->depth = 0;
 	out->statement[0] = 0;
 	out->at = 0;
+	out->in_tree = 0;
 	while (p < log_end && result == 0) {
 		struct fdt_scan line;
 		const uint8_t *next;
@@ -1350,6 +1351,71 @@ int fdt_bootloader_log(const struct fdt *fdt, struct fdt_region *out, const char
 	return out->start >= first && out->start + out->size <= top;
 }
 
+/* A property of four bytes, as one number; 0 if the node has no such property. */
+static int prop_u32(const struct fdt *fdt, int node, const char *name, uint32_t *value)
+{
+	struct fdt_prop prop;
+
+	if (fdt_prop(fdt, node, name, &prop) == 0 || prop.len != 4) {
+		return 0;
+	}
+	*value = get32(fdt, prop_offset(fdt, &prop));
+	return 1;
+}
+
+int fdt_fb_from_tree(const struct fdt *fdt, struct fdt_framebuffer *out)
+{
+	struct fdt_prop prop;
+	struct fdt_region region;
+	uint32_t address_cells;
+	uint32_t size_cells;
+	int node;
+	int parent;
+
+	out->status = FDT_FB_NONE;
+	out->refusal = "the tree has no node simple-framebuffer";
+	out->base = 0;
+	out->width = out->height = out->stride = out->depth = 0;
+	out->statement[0] = 0;
+	out->at = 0;
+	out->in_tree = 0;
+	node = find_compatible(fdt, "simple-framebuffer");
+	if (node < 0) {
+		return 0;
+	}
+	out->in_tree = 1;
+	out->refusal = "its reg cannot be read";
+	parent = parent_of(fdt, node);
+	address_cells = fdt_cells(fdt, parent, "#address-cells", FDT_ADDRESS_CELLS);
+	size_cells = fdt_cells(fdt, parent, "#size-cells", FDT_SIZE_CELLS);
+	if (fdt_regions(fdt, node, "reg", &region, 1, address_cells, size_cells) != 1) {
+		return -1;
+	}
+	out->refusal = "its width, height or stride cannot be read";
+	if (!prop_u32(fdt, node, "width", &out->width) ||
+	    !prop_u32(fdt, node, "height", &out->height) ||
+	    !prop_u32(fdt, node, "stride", &out->stride)) {
+		return -1;
+	}
+	out->refusal = "a format the loader does not hand to the kernel";
+	if (fdt_prop(fdt, node, "format", &prop) == 0 ||
+	    (!prop_is_string(&prop, "a8r8g8b8") && !prop_is_string(&prop, "x8r8g8b8"))) {
+		return -1;
+	}
+	out->refusal = "a size the loader cannot read";
+	if (out->width == 0u || out->height == 0u || out->stride == 0u ||
+	    out->stride % out->width != 0u) {
+		return -1;
+	}
+	out->depth = 32u;
+	out->base = region.start;
+	out->refusal = "the pixels do not hold in its reg";
+	if ((uint64_t)out->height * out->stride > region.size) {
+		return -1;
+	}
+	return 1;
+}
+
 int fdt_framebuffer_placed(struct fdt_framebuffer *fb, uint64_t ram_end,
 			   const struct fdt_withheld *withheld)
 {
@@ -1395,14 +1461,31 @@ void fdt_framebuffer(const struct fdt *fdt, uint64_t ram_end, const struct fdt_w
 		     struct fdt_framebuffer *out)
 {
 	struct fdt_region log;
+	const char *refusal = "";
+	int result;
 
 	out->status = FDT_FB_NONE;
 	out->refusal = "the tree has no /chosen/log";
-	if (!fdt_bootloader_log(fdt, &log, &out->refusal)) {
-		return;
+	out->in_tree = 0;
+	if (fdt_bootloader_log(fdt, &log, &out->refusal)) {
+		fdt_framebuffer_in((const uint8_t *)(uintptr_t)log.start, (uint32_t)log.size,
+				   ram_end, withheld, out);
+		if (out->status != FDT_FB_NONE) {
+			return; /* the log states one, handed over or refused: it stands */
+		}
+		refusal = out->refusal;
 	}
-	fdt_framebuffer_in((const uint8_t *)(uintptr_t)log.start, (uint32_t)log.size, ram_end,
-			   withheld, out);
+	/* No log, or none stated in it: a node of the tree may describe one, which
+	 * the loader may be unable to read, or the kernel be unable to draw in. */
+	result = fdt_fb_from_tree(fdt, out);
+	if (result > 0) {
+		out->status = fdt_framebuffer_placed(out, ram_end, withheld) != 0 ? FDT_FB_OK
+										  : FDT_FB_REFUSED;
+	} else if (result < 0) {
+		out->status = FDT_FB_REFUSED;
+	} else if (refusal[0] != '\0' && out->status == FDT_FB_NONE) {
+		out->refusal = refusal; /* a log and no node: what the log says stands */
+	}
 }
 
 void fdt_framebuffer_report(const struct fdt_framebuffer *fb)
@@ -1420,7 +1503,8 @@ void fdt_framebuffer_report(const struct fdt_framebuffer *fb)
 		report_decimal(fb->depth);
 		pl011_puts(PL011_BASE, ", stride ");
 		report_decimal(fb->stride);
-		pl011_puts(PL011_BASE, ", from the bootloader's log\n");
+		pl011_puts(PL011_BASE, fb->in_tree ? ", from the tree's simple-framebuffer\n"
+						   : ", from the bootloader's log\n");
 		return;
 	}
 	if (fb->status == FDT_FB_REFUSED) {

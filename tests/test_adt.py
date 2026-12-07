@@ -7,6 +7,10 @@ import pytest
 from tools.adt.adt import (
     BNCH_SENTENCE,
     CHOSEN_OF_APPLE_KEXTS,
+    DISPLAY_COMPATIBLE,
+    DISPLAY_HEIGHT,
+    DISPLAY_SCALE,
+    DISPLAY_WIDTH,
     MANIFEST_PROPERTIES_OF_OURS,
     MANIFEST_PROPERTY_SLOTS,
     PI5,
@@ -49,6 +53,7 @@ def test_pi5_adt_contains_required_nodes() -> None:
     assert b"arm,gic-400" in blob
     assert b"arm,armv8-timer" in blob
     assert b"Raspberry Pi 5 Model B" in blob
+    assert b"display-subsystem" in blob
 
 
 def test_pi5_adt_is_deterministic() -> None:
@@ -202,6 +207,31 @@ def test_xnu_finds_what_it_panics_without(
         assert "reg" in cpu_props
 
 
+@pytest.mark.parametrize(("build", "board", "uart", "gic"), CONSOLES, ids=["pi5", "virt"])
+def test_arm_io_names_one_display(
+    build: Callable[[], bytes], board: Board, uart: int, gic: list[tuple[int, int]]
+) -> None:
+    """/arm-io/disp0: what IOMobileFramebuffer.framework counts and reads (a child whose
+    device_type is display-subsystem, with a canvas), and what the framebuffer of ours
+    matches (its compatible string); one display, and no reg: the memory of the
+    framebuffer is not in the tree."""
+    _root_props, children = parse_tree(build())
+    _arm_io_props, arm_io = children["arm-io"]
+    display_props, display_children = arm_io["disp0"]
+    assert display_children == {}
+    assert display_props["device_type"] == b"display-subsystem\0"
+    assert display_props["compatible"] == DISPLAY_COMPATIBLE.encode() + b"\0"
+    assert display_props["canvas-width"] == u32(DISPLAY_WIDTH)
+    assert display_props["canvas-height"] == u32(DISPLAY_HEIGHT)
+    assert "reg" not in display_props
+    assert [
+        name
+        for name, (props, _children) in arm_io.items()
+        if props.get("device_type") == b"display-subsystem\0"
+    ] == ["disp0"]
+    assert (DISPLAY_WIDTH, DISPLAY_HEIGHT) == (1920, 1080)
+
+
 def test_virt_adt_is_deterministic() -> None:
     assert virt_adt() == virt_adt()
 
@@ -234,6 +264,20 @@ def test_chosen_carries_what_apple_kexts_read(build: Callable[[], bytes]) -> Non
         assert read_prop(build(), "/chosen", name) == expected
     assert read_prop(build(), "/chosen", "crypto-hash-method") == b"sha1\0"
     assert read_prop(build(), "/chosen", "mix-n-match-prevention-status") == bytes(4)
+
+
+@pytest.mark.parametrize("build", [pi5_adt, virt_adt], ids=["pi5", "virt"])
+def test_chosen_carries_the_scale_of_the_display(build: Callable[[], bytes]) -> None:
+    """/chosen/display-scale: four bytes, DISPLAY_SCALE.
+
+    libMobileGestalt reads it in /chosen for the scale of the main screen.  Without it,
+    backboardd builds a display mode "infxinf@0x (1920x1080/0) 60Hz", FrontBoardServices
+    refuses it and backboardd dies by SIGTRAP on each of its lives (under QEMU,
+    2026-12-07, logs/qemu_20261207-s3d-d7-a.log).  The device tree of the IPSW
+    (DeviceTree.j42dap, /chosen) has the property, four zero bytes that iBoot fills.
+    """
+    assert read_prop(build(), "/chosen", "display-scale") == u32(DISPLAY_SCALE)
+    assert read_prop(build(), "/chosen", "display-scale") == b"\x01\x00\x00\x00"
 
 
 @pytest.mark.parametrize("build", [pi5_adt, virt_adt], ids=["pi5", "virt"])

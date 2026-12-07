@@ -33,6 +33,9 @@ node of the firmware's tree describes it, its line in the log of the bootloader
 does (``/chosen/log``), as the UART shows it. The statement is read from lines
 of the two captures, and where the framebuffer may be is checked against the
 window the kernel is given and the ranges it withholds (``fdt_framebuffer``).
+Where no firmware sets a framebuffer and no log states one (the virt machine
+of QEMU, in the tests of the display), a node "simple-framebuffer" of the tree
+may describe one, in RAM the loader withholds (``fdt_fb_from_tree``).
 
 ``DTV_LOADER_FDT_DRIVER`` names a prebuilt driver to test instead of the one
 compiled here, for example one linked with another revision of ``fdt.c``.
@@ -1246,13 +1249,16 @@ def test_a_malformed_tree_terminates_and_stays_inside_the_blob(
 ) -> None:
     """Every command answers and exits. Under the sanitizers a read past the tree
     or a fault fails the run; a hang hits the timeout of the driver."""
-    tree = corrupt(build(bench_tree()))
+    tree = corrupt(build(with_framebuffer_node(bench_tree())))
     driver.report(tree)
     driver.limit(tree)
     driver.cells(tree, "/reserved-memory", "#size-cells")
     driver.run(tree, "initrd")
     driver.withheld(tree, BENCH_BASE, BENCH_WINDOW, BENCH_IMAGE_END)
     driver.withheld(tree, BENCH_BASE, BENCH_WINDOW, BENCH_IMAGE_END, readable=False)
+    driver.run(
+        tree, "fb-tree", "0x100000000", hex(BENCH_BASE), hex(BENCH_WINDOW), hex(BENCH_IMAGE_END)
+    )
 
 
 def test_a_tree_that_is_no_tree_gives_the_window(driver: Driver) -> None:
@@ -2299,8 +2305,216 @@ def test_without_a_log_or_a_framebuffer_nothing_is_handed_over(driver: Driver) -
     )
     assert framebuffer_of_tree(driver, bench_with(NETWORK_BANKS), BOOTLOADER_LOG, 0x100000000) == (
         0,
-        "fb:      none: the tree has no /chosen/log",
+        "fb:      none: the tree has no node simple-framebuffer",
     )
+
+
+# The framebuffer of the tests of the display under QEMU: no firmware sets one
+# on the virt machine and its tree keeps no log, so the tree of the test
+# declares it (notes-t3/s3/display/qemu-display.sh): RAM the loader withholds,
+# as a child of /reserved-memory, and a node "simple-framebuffer" (Devicetree
+# specification): 1920x1080, stride 7680, a8r8g8b8, the framebuffer the
+# bootloader of the Pi 5 sets over the network.
+QEMU_FRAMEBUFFER: Region = (0x80000000, 0x800000)
+QEMU_FB_LINE = (
+    "fb:      0x0000000080000000 1920x1080x32, stride 7680, from the tree's simple-framebuffer"
+)
+FB_NO_NODE = "fb:      none: the tree has no node simple-framebuffer"
+
+
+def with_framebuffer_node(root: Node, **changes: bytes | None) -> Node:
+    """The tree with a node that describes a framebuffer at 2 GiB: the
+    properties of the binding, less those a change sets to None, plus those
+    it replaces. The tree is returned."""
+    props: dict[str, bytes] = {
+        "compatible": strings("simple-framebuffer"),
+        "reg": reg((0x80000000, 0x7E9000)),
+        "width": cells(1920),
+        "height": cells(1080),
+        "stride": cells(7680),
+        "format": strings("a8r8g8b8"),
+    }
+    for name, value in changes.items():
+        if value is None:
+            del props[name]
+        else:
+            props[name] = value
+    root.add(Node("framebuffer@80000000", props))
+    return root
+
+
+def qemu_tree(**changes: bytes | None) -> bytes:
+    """The tree of the QEMU proof with one bank of 4 GiB, the framebuffer among
+    the reserved children, and its node."""
+    root = bench_tree(banks=((0x40000000, 0x100000000),), reserved=(QEMU_FRAMEBUFFER,))
+    with_framebuffer_node(root, **changes)
+    return build(root)
+
+
+def framebuffer_of_node(
+    driver: Driver, tree: bytes, ram_end: int, *widened: int
+) -> tuple[int, str]:
+    """What the node of the tree hands over (fb-tree): its result and the line
+    the loader prints; the last three arguments widen the window."""
+    text = driver.run(tree, "fb-tree", hex(ram_end), *map(hex, widened))
+    found = FB_OUTPUT.fullmatch(text)
+    assert found is not None, text
+    return int(found[1]), found[2]
+
+
+QEMU_END = 0x140000000
+QEMU_WIDENED = (QEMU_BASE, QEMU_WINDOW, QEMU_IMAGE_END)
+
+
+def test_the_framebuffer_a_node_of_the_tree_describes(driver: Driver) -> None:
+    """The tree hands over what its node states, once the loader withholds the
+    RAM of it: the line says it comes from the tree. In a window the kernel is
+    given whole it is refused like any framebuffer, and a window that stops
+    below it takes it. x8r8g8b8 is a8r8g8b8 to the loader."""
+    tree = qemu_tree()
+    got = driver.withheld(tree, *QEMU_WIDENED)
+    assert (got.status, got.ranges) == (WITHHELD_WIDENED, [QEMU_FRAMEBUFFER])
+    assert framebuffer_of_node(driver, tree, QEMU_END, *QEMU_WIDENED) == (1, QEMU_FB_LINE)
+    x8r8g8b8 = qemu_tree(format=strings("x8r8g8b8"))
+    assert framebuffer_of_node(driver, x8r8g8b8, QEMU_END, *QEMU_WIDENED) == (1, QEMU_FB_LINE)
+
+    # The node among others, and its compatible strings among others.
+    root = bench_tree(banks=((0x40000000, 0x100000000),), reserved=(QEMU_FRAMEBUFFER,))
+    with_framebuffer_node(root, compatible=strings("acme,panel", "simple-framebuffer"))
+    root.add(Node("chosen", {"boot-args": strings("serial=3")}))
+    assert framebuffer_of_node(driver, build(root), QEMU_END, *QEMU_WIDENED) == (1, QEMU_FB_LINE)
+
+    # Two size cells from the root: the reg of the node is read with them.
+    root = bench_tree(
+        banks=((0x40000000, 0x100000000),), reserved=(QEMU_FRAMEBUFFER,), root_cells=(2, 2)
+    )
+    with_framebuffer_node(root, reg=reg((0x80000000, 0x7E9000), size_cells=2))
+    assert framebuffer_of_node(driver, build(root), QEMU_END, *QEMU_WIDENED) == (1, QEMU_FB_LINE)
+
+    # Today's window: one bank, nothing withheld, and the framebuffer is RAM the
+    # kernel would allocate. A window that stops below it takes it.
+    not_withheld = build(bench_tree(banks=((0x40000000, 0x100000000),), reserved=()))
+    assert driver.withheld(not_withheld, QEMU_BASE, QEMU_WINDOW).status == WITHHELD_NONE
+    got, line = framebuffer_of_node(driver, not_withheld, 0x100000000)
+    assert (got, line) == (0, FB_NO_NODE)
+    assert framebuffer_of_node(driver, not_withheld, QEMU_END) == (0, FB_NO_NODE)
+    root = bench_tree(banks=((0x40000000, 0x100000000),), reserved=())
+    not_withheld = build(with_framebuffer_node(root))
+    got, line = framebuffer_of_node(driver, not_withheld, 0x100000000)
+    assert got == -1
+    assert_refused(line, "memory the kernel would allocate")
+    assert framebuffer_of_node(driver, not_withheld, 0x80000000) == (1, QEMU_FB_LINE)
+
+
+def test_without_a_node_the_tree_states_no_framebuffer(driver: Driver) -> None:
+    for tree in (
+        build(bench_tree(banks=((0x40000000, 0x100000000),), reserved=(QEMU_FRAMEBUFFER,))),
+        build(bench_tree()),
+        build(bench_tree(root_cells=(1, 1))),
+    ):
+        assert framebuffer_of_node(driver, tree, QEMU_END, *QEMU_WIDENED) == (0, FB_NO_NODE)
+    # A node of another kind, with the properties of one: not one.
+    root = bench_tree(banks=((0x40000000, 0x100000000),), reserved=(QEMU_FRAMEBUFFER,))
+    with_framebuffer_node(root, compatible=strings("acme,panel"))
+    assert framebuffer_of_node(driver, build(root), QEMU_END, *QEMU_WIDENED) == (0, FB_NO_NODE)
+
+
+NODE_DEFECTS = [
+    # (what the node lacks or says, why the loader refuses it)
+    pytest.param({"reg": None}, "its reg cannot be read", id="no-reg"),
+    pytest.param({"reg": cells(0x80000000)}, "its reg cannot be read", id="reg-of-one-cell"),
+    pytest.param({"width": None}, "its width, height or stride cannot be read", id="no-width"),
+    pytest.param({"height": None}, "its width, height or stride cannot be read", id="no-height"),
+    pytest.param({"stride": None}, "its width, height or stride cannot be read", id="no-stride"),
+    pytest.param(
+        {"height": cells(1080, 0)},
+        "its width, height or stride cannot be read",
+        id="height-of-eight-bytes",
+    ),
+    pytest.param(
+        {"format": None}, "a format the loader does not hand to the kernel", id="no-format"
+    ),
+    pytest.param(
+        {"format": strings("r5g6b5")},
+        "a format the loader does not hand to the kernel",
+        id="sixteen-bits",
+    ),
+    pytest.param(
+        {"format": strings("a8r8g8b8", "x8r8g8b8")},
+        "a format the loader does not hand to the kernel",
+        id="two-strings",
+    ),
+    pytest.param(
+        {"format": b"a8r8g8b8x"},
+        "a format the loader does not hand to the kernel",
+        id="unterminated",
+    ),
+    pytest.param(
+        {"stride": cells(7681)}, "a size the loader cannot read", id="stride-not-a-multiple"
+    ),
+    pytest.param({"height": cells(1081)}, "the pixels do not hold in its reg", id="past-its-reg"),
+]
+
+
+@pytest.mark.parametrize(("changes", "reason"), NODE_DEFECTS)
+def test_a_node_the_loader_cannot_read(
+    driver: Driver, changes: dict[str, bytes], reason: str
+) -> None:
+    """Each defect of the node is refused with its reason, and nothing is handed
+    over; the RAM of it is withheld all the same, as the tree asks."""
+    tree = qemu_tree(**changes)
+    got = driver.withheld(tree, *QEMU_WIDENED)
+    assert (got.status, got.ranges) == (WITHHELD_WIDENED, [QEMU_FRAMEBUFFER])
+    got, line = framebuffer_of_node(driver, tree, QEMU_END, *QEMU_WIDENED)
+    assert got == -1
+    assert_refused(line, reason)
+
+
+def test_the_log_of_the_bootloader_stands_over_the_node(driver: Driver) -> None:
+    """With a log that states a framebuffer, the node counts for nothing, handed
+    over or refused as the log's is; with a log that states none, the node is
+    read; with neither, what the log says is printed."""
+
+    def logged(root: Node, log: bytes) -> bytes:
+        root.add(Node("chosen", {"log": cells(BENCH_LOG[0], len(log))}))
+        return build(root)
+
+    root = bench_tree(banks=NETWORK_BANKS, reserved=())
+    with_framebuffer_node(root)
+    tree = logged(root, BOOTLOADER_LOG)
+    assert framebuffer_of_tree(
+        driver, tree, BOOTLOADER_LOG, 0x100000000, BENCH_BASE, BENCH_WINDOW, BENCH_IMAGE_END
+    ) == (1, NETWORK_FB_LINE)
+    # The log's framebuffer where the kernel would allocate: refused as the log's.
+    root = bench_tree(banks=((0x0, 0x100000000),), reserved=())
+    with_framebuffer_node(root, reg=reg((0x3F400000, 0xC00000)))
+    log = BOOTLOADER_LOG
+    got, line = framebuffer_of_tree(driver, logged(root, log), log, 0x100000000)
+    assert got == -1
+    assert_refused(line, "memory the kernel would allocate", "FB0 " + NETWORK_STATEMENT)
+
+    no_statement = BOOTLOADER_LOG.replace(
+        log_record(0x00F71F7D, f"FB0 {NETWORK_STATEMENT}".encode()), b""
+    )
+    # A log that states none, and a node in the hole the loader withholds.
+    root = bench_tree(banks=NETWORK_BANKS, reserved=())
+    with_framebuffer_node(root, reg=reg((0x3F400000, 0x7E9000)))
+    tree = logged(root, no_statement)
+    assert framebuffer_of_tree(
+        driver, tree, no_statement, 0x100000000, BENCH_BASE, BENCH_WINDOW, BENCH_IMAGE_END
+    ) == (
+        1,
+        "fb:      0x000000003f400000 1920x1080x32, stride 7680, from the tree's simple-framebuffer",
+    )
+    # A log that states none, and a node the loader cannot read: refused.
+    root = bench_tree(banks=NETWORK_BANKS, reserved=())
+    with_framebuffer_node(root, format=strings("r5g6b5"))
+    got, line = framebuffer_of_tree(driver, logged(root, no_statement), no_statement, 0x100000000)
+    assert (got, line) == (-1, "fb:      refused: a format the loader does not hand to the kernel")
+    # A log that states none, and no node.
+    assert framebuffer_of_tree(
+        driver, tree_with_log(NETWORK_BANKS, len(no_statement)), no_statement, 0x100000000
+    ) == (0, "fb:      none: the log of the bootloader states no framebuffer")
 
 
 PLACEMENTS = [
