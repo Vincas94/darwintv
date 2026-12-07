@@ -69,7 +69,7 @@ Apple TV's `DeviceTree.j42dap.im4p` so `MobileGestalt` and `PineBoard` see the r
 | ADT | after the kernel |
 | `boot_args` | after the ADT |
 | Kernel RAM window | `0x03000000` … min(RAM, 4 GB) |
-| Ramdisk of the firmware (`ramfsfile`) | where `ramfsaddr` says, in the lower bank only (`0x08000000` by default; at `ramfsaddr=0x40000000` the firmware refuses it). The root image, when there is one, follows the payload at the next multiple of 16 KiB: `/chosen/memory-map/RAMDisk`, withheld through `/chosen/reserved-ranges` |
+| Ramdisk of the firmware (`ramfsfile`) | where `ramfsaddr` says, in the lower bank only: `0x08000000` over the network, `0x06000000` on the card (`configs/pi5/config-netboot.txt`, `config-sdcard.txt`). At `ramfsaddr=0x40000000` the firmware refuses it; its ceiling is the device tree of the firmware, at `0x2efec200`. Over the network the firmware ends a read 30 s after its request: about 100 MB at most. From the card it read 651 MiB in 29.5 s. The root image, when there is one, follows the payload at the next multiple of 16 KiB: `/chosen/memory-map/RAMDisk`, withheld through `/chosen/reserved-ranges`; the root of the card, 616 MiB, ends at `0x2eb54000` (`docs/facts.md`, "The root of tvOS from the card") |
 
 The BCM2712 `soc` block at `0x10_7c000000` is about 65.9 GiB, well above the 16 GiB maximum RAM
 (the 16 GiB end is `0x4_0000_0000`). It is not a RAM conflict. The first boot caps the kernel
