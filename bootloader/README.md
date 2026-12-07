@@ -57,6 +57,16 @@ On a board with a firmware device tree, the loader:
 
 Without a valid payload it prints `no valid payload at` and stops. Without a device tree it
 still hands off: the payload's own window is then the only memory limit.
+
+A root image behind the payload, in the ramdisk the firmware loaded, is not copied
+(`fdt_initrd_root`). The host writes `payload.bin` as the payload, padding to 16 KiB, then the
+image, and puts the ramdisk where the whole file fits (`ramfsaddr`). The loader reads the region
+the firmware declares (`/chosen/linux,initrd-start`, `linux,initrd-end`), prints it, gives what
+stands behind the payload to `/chosen/memory-map/RAMDisk`, and withholds it from the kernel in
+`/chosen/reserved-ranges`: XNU keeps nothing out of its free memory for `/chosen/memory-map`
+(iBoot does that on a device of Apple's). The payload is packed for it with `--upper-bank` and
+with an empty `RAMDisk` to overwrite (`--ramdisk-base 0 --ramdisk-size 0`). A payload alone,
+whose region ends with its own size, is taken as before.
 `make testpayload` builds a stub that prints what it was handed and checks it the way XNU's
 `start.s` does (`xnu layout: ok`); the chain is checked under QEMU (`make qemu BOARD=qemu-virt-dtb
 QEMU_EXTRA="-initrd <stub payload>"`), not yet on a Pi 5. The same command with a packed

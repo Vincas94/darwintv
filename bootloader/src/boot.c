@@ -31,6 +31,16 @@
  * goes to the top of the highest bank and the property names what is no RAM
  * or the firmware's inside it. The image, the ADT and boot_args stay where the
  * first rule put them, below the first reservation.
+ *
+ * A root image that the firmware loaded behind the payload, in the ramdisk
+ * /chosen/linux,initrd-start names, is not copied: its range goes to
+ * /chosen/memory-map/RAMDisk of the ADT, and XNU mounts it from there as a
+ * memory device (rd=md0). A payload alone ends with its own size; the root
+ * begins at the first 16 KiB boundary past it (fdt_initrd_root). XNU keeps
+ * nothing out of its free memory for /chosen/memory-map: iBoot does that on a
+ * device of Apple's, and the firmware of these boards does not reserve its
+ * ramdisk. So the root is withheld like the RAM that is no RAM, in
+ * /chosen/reserved-ranges: the payload has to carry the property (Q37).
  */
 
 #include "adt.h"
@@ -144,10 +154,11 @@ static void random_seed(uint8_t *seed, uint64_t dtb)
 	}
 }
 
-void boot_handoff(const struct fdt *fdt, uint64_t dtb, const struct payload_info *info)
-    __attribute__((noreturn));
+void boot_handoff(const struct fdt *fdt, uint64_t dtb, const struct payload_info *info,
+		  const struct fdt_region *initrd) __attribute__((noreturn));
 
-void boot_handoff(const struct fdt *fdt, uint64_t dtb, const struct payload_info *info)
+void boot_handoff(const struct fdt *fdt, uint64_t dtb, const struct payload_info *info,
+		  const struct fdt_region *initrd)
 {
 	const struct payload_header *header = info->header;
 	const uint8_t *payload = info->adt - header->adt_offset;
@@ -164,6 +175,8 @@ void boot_handoff(const struct fdt *fdt, uint64_t dtb, const struct payload_info
 	struct boot_args *args;
 	struct fdt_withheld withheld;
 	struct fdt_framebuffer fb;
+	struct fdt_region root;
+	int have_root;
 	int len;
 	uint32_t i;
 
@@ -223,6 +236,41 @@ void boot_handoff(const struct fdt *fdt, uint64_t dtb, const struct payload_info
 			ram_end = withheld.end;
 		}
 	}
+	/* The image of a root that the firmware loaded behind the payload, in the
+	 * ramdisk it declares: it stays where it is, and the kernel mounts it from
+	 * there. It has to be RAM, inside the window of the kernel. */
+	have_root = initrd != 0 && fdt_initrd_root(initrd, header->total_size, &root);
+	if (have_root) {
+		uint64_t root_end;
+
+		if (root.start > ram_end || root.size > ram_end - root.start) {
+			fail("root image is outside the RAM of the kernel");
+		}
+		for (i = 0; i < (uint32_t)withheld.count; i++) {
+			const struct fdt_region *kept = &withheld.ranges[i];
+
+			if (root.start < kept->start + kept->size &&
+			    kept->start < root.start + root.size) {
+				fail("root image covers RAM the kernel withholds");
+			}
+		}
+		if (!adt_has_prop(info->adt, "/chosen", "reserved-ranges", RESERVED_RANGES_SIZE)) {
+			fail("a root behind the payload asks for /chosen/reserved-ranges in the "
+			     "ADT");
+		}
+		if (withheld.count >= FDT_MAX_WITHHELD) {
+			fail("no range left in /chosen/reserved-ranges for the root image");
+		}
+		/* Whole pages, and the ranges stay sorted by start. */
+		root_end = align_up(root.start + root.size, PAGE_16K);
+		for (i = (uint32_t)withheld.count;
+		     i > 0 && withheld.ranges[i - 1].start > root.start; i--) {
+			withheld.ranges[i] = withheld.ranges[i - 1];
+		}
+		withheld.ranges[i].start = root.start;
+		withheld.ranges[i].size = root_end - root.start;
+		withheld.count++;
+	}
 	mem_size = ram_end - phys_base;
 	/* The framebuffer the bootloader set, read before anything is copied: the
 	 * kernel's console will draw in it if the tree says where it is. */
@@ -272,6 +320,12 @@ void boot_handoff(const struct fdt *fdt, uint64_t dtb, const struct payload_info
 		}
 	}
 
+	if (have_root &&
+	    (adt_put_u64_at(adt, "/chosen/memory-map", "RAMDisk", 0, root.start) == 0 ||
+	     adt_put_u64_at(adt, "/chosen/memory-map", "RAMDisk", 1, root.size) == 0)) {
+		fail("ADT lacks /chosen/memory-map/RAMDisk of 16 bytes");
+	}
+
 	/* 4. boot_args, right behind the ADT. */
 	if (info->cmdline_size == 0 || info->cmdline_size > BOOT_LINE_LENGTH ||
 	    info->cmdline[info->cmdline_size - 1] != '\0') {
@@ -317,6 +371,10 @@ void boot_handoff(const struct fdt *fdt, uint64_t dtb, const struct payload_info
 	fdt_framebuffer_report(&fb);
 	report("adt:     ", adt_pa);
 	report("args:    ", args_pa);
+	if (have_root) {
+		report("root:    ", root.start);
+		report("root end:", root.start + root.size);
+	}
 
 	/* 4b. Floating point and SIMD on, before the kernel enables them itself.
 	 * XNU's start.s enables them with one write to CPACR_EL1 and no context

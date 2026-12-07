@@ -11,6 +11,8 @@
  */
 
 #define FDT_MAX_SIZE 0x00800000u
+/* The page of XNU: a root begins on one. */
+#define FDT_ROOT_ALIGN 0x4000u
 #define FDT_MAX_BANKS 16
 /* The page XNU manages on these boards, and the unit of a withheld range. */
 #define FDT_PAGE_16K 0x4000u
@@ -106,6 +108,13 @@ int fdt_regions(const struct fdt *fdt, int node, const char *name, struct fdt_re
 		uint32_t address_cells, uint32_t size_cells);
 /* /chosen/linux,initrd-start..-end: where a ramdisk was loaded, if any. */
 int fdt_initrd(const struct fdt *fdt, struct fdt_region *out);
+/*
+ * The image of a root that the firmware loaded behind the payload, in the
+ * ramdisk of fdt_initrd: it begins at the first multiple of 16 KiB past the
+ * payload (payload_size bytes, header->total_size) and ends where the firmware
+ * says. A region that ends with the payload holds no root: 0, no output.
+ */
+int fdt_initrd_root(const struct fdt_region *initrd, uint64_t payload_size, struct fdt_region *out);
 /* The memory reservation block that precedes the structure block. */
 int fdt_reserved(const struct fdt *fdt, struct fdt_region *out, int max);
 /*

@@ -10,6 +10,7 @@
  *   loader_fdt_host <tree.dtb> limit <base> <window>     hexadecimal, as 0x...
  *   loader_fdt_host <tree.dtb> cells <path> <property>   effective cells, or 99
  *   loader_fdt_host <tree.dtb> initrd
+ *   loader_fdt_host <tree.dtb> initrd-root <payload size>   hexadecimal, as 0x...
  *   loader_fdt_host <tree.dtb> withheld <base> <window> <image-end>
  *   loader_fdt_host <tree.dtb> withheld-unreadable <base> <window> <image-end>
  *   loader_fdt_host <tree.dtb> log
@@ -255,6 +256,7 @@ int main(int argc, char **argv)
 	struct fdt fdt;
 	struct fdt unreadable = {0, 0, 0, 0};
 	struct fdt_framebuffer fb;
+	struct fdt_region root;
 	uint32_t size = 0;
 	uint8_t *blob;
 	int ok;
@@ -289,6 +291,19 @@ int main(int argc, char **argv)
 			pl011_puts(0, "\n");
 		} else {
 			pl011_puts(0, "initrd: none\n");
+		}
+	} else if (argc == 4 && string_is(argv[2], "initrd-root")) {
+		/* What the loader hands to the kernel when the payload has that many
+		 * bytes: the root behind it in the region, or none. */
+		if (ok && fdt_initrd(&fdt, &region) &&
+		    fdt_initrd_root(&region, hex(argv[3]), &root)) {
+			pl011_puts(0, "root: ");
+			pl011_put_hex(0, (uintptr_t)root.start);
+			pl011_puts(0, "+");
+			pl011_put_hex(0, (uintptr_t)root.size);
+			pl011_puts(0, "\n");
+		} else {
+			pl011_puts(0, "root: none\n");
 		}
 	} else if (argc == 6 && string_is(argv[2], "withheld")) {
 		report_withheld(ok ? &fdt : 0, argv + 3);

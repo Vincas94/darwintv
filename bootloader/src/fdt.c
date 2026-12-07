@@ -536,6 +536,8 @@ int fdt_initrd(const struct fdt *fdt, struct fdt_region *out)
 {
 	struct fdt_prop start;
 	struct fdt_prop end;
+	uint64_t first;
+	uint64_t last;
 	uint32_t cells;
 	int node = fdt_path(fdt, "/chosen");
 
@@ -550,9 +552,36 @@ int fdt_initrd(const struct fdt *fdt, struct fdt_region *out)
 	    (uint32_t)start.len != 4u * cells || (uint32_t)end.len != 4u * cells) {
 		return 0;
 	}
-	out->start = read_cells(fdt, prop_offset(fdt, &start), cells);
-	out->size = read_cells(fdt, prop_offset(fdt, &end), cells) - out->start;
-	return out->size > 0 && out->size < FDT_MAX_SIZE;
+	first = read_cells(fdt, prop_offset(fdt, &start), cells);
+	last = read_cells(fdt, prop_offset(fdt, &end), cells);
+	out->start = first;
+	out->size = last - first;
+	/* The region is as long as what the firmware loaded, a root of gigabytes
+	 * included: the size of the tree does not bound it. An end at or below the
+	 * start is not a region. */
+	return last > first;
+}
+
+int fdt_initrd_root(const struct fdt_region *initrd, uint64_t payload_size, struct fdt_region *out)
+{
+	uint64_t base;
+
+	/* A size near 2^64 would wrap when rounded up; it does not fit a region
+	 * the tree can name either. */
+	if (payload_size == 0 || payload_size > UINT64_MAX - FDT_ROOT_ALIGN ||
+	    payload_size > initrd->size) {
+		return 0;
+	}
+	base = (payload_size + FDT_ROOT_ALIGN - 1u) & ~(uint64_t)(FDT_ROOT_ALIGN - 1u);
+	/* The payload ends where the region does, or the boundary falls past its
+	 * end: there is nothing behind it. Below that, start + base is less than
+	 * the end of the region, which the tree gives. */
+	if (base >= initrd->size) {
+		return 0;
+	}
+	out->start = initrd->start + base;
+	out->size = initrd->size - base;
+	return 1;
 }
 
 int fdt_reserved(const struct fdt *fdt, struct fdt_region *out, int max)

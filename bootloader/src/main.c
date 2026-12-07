@@ -50,6 +50,7 @@ void loader_main(uint64_t dtb)
 	struct fdt fdt;
 	struct fdt_region initrd;
 	const void *payload = (const void *)(uintptr_t)PAYLOAD_ADDR;
+	int have_initrd = 0;
 	int fdt_ok;
 	uint64_t mpidr;
 	uint64_t cntfrq;
@@ -143,8 +144,15 @@ void loader_main(uint64_t dtb)
 	if (fdt_ok) {
 		fdt_report(&fdt);
 		if (fdt_initrd(&fdt, &initrd)) {
-			/* The firmware loaded the payload as a ramdisk and said where. */
+			/* The firmware loaded the payload as a ramdisk and said where: a
+			 * root may follow it in the same region. */
 			payload = (const void *)(uintptr_t)initrd.start;
+			have_initrd = 1;
+			pl011_puts(PL011_BASE, "initrd:  ");
+			pl011_put_hex(PL011_BASE, (uintptr_t)initrd.start);
+			pl011_puts(PL011_BASE, "+");
+			pl011_put_hex(PL011_BASE, (uintptr_t)initrd.size);
+			pl011_puts(PL011_BASE, "\n");
 		}
 	} else {
 		pl011_puts(PL011_BASE, "fdt:     no flattened device tree at ");
@@ -154,7 +162,7 @@ void loader_main(uint64_t dtb)
 
 	if (payload_validate(payload, PAYLOAD_MAX_SIZE, &info)) {
 		payload_print(&info);
-		boot_handoff(fdt_ok ? &fdt : 0, dtb, &info);
+		boot_handoff(fdt_ok ? &fdt : 0, dtb, &info, have_initrd ? &initrd : 0);
 	} else {
 		pl011_puts(PL011_BASE, "no valid payload at ");
 		pl011_put_hex(PL011_BASE, (uintptr_t)payload);

@@ -813,6 +813,56 @@ def test_initrd_start_and_end(driver: Driver) -> None:
     assert driver.run(build(Node("", {})), "initrd") == "initrd: none\n"
 
 
+def initrd_tree(start: int, end: int) -> bytes:
+    root = Node("", {"#address-cells": cells(2), "#size-cells": cells(2)})
+    root.add(
+        Node(
+            "chosen",
+            {
+                "linux,initrd-start": start.to_bytes(8, "big"),
+                "linux,initrd-end": end.to_bytes(8, "big"),
+            },
+        )
+    )
+    return build(root)
+
+
+def test_initrd_region_of_gigabytes_and_end_below_start(driver: Driver) -> None:
+    """The region is as long as the firmware says: not bounded by the size of the tree."""
+    bench = initrd_tree(0x40000000, 0x40000000 + 0x9CB370 + 0x9C400000)
+    found = f"initrd: 0x{0x40000000:016x}+0x{0x9CB370 + 0x9C400000:016x}\n"
+    assert driver.run(bench, "initrd") == found
+    assert driver.run(initrd_tree(0x40000000, 0x40000000), "initrd") == "initrd: none\n"
+    assert driver.run(initrd_tree(0x40001000, 0x40000000), "initrd") == "initrd: none\n"
+
+
+def test_initrd_root_after_the_payload(driver: Driver) -> None:
+    """What stands behind the payload in the region is the root, on a 16 KiB boundary."""
+    payload = 0x9CB370  # the payload of the bench, not a multiple of 16 KiB
+    root_size = 0x9C400000
+    region = 0x9CC000 + root_size  # what the host writes: the payload, padding, the image
+    bench = initrd_tree(0x40000000, 0x40000000 + region)
+    line = f"root: 0x{0x40000000 + 0x9CC000:016x}+0x{root_size:016x}\n"
+    assert driver.run(bench, "initrd-root", hex(payload)) == line
+    # The payload alone: nothing stands behind it.
+    alone = initrd_tree(0x8000000, 0x8000000 + payload)
+    assert driver.run(alone, "initrd-root", hex(payload)) == "root: none\n"
+    # Less behind it than the padding to the boundary (0xc90 here): none. A whole
+    # page behind it leaves what the padding does not take.
+    short = initrd_tree(0x8000000, 0x8000000 + payload + 0x100)
+    assert driver.run(short, "initrd-root", hex(payload)) == "root: none\n"
+    page = initrd_tree(0x8000000, 0x8000000 + payload + 0x4000)
+    line = f"root: 0x{0x8000000 + 0x9CC000:016x}+0x{0x3370:016x}\n"
+    assert driver.run(page, "initrd-root", hex(payload)) == line
+    # A payload that does not fit, no payload, or no tree.
+    assert (
+        driver.run(initrd_tree(0x8000000, 0x8000000 + payload - 1), "initrd-root", hex(payload))
+        == "root: none\n"
+    )
+    assert driver.run(bench, "initrd-root", hex(0)) == "root: none\n"
+    assert driver.run(build(Node("", {})), "initrd-root", hex(payload)) == "root: none\n"
+
+
 # --- What the kernel needs from the firmware: /psci, the cpus, the console ---
 
 
