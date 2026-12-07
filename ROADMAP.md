@@ -1,6 +1,6 @@
 # Roadmap
 
-Status as of 2026-12-06, branch `hil/pi5-bringup`. A milestone is done only when its exit
+Status as of 2026-12-07, branch `hil/pi5-bringup`. A milestone is done only when its exit
 criterion is reproducible by someone else.
 
 | Milestone | Status | Exit criterion | Main work |
@@ -20,11 +20,11 @@ A gate that is not passed within its budget stops the work.
 
 | Gate | Criterion | Where | Budget |
 |---|---|---|---|
-| G1a | Apple's `launchd` is process 1 and starts one of Apple's daemons | QEMU | three or four sessions |
-| G1b | the same | the Pi 5 | |
-| G1c | a frame of Apple's interface on HDMI, drawn by the processor | the Pi 5 | |
-| G2a | a program of ours clears the screen through Mesa | the Pi 5 | set when G1a passes |
-| G2b | CoreAnimation draws through a Metal device of ours over Mesa | the Pi 5 | set when G1a passes |
+| G1a | Apple's `launchd` is process 1 and starts one of Apple's daemons | QEMU | three or four sessions; **passed in one** (2026-12-06, 23:01) |
+| G1b | the same | the Pi 5 | none in ADR 0012 (three proposed on 2026-12-07); **not passed**: the root does not fit the ramdisk of the firmware (Q59) |
+| G1c | a frame of Apple's interface on HDMI, drawn by the processor | the Pi 5 | none in ADR 0012 (four proposed on 2026-12-07) |
+| G2a | a program of ours clears the screen through Mesa | the Pi 5 | within the six sessions of gate 2, passed by the third |
+| G2b | CoreAnimation draws through a Metal device of ours over Mesa | the Pi 5 | six sessions, G2a being passed by the third (set on 2026-12-07) |
 
 ## Deliberately deferred
 

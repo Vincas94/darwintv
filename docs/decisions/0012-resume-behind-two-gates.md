@@ -72,6 +72,14 @@ while the system volume of tvOS 16.6 is 6.1 GB and the board has 4 GB.
   for G1a.
 - `NEXT_TASK.md`, `STATUS.md`, `docs/ai-handoff.md` and `ROADMAP.md` follow the gates.
 
+## Amendment (2026-12-07)
+
+G1a was passed in one session. The budget of G2b, which point 3 of the decision left to that
+moment, is set at **six sessions, G2a being passed by the third**: if the screen is not cleared
+through Mesa by the end of the third session, the work stops there with the state written.
+G1b and G1c carry no budget in this record; the session of 2026-12-06 proposes three and four
+in `NEXT_TASK.md`, for the author to confirm or change.
+
 ## Alternatives considered
 
 - **Stay closed:** rejected by the author after the study.

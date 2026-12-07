@@ -7,9 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-Branch `hil/pi5-bringup`, 2026-12-06:
+Branch `hil/pi5-bringup`, 2026-12-06 and 2026-12-07:
 
 ### Added
+
+- **The loader takes a root behind the payload** (2026-12-07): the file the firmware loads as
+  its ramdisk is the packed payload, then the image of a root at the next multiple of 16 KiB.
+  The loader reads `/chosen/linux,initrd-start` and `-end` whatever their width (4 or 8 bytes
+  each: the firmware of the bench does not write two cells), names what follows the payload
+  as `/chosen/memory-map/RAMDisk`, withholds it through `/chosen/reserved-ranges`, and copies
+  nothing. Under QEMU, on a guest whose RAM is backed by a file, XNU mounts that root as `md0`
+  and the daemons of tvOS start (`logs/qemu_20261207-g1b-q2.log`); on the board the region is
+  read (`initrd: 0x0000000008000000+0x0000000000100000`). 138 tests on the reader of the tree.
+- **Measured for G1b, and the gate not passed (2026-12-07):** the firmware of the bench
+  refuses its ramdisk in the upper bank (`ramfsaddr=0x40000000`: `Failed to load ... initramfs
+  disabled`) and keeps it in the lower bank, about 948 MiB of room; the cache of dyld of the
+  root is 1.59 GiB and dyld refuses it with any subcache missing or cut; HFS+ has no sparse
+  file, and a compressed file asks for a decompressor that the kernel does not carry
+  (`unregistered type 8`). Three routes left (Q59, Q64). Eight boots were spent on one
+  configuration, a script having pushed each trial under its own name.
+- The budget of gate 2: six sessions, G2a being passed by the third (ADR 0012, amendment).
 
 - **Gate G1a passed under QEMU (2026-12-06, 23:01): Apple's `launchd` of tvOS 16.6 is process 1
   and starts the daemons of tvOS** — `Successfully spawned watchdogd[28]`,

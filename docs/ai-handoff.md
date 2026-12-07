@@ -22,6 +22,17 @@ are G1b (the same on the Pi 5: storage first, Q59) and G1c (a frame of Apple's i
 the processor). What the boot still lacks is in `docs/patches.md`, "Apple's launchd on a root of
 tvOS", and in the P2 table of `docs/open-questions.md`.
 
+**G1b is not passed** (2026-12-07, 00:57): the loader takes a root behind the payload, in the
+ramdisk the firmware loads (`5a7efb8`, `6c48e03`), and that root boots tvOS under QEMU; on the
+board the firmware keeps its ramdisk in the lower bank, about 948 MiB of room, and the cache
+of dyld of the root (1.59 GiB) does not fit and is refused unless it is whole
+(`docs/facts.md`, "The root of tvOS on the board"). The next session tries a decompressor of
+decmpfs in the kernel and compressed stubs for the subcaches nobody needs, for one session at
+most (Q64); the card and its driver (SDHCI) are needed for G1c in every case (Q59). The budget
+of gate 2 is set: six sessions, G2a being passed by the third (ADR 0012, amendment). Never cut
+or delete a subcache of the dyld cache to make a root smaller, and build the loader of the
+bench with `LOAD_ADDR=0x00080000`.
+
 If you pick it up, everything below still holds, and the bench of the author does not come with
 it unless he hands it to you. QEMU is the test bed (`docs/building-xnu.md`); a board of your own
 needs the harness of `hil_tools/` and the rules of "The bench" below.
