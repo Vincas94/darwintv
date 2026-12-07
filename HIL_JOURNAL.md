@@ -26,8 +26,12 @@ this journal.
 gates ([ADR 0012](docs/decisions/0012-resume-behind-two-gates.md)). In the first session of task 3
 (2026-12-06, 21:13 to 23:40), gate G1a was passed under QEMU: Apple's `launchd` of tvOS 16.6 is
 process 1 on our kernel and starts the daemons of tvOS (`docs/patches.md`, "Apple's launchd on a
-root of tvOS"). The board has not been powered since 21:18:25: the TFTP root is empty, the DHCP
-and TFTP service uninstalled, the EEPROM untouched.
+root of tvOS"). After 23:50 the session went on to step 3 (the entry of 2026-12-06, 23:55): the
+loader now takes a root behind the payload, in the ramdisk the firmware loads, and that root boots
+tvOS under QEMU. **G1b is not passed:** on the board the firmware keeps its ramdisk in the lower
+bank, where about 948 MiB are free, and the cache of dyld of the root (1,708,998,656 bytes) does
+not fit and cannot be cut. The bench is neutral again since 2026-12-07 00:57; the EEPROM is
+untouched.
 
 ## State of the DUT
 
@@ -36,7 +40,9 @@ and TFTP service uninstalled, the EEPROM untouched.
 | EEPROM bootloader | `086b83e3`, 2026/05/26 16:01:25, `BUILD_TIMESTAMP=1779807685`; never to be updated (`rpi-eeprom-update` would flash a newer release) | factory/previous owner |
 | EEPROM config | `BOOT_UART=1`, `POWER_OFF_ON_HALT=0`, `BOOT_ORDER=0xf12` (upper slot; the lower one keeps `0xf461`): network first, then the SD card | 2026-12-05 23:33, the one EEPROM write |
 | SD card | the DarwinTV card (16 GB: FAT32 `BOOT` with the loader at `0x80000` and a payload of its own, empty HFS+ `TVOS`), put in the board by Anthony on 2026-12-06; the NAS card (NasPi) is out of the board. **That payload is stale:** it is the kernel of 03:47, before the fix of Q36, and it panics on the board (21:15). It can be replaced only with the card in the reader of the Mac | 2026-12-06 |
-| Power | off since 21:18:25, by the plug, `hil-power off --wait-sd 0` | 2026-12-06 |
+| TFTP root | empty: no `kernel8.img`, no armstub, no `payload.bin` (`hil-deploy --empty` at 00:39, read back at 00:57) | 2026-12-07 |
+| DHCP + TFTP service | `darwintv-netboot.service` uninstalled (`inactive`, `not-found`); `eth0` without its static address | 2026-12-07 |
+| Power | off, read back at 00:57:41 (`hil-power off --wait-sd 0`); on from 00:09 for the tests of step 3 | 2026-12-07 |
 
 ## Experiments
 
@@ -1315,12 +1321,167 @@ tv2 to tv10) and `tvos-root-nopanic.img` (the same with the key renamed, the one
 not run any of this. Verified again at 23:35: the plug off (alias and MAC verified), the TFTP
 root empty, `darwintv-netboot.service` `inactive`, `not-found`.
 
-**The session closes at 23:40.** `make check` passes (258 tests); the work is committed and
-pushed to `forgejo`, nowhere else. Gate G1a is passed, in one session of the three or four allowed.
-What is not passed: G1b (the same on the Pi 5) and G1c, neither tried; the choice of storage for
-the board is to write before it is powered (Q59). The three sub-agents of the session read ahead
-(about 100 M tokens between them, heavy for what the boots settled faster): their reports are
-beside the IPSW, in `notes-t3/agents/`.
+**23:40: the state of G1a is committed and pushed.** `make check` passes (258 tests); the three
+commits of the evening are on `forgejo`, nowhere else (`ed3724b`, `cf1baad`, `abc1731`); the bench
+was verified neutral again at 23:42. Gate G1a is passed, in one session of the three or four
+allowed. What is not passed: G1b (the same on the Pi 5) and G1c, neither tried. The three
+sub-agents of the session read ahead (about 100 M tokens between them, heavy for what the boots
+settled faster): their reports are beside the IPSW, in `notes-t3/agents/`.
+
+**2026-12-06, 23:55 — the session goes on: step 3, the storage of the board (Q59).**
+Written before the bench is powered.
+
+*The figures* (`docs/facts.md`; the captures of 12:50, 13:44 and 21:15):
+
+- The board has 4 GiB in two banks: 1012 MiB at 0, 3 GiB from `0x40000000`, and a hole of
+  12 MiB between them (`fdt: memory`, total `0xff400000`).
+- The pruned root of tvOS is 2,621,440,000 bytes; under QEMU, in a guest of 4 GiB, the kernel
+  runs five minutes with it in RAM.
+- The firmware already loads `payload.bin` as its ramdisk (`ramfsfile`, `ramfsaddr=0x08000000`)
+  and says where in `/chosen/linux,initrd-start`: 3.46 MB/s over TFTP. A file of 2.5 GB would
+  take 758 s, about 13 minutes for a boot.
+- The slot of the card has no driver: 6,161 lines of host code and 4,342 of the MMC core on the
+  path Linux takes before a block device, all of it to be tested on the board, for QEMU has no
+  model of this controller (`docs/research/2026-12-06-pi5-storage-pcie-rp1.md`).
+- The loader takes a root as a segment of the payload only by copying it and by a CRC32 computed
+  byte by byte with the caches off: 0.48 s per MB, 21 minutes for 2.5 GB.
+
+*The choice: for G1b, a root in RAM, which the firmware of the board delivers beside the payload
+and the loader does not copy. For G1c and after, the card.*
+
+Why: G1b asks for one boot of `launchd` and one daemon, nothing that persists. A root in RAM is
+what QEMU has run all evening; it needs no driver and no move of the card, which only Anthony
+makes; and nothing of tvOS survives the cut of the plug, which leaves Q40 untouched. Its price is
+the time of a boot (13 minutes with the root of today) and memory: about 1.4 GiB left to the
+kernel beside the root. The card stays the route for G1c, which needs a `/var` that persists: it
+waits for its driver (the row 0049 of the plan) and for the card in the reader of the Mac.
+
+*What the change is.* The file `payload.bin` becomes the payload of today, then the image of the
+root at the next multiple of 16 KiB. The loader reads the region the firmware declares
+(`linux,initrd-start`, `linux,initrd-end`), names in the ADT what follows the payload as
+`/chosen/memory-map/RAMDisk`, and copies nothing: XNU mounts `/dev/md0` on it as under QEMU.
+A payload alone, whose region ends where it ends, is taken as before.
+
+*What is not known, confidence C until the board answers:*
+
+1. Whether the firmware takes a ramdisk file of 2.5 GB over TFTP.
+2. Whether `ramfsaddr=0x40000000` is honoured: the lower bank, 1012 MiB, cannot hold the file.
+3. Whether `linux,initrd-start` and `linux,initrd-end` cover the whole file.
+
+The test M2, under QEMU first for the loader: on the board, the kernel of 0048 prelinked with the
+HFS+ of the cache, the root with the key of `watchdogd` renamed, at `ramfsaddr=0x40000000`.
+G1b passes if a line of the journal of `launchd` shows a daemon of Apple running on the board.
+If the firmware refuses, a file of 100 MiB of zeros in place of the root (M1) tells which of the
+three it refuses. The bench is left neutral after each attempt that is the last.
+
+**Under QEMU first (00:05, `q2`).** QEMU takes no `-initrd` over 2 GiB ("Failed to read from file
+... Invalid argument"), so the guest's RAM was backed by a file with the payload and the root laid
+at `0x90000000`, and the tree declared the range as the firmware does, with nothing reserved for
+the kernel. The loader, rebuilt: `initrd: 0x90000000+0x9e754000`, `payload: DTVPLD01
+size=0x23512f8`, `root: 0x92354000`, `root end: 0x12e754000`; XNU: `reserved ranges: 1, 160000
+pages withheld`, `Added memory device md0 ... for 000000009C400000`, `BSD root: md0`, and the
+daemons of Apple start (`PineBoard [5] service state: running`, `notifyd`, `logd`, `fseventsd`,
+`mediaserverd`, `configd`, `amfid`). The log is `logs/qemu_20261207-g1b-q2.log`.
+
+Two things the loader needed, found in its source:
+
+- `fdt_initrd()` refused any region of 8 MiB or more (`out->size < FDT_MAX_SIZE`, the bound of
+  the tree, applied to a ramdisk since `71ec6ec`). It passed unseen: the default address of the
+  payload on the Pi 5 is `ramfsaddr`, so the payload was found there regardless.
+- XNU keeps nothing out of its free memory for `/chosen/memory-map` (`pexpert/arm/pe_init.c`
+  reads it for the boot pictures only; iBoot reserves on a device of Apple's). So the loader
+  withholds the root itself, in `/chosen/reserved-ranges` (Q37): a payload that carries a root
+  behind it has to carry the property (`--upper-bank`).
+
+**The bench, from 00:09.** Provisioned again (`./hil_tools/hil setup`: PASS, the service
+`active/enabled`, `eth0` `192.168.77.1/24`). The TFTP root has 2.9 GiB free on the card of the
+PiKVM: the file of 2,658,484,224 bytes is streamed to it (`hil-deploy` builds a tar in memory),
+then the three small files with `hil-deploy`.
+
+**00:15 to 00:25: nine boots for one answer.** The first boot says two things at once. The
+firmware: `Loading 'payload.bin' to 0x00000000 offset 0x40000000`, then
+`MESS:00:00:16.375072:0: Failed to load 'payload.bin' - initramfs disabled`, before any request
+to the server (`logs/uart_20261207-001519.log`). The loader: `DarwinTV: wrong load address;
+update EEPROM`. The firmware loads `kernel8.img` at `0x200000` and says `Kernel relocated to
+0x80000`; the image of the session came from `make loader BOARD=pi5`, linked for `0x200000`. The
+loader of the bench is built with `make -C bootloader BOARD=pi5 LOAD_ADDR=0x00080000
+BUILD_NAME=pi5-0x80000`. The eight boots that follow (`-001909` to `-002434`) repeat the first:
+the script of the sweep pushed each configuration under its own file name, and the firmware reads
+`config.txt` only. One directory per trial since, with a file named `config.txt` in it.
+
+**00:26 to 00:34: where the firmware accepts its ramdisk.** A file of 1 MiB of zeros,
+`bisect.bin` (the captures are `logs/uart_20261207-<time>.log`):
+
+| Configuration | The firmware says | Capture |
+|---|---|---|
+| `ramfsaddr=0x40000000` | `Failed to load 'payload.bin' - initramfs disabled`: nothing is transferred | `-001519` |
+| `ramfsaddr=0x08000000`, `0x20000000`, `0x30000000`, `0x38000000`, `0x3c000000`, `0x3e000000`, `0x3f000000` | `Read bisect.bin bytes 1048576`, `initramfs (bisect.bin) loaded to <address> (size 0x100000)` | `-002716`, `-002802`, `-002849`, `-002935`, `-003021`, `-003107`, `-003154` |
+| `initramfs bisect.bin`, no address | loaded to `0x2ef00000`, under the device tree, which the firmware places at `0x2efec200` | `-002558`, `-003240` |
+| `initramfs 0x40000000 bisect.bin` | the address is a file name: `Loading '0x40000000'`, `Failed to load '0x40000000' - initramfs disabled` | `-003326` |
+
+So the ramdisk of the firmware stays in the lower bank (`0x0` to `0x3f400000`, 1012 MiB), and the
+payload with its root has what the kernel leaves of it: about 948 MiB at most. Not measured: the
+largest file the firmware takes, a file that ends near `0x3f400000`, and what the kernel takes at
+the base of the bank when it is packed with `--upper-bank`. Each boot asks the server for
+`pieeprom.upd` and finds none (`Read pieeprom.upd failed`), as in the network boots before:
+nothing was written.
+
+**00:34 and 00:36: the region read on the board.** With the loader linked for `0x80000`:
+`initrd: 0x0000000008000000+0x0000000000100000` (`-003446`) and
+`initrd: 0x000000002ef00000+0x0000000000100000` (`-003534`). The two properties of `/chosen`
+cover the whole file. The first loader built in the session found no region: its reader wanted
+two cells in each property, and the ones of the firmware do not follow that rule (their widths
+were not printed; the reader takes 4 or 8 bytes in each now, as Linux does: `6c48e03`).
+
+**00:11 to 00:39: the file of the test M2.** 2,658,484,224 bytes (the payload of 37,032,712, the
+root `tvos-root-nopanic.img`), streamed to the PiKVM over SSH in 323 s (8.2 MB/s: `hil-deploy`
+builds a tar in memory and stops at 180 s), the sha256 equal on both sides. The card of the PiKVM
+(5.9 GiB) was 94 % used with it. The board never asked for it: the address it was written for is
+refused. Removed at 00:39.
+
+**Under QEMU, 00:40 to 00:57: can the root be made to fit?** The cache of dyld is 27 files and
+1,708,998,656 bytes of the 2.26 GiB of files on the volume (1.59 GiB: twelve text subcaches of 87
+to 116 MB, twelve of 0.2 to 0.6 MB, the data of 168,820,736 bytes and the link edit of
+211,795,968). `launchd` links eight images of it, five in `.01` and three in `.09`; the two files
+are 195 MiB (`dsc/images.py`, beside the IPSW).
+
+- A root of 700 MiB with twelve subcaches cut to 16 KiB, one of 800 MiB with eleven: `dyld cache
+  '(null)' not loaded: (null)`, `Library not loaded: /usr/lib/libSystem.B.dylib`, `pid 1 exited --
+  exit reason namespace 6 subcode 0x1`, `panic(cpu 0 ...): initproc failed to start`
+  (`logs/qemu_20261207-g1b-q3.log`, `-q4.log`).
+- The full root with twelve subcaches cut to 16 KiB, and with a part of `.23` put back (two more
+  trials): the same (`-12stubs.log`, `-23part1.log`, `-23part2.log`).
+- One subcache cut to 1 MiB, to 16 MiB, to 64 MiB: the same (`-cut1m.log`, `-cut16m.log`,
+  `-cut64m.log`). Which subcache it was was not written down.
+- Three trials before these "passed" (29 to 35 daemons running): they had cut nothing. The
+  `truncate` of macOS creates a missing file instead of failing, and the names given were wrong.
+  Discarded.
+- Sparse files: none on the HFS+ volume of the root. A write 100 MiB past the end of a file takes
+  the space (`No space left on device`).
+- Compressed files (`ditto --hfsCompression`): a subcache of zeros of 114,507,776 bytes stored in
+  1,724 KiB, type 8 of decmpfs. The kernel: `decmpfs.c:257:_decmp_get_func: <private>: tried to
+  access a compressed file of unregistered type 8`; the cache is refused again (`-compressed.log`).
+  The decompressors are kexts of the kernelcache that the kernel of the session does not carry:
+  decmpfs is in the kernel (`_register_decmpfs_decompressor`, the personalities
+  `AppleFSCompression.providesType%u`), its algorithms are not.
+
+**Why it stops here.** Five trials in a row refuse the cache the same way, and the rule against
+blocking applies (`NEXT_TASK.md`, section 6). The root that boots under QEMU needs its cache
+whole, 1.59 GiB; the firmware gives its ramdisk a bank with about 948 MiB to spare. For G1b,
+three routes remain (Q59, Q64): a root whose unneeded subcaches are compressed stubs, which asks
+for a decompressor in the kernel (a kext of the cache, prelinked as HFS+ was); APFS, where a file
+may be sparse, which asks for the chain of Road B (gate B1); and the card, which asks for SDHCI
+(the row 0049 of the plan) and for the card in the reader of the Mac. The first is the next
+session's, for one session at most. G1c needs the card in every case: the daemons that draw link
+images of most of the subcaches.
+
+**The bench, 00:39 to 00:57: back to neutral.** The root removed from the TFTP root at 00:39;
+`./hil_tools/hil setup --uninstall`, `./hil_tools/hil-deploy --empty`,
+`./hil_tools/hil-power off --wait-sd 0`; read back at 00:57:41 to 00:57:46: the plug off (alias
+and MAC verified), the TFTP root empty, `darwintv-netboot.service` `inactive`, `not-found`,
+`eth0` without its static address, the root filesystem of the PiKVM read-only, the Pi 5 off
+(`carrier=0`), the EEPROM untouched all along. The DarwinTV card is still in the board, with its
+stale payload.
 
 ## Dead ends (do not retry)
 
@@ -1361,6 +1522,14 @@ beside the IPSW, in `notes-t3/agents/`.
 | Read the log of the bootloader (`/chosen/log`) as the text the UART prints | The buffer holds records: 12 bytes of header (a time in microseconds, the flags, `00 00 01 00`), then the text, the next header at once; the UART adds `MESS:…: ` when it prints. Five boots went to learn it: dump the bytes first (`HIL_JOURNAL.md`, entry of 13:43). |
 | Ask the bootloader for another size with `framebuffer_width` and `framebuffer_height` | Not honoured: 1280×720 asked, 1920×1080 set (14:10). `framebuffer_depth` is. |
 | The loader of `73c66c7` with `LOAD_ADDR=0x00080000` on the make command line | Only the link moves: `board.h` of that commit compares with `0x200000` and the image refuses (`wrong load address; update EEPROM`). The variable came with `bcf4ffc`. |
+| `make loader BOARD=pi5` for the bench, 2026-12-07 | Its image is linked for `0x200000`: `DarwinTV: wrong load address; update EEPROM`, for the firmware relocates the kernel to `0x80000`. Build `make -C bootloader BOARD=pi5 LOAD_ADDR=0x00080000 BUILD_NAME=pi5-0x80000` |
+| `ramfsaddr=0x40000000`, the upper bank, for the ramdisk of the firmware | `Failed to load 'payload.bin' - initramfs disabled`, before any transfer: the ramdisk stays in the lower bank (`logs/uart_20261207-001519.log`) |
+| `initramfs 0x40000000 bisect.bin` in `config.txt` | The firmware takes the address for a file name: `Loading '0x40000000'` (`-003326.log`) |
+| Change `config.txt` by pushing each trial under its own file name | The firmware reads `config.txt` only: eight boots repeated the first configuration (`-001909` to `-002434`). One directory per trial, with a file named `config.txt` |
+| `hil-deploy <file>` for a file of 2.5 GB | It builds a tar in memory and stops at its 180 s. Stream the file over SSH (`push-big.py`, beside the IPSW): 323 s, the sha256 checked |
+| Cut a subcache of the dyld cache, or delete it, to make a root smaller | Any one of them missing or cut: `dyld cache '(null)' not loaded: (null)`, then `pid 1 exited` and `initproc failed to start` (`logs/qemu_20261207-g1b-*.log`) |
+| A sparse file to thin the cache | None on the HFS+ volume: a write past the end of a file allocates everything. A file compressed with `ditto --hfsCompression` is read as `unregistered type 8`: the decompressors are kexts that are not in the kernel |
+| `truncate` of macOS on a path that does not exist | It creates the file and cuts nothing: three trials "passed" with the cache whole (2026-12-07, 00:40). Read the size of the file after the call |
 
 ## Open questions raised on the bench
 
@@ -1372,7 +1541,16 @@ beside the IPSW, in `notes-t3/agents/`.
 - Q: does the firmware write `linux,initrd-start` as two cells after
   loading `ramfsfile`? → the loader's `payload:` line: address of the
   `ramfsaddr` means it read `/chosen`; if the stub still runs, the fixed
-  address is right too.
+  address is right too. **No (2026-12-07):** the reader that required two
+  cells in each property found nothing; the one that takes 4 or 8 bytes reads
+  `initrd: 0x8000000+0x100000`. The widths themselves are still to be printed.
+- Q: how large is the file the firmware takes as its ramdisk, and does it
+  accept one that ends near `0x3f400000`? → a file of zeros of 700 MiB at
+  `ramfsaddr=0x08000000`, then larger and lower (`bisect.bin`, 2026-12-07).
+- Q: which kext of the kernelcache decompresses the type 8 of decmpfs, and
+  does the kit prelink it? → `strings` over the kernelcache for the bundle
+  identifiers with `AppleFSCompression`; the kit as for HFS+; then the root
+  with compressed stubs under QEMU (`-compressed.log` is the refusal without it).
 - Q: is the card's own `bcm2712-rpi-5-b.dtb` (kernel 6.18.60) different
   from the firmware one served for the first test (6.18.66)? →
   `hil-deploy --fetch-firmware`, then `cmp`.
