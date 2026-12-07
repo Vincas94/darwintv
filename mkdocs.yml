@@ -78,6 +78,7 @@ nav:
       - HakiOS, UniXNU and the Pi 4 ports (2026-12-06): research/2026-12-06-hakios-unixnu-notes.md
       - The root for tvOS, two roads (2026-12-06): research/2026-12-06-tvos-root-two-roads.md
       - The GPU of the Pi 5 through Mesa (2026-12-06): research/2026-12-06-gpu-through-mesa.md
+      - macOS on a Snapdragon tablet, the OnePlus Pad 2 Pro (2026-12-07): research/2026-12-07-oneplus-pad-2pro-macos.md
   - Decisions:
       - Index: decisions/README.md
       - "0001 — Fresh repository": decisions/0001-fresh-repo.md

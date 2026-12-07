@@ -35,6 +35,7 @@ That is [ADR 0010](../decisions/0010-port-from-the-ecosystem.md).
 | [`tansanrao/xnu-on-pi`](https://github.com/tansanrao/xnu-on-pi) | XNU to launchd and a shell, own userland | `xnu-12377.121.6`, 23 commits | Pi 4 and Pi 5 | none declared | 2026-05-29 | full clones, commits `684b06f` and `0c7ff3823` |
 | [`Inokinoki/xnu-bcm2711-hackintosh`](https://github.com/Inokinoki/xnu-bcm2711-hackintosh) | XNU to PID 1 under QEMU | `xnu-8796.141.3` | Pi 4 | Apache-2.0 | not read | full clone, commit `5f9dede` |
 | [`alephsecurity/xnu-qemu-arm64`](https://github.com/alephsecurity/xnu-qemu-arm64) | iOS kernels under a patched QEMU | iOS 12 to 14 | QEMU | not read | 2019 | README only |
+| [`yzddmr6/onepluspad-2pro-macos`](https://github.com/yzddmr6/onepluspad-2pro-macos) | macOS 27.3 beta, to the desktop (2026-12-08, by its changelog) | `xnu-12377.121.6`, 128 patches | OnePlus Pad 2 Pro (SM8750) | BSD-2-Clause-Patent for its own code | 2026-11 | clone of one commit, `f0fa2ca`; added 2026-12-07 |
 
 ## ios-sweet
 
@@ -142,6 +143,10 @@ running under another.
   OnePlus 13.
 - [`premkumar0184/Apple-TV`](https://github.com/premkumar0184/Apple-TV), notes on tvOS and
   PineBoard: not read.
+- [`yzddmr6/onepluspad-2pro-macos`](https://github.com/yzddmr6/onepluspad-2pro-macos), macOS 27.3
+  on a Snapdragon tablet, added on 2026-12-07: it answers `fsck` and `mount -P` with two scripts
+  over the root, gives its machine an identity at each boot, and carries a key store in software.
+  Read in [its note](2026-12-07-oneplus-pad-2pro-macos.md).
 
 ## What DarwinTV brings
 
@@ -164,6 +169,7 @@ What it does not bring: the kernel series, which ios-sweet has whole and under M
 | xnu-on-pi | the Pi 5 commits: PSCI, GIC ownership, entropy, watchdog | read, then written for `xnu-8796` |
 | UniXNU | the GIC-400 driver, the UEFI road | read |
 | HakiOS | the driver tree, its bench tooling | read |
+| OnePlus Pad 2 Pro | the two scripts that answer the boot tasks of `launchd` (Q70: the author decides) | rewritten, with its notice |
 
 The order is in `docs/patches.md`; the decision and its limits are in
 [ADR 0010](../decisions/0010-port-from-the-ecosystem.md).
@@ -185,5 +191,6 @@ Nothing of them is committed, and nothing of them is built from inside our tree.
   `lopro104/UniXNU-bcm2711-common` at `a2b10aa`: READMEs and documentation.
 - `AFK-surf/xnulinux`, `Inokinoki/xnu-bcm2711-hackintosh` at `5f9dede`,
   `alephsecurity/xnu-qemu-arm64`: READMEs.
+- `yzddmr6/onepluspad-2pro-macos` at `f0fa2ca` (2026-12-07): `docs/research/2026-12-07-oneplus-pad-2pro-macos.md`.
 - [The survey of 2026-11-08](2026-11-08-initial-survey.md), which had already seen that the
   series of ios-sweet applies to our tag.

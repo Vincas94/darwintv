@@ -10,7 +10,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Branch `hil/pi5-bringup`, 2026-12-06 and 2026-12-07:
 
 ### Added
-
+- **A new reference (2026-12-07), asked by the author: macOS 27.3 on a OnePlus Pad 2 Pro**
+  (`yzddmr6/onepluspad-2pro-macos`, BSD-2-Clause-Patent for its own code): another XNU
+  (`xnu-12377`), macOS where we run tvOS, a tablet where we have a Pi. It answers the boot tasks
+  of `launchd` with two scripts over the root, gives its machine an identity at each boot and
+  carries a key store in software. `scripts/fetch-refs.sh` clones it;
+  `docs/research/2026-12-07-oneplus-pad-2pro-macos.md`.
 - **The disk of DarwinTV and its driver (2026-12-07, patches 0049, 0050 and 0061):** the microSD
   card as a block device with its MBR slices, read-only, and as the root (`rd=disk0s2`: under QEMU,
   behind a fake host, the second partition is mounted and `launchd` says `hello`); the SD Host
