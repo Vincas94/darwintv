@@ -38,7 +38,7 @@ The budget of G1c is six sessions, set by the author on 2026-12-07 (`PineBoard` 
 output being the goal he names), and that of gate 2 is six sessions, G2a being passed by the
 third (ADR 0012, amendments).
 
-**The third session (2026-12-07, 08:30 to 15:00) went to G1c: one of its six sessions is spent,
+**The third session (2026-12-07, 08:30 to 18:05) went to G1c: one of its six sessions is spent,
 and the gate is not passed.** Done: the whole root of tvOS 16.6 is on the HFS+ volume `TVOS` of
 the card (09:04: 7,528,020 KiB used, 162,197 files of the name and the size of the image's, the
 28 files of the directory of the dyld cache of the same digest), and `BOOT` has its current
@@ -54,12 +54,15 @@ are on HDMI (14:42: `logs/screen_20261207-144207.jpg`). **Three walls before a f
 panics the kernel; three knobs, each found by a boot, are the author's decision (Q70); (2) under
 QEMU, on a RAM root that userland can write to (`dtv_root_rw=1`), `backboardd` stays up and
 presents, but the frame is black: `PineBoard` waits on the data migration of tvOS, which does not
-end (Q76). The guest's own stack reports say why: the migration of an erase install fails at
-`com.apple.securityd.KeychainMigrator`, which answers NO, the kernel having no key store. A key
-store of ours, the stand-in of ios-sweet (0038, MIT), is being ported as patch 0062. A platform
-identity alone changes nothing (measured); ios-sweet stops the migration by writing
-`LastSystemVersion` into the image and a chip identity into its ADT, states of ours that the
-author is asked about, as Q40 says; (3) that RAM root of the
+end (Q76). The migration is a chain, each link a defect of ours, read in the stack reports the
+guest writes: the migrator of the keychain answers NO, with or without a key store, for a reason
+not read (Q87); the kernel had no key store, and the one of ios-sweet is now built in (patch
+0062, MIT: taken by 25 processes, 285 calls of 287 answered, on QEMU and registered on the Pi 5
+at 17:57); the migration waits on `tccd`, which dies for a mode lost by the image of QEMU (Q89);
+that mode restored, it waits on `accountsd` (Q88). A platform identity alone changes nothing
+(measured); ios-sweet stops the migration by writing `LastSystemVersion` into the image and a
+chip identity into its ADT, states of ours that the author is asked about, as Q40 says;
+(3) that RAM root of the
 interface (1,935 MiB used: a payload of 2.5 GiB) does not fit `BOOT`, a FAT32 volume of 1 GiB: a
 repartition at the next pass of the card in the reader, and whether the firmware reads 2.5 GiB
 from the card is not measured (Q66). The payload on `BOOT` still boots the RAM root of G1b, with
@@ -89,7 +92,7 @@ needs the harness of `hil_tools/` and the rules of "The bench" below.
 
 ## Current state in one paragraph
 
-XNU `xnu-8796.141.3` plus `patches/0001`–`0061` builds with Xcode alone, as the `BCM2712`
+XNU `xnu-8796.141.3` plus `patches/0001`–`0062` builds with Xcode alone, as the `BCM2712`
 configuration of the Raspberry Pi 5 (`scripts/build-xnu.sh`), and it **boots on a real Pi 5 to
 a root shell** since 2026-12-06 09:43: through our loader, fetched over the network from the
 PiKVM, it prints its banner, takes its timer interrupt and, since 18:46, the receive interrupt of

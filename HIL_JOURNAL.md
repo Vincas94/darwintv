@@ -1744,6 +1744,38 @@ data migration does not end"): the migration of an erase install fails at
 has no key store (`AppleKeyStore`): the stand-in of ios-sweet (0038, MIT) is being ported as
 patch 0062 by a sub-agent, in the second checkout, with the test under QEMU.
 
+*The reference of the author, 15:10 to 15:38.* `yzddmr6/onepluspad-2pro-macos`, "not the same
+hardware: it brings diversity": cloned at `f0fa2ca` among the references, surveyed by a sub-agent,
+its key lines read again by the main session; `docs/research/2026-12-07-oneplus-pad-2pro-macos.md`
+(`4ad45f4`).
+
+*A key store of ours, 15:35 to 17:50 (a sub-agent; the second checkout; QEMU alone).* The patch 0038
+of ios-sweet ported as our 0062 (`iokit/Kernel/arm/DtvKeyStore.cpp`, MIT): the service
+`AppleKeyStore` built in, saying that it is software, each call logged under `dtv aks:`. Four boots
+of 50, 17, 9 and 5 minutes (`logs/qemu_20261207-s3k-a.log` to `-d.log`). The store is taken: 287
+calls from 25 processes in the first boot, 285 answered. The migration ends no more: the
+KeychainMigrator answers NO as before and calls no store (Q87); the migration stops on `tccd`,
+which dies at each of its 112 launches for a mode lost by the image of QEMU
+(`/private/var/tmp` in `0755` where the full root has `1777`); that mode restored in a copy, `tccd`
+stays and the migration waits on `accountsd` (Q88). The frame is black in the four boots
+(`docs/facts.md`, "A key store of ours").
+
+*The patch in the tree, 17:50 to 17:57.* The XNU clone of the main checkout fast-forwarded to the
+commit of the agent, one count of its message corrected (112 launches of `tccd`), the patch
+exported as `patches/0062-…`, and the whole series applied in numeric order on a fresh checkout of
+the tag: the tree is that of the branch. The kernel built from the main tree (no undefined symbol).
+
+*On the board, 17:57 to 17:59.* One boot over TFTP (`netboot-s3f`: the kernel through 0062,
+`rd=disk0s2 allow_static_exec dtvfb_pattern=1`): `logs/uart_20261207-175753.log`,
+`logs/screen_20261207-175753.jpg` (the four bands, the same capture as at 14:42). `dtv aks:
+AppleKeyStore registered: a store of DarwinTV in software, no hardware key store behind it (no
+passcode, unlocked)` at boot +49.57 s; no call before the panic of `mount -P 1` at +58.56 s. The
+card failed its CRC again at the read that follows block 0, and the driver fell back to 12.5 MHz:
+twice in six boots, both with the patches of the display (Q86). The bench was left neutral at
+17:59: plug off, service `not-found`, TFTP root empty.
+
+The session ended there, at about 18:05: one of the six of gate G1c, and the gate is not passed.
+
 ## Dead ends (do not retry)
 
 | Idea | Why not |

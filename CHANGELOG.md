@@ -21,7 +21,8 @@ Branch `hil/pi5-bringup`, 2026-12-06 and 2026-12-07:
   it is software, with no hardware key store behind it, and logs each call (`dtv aks:`). The
   selector map was read again on tvOS 16.6. Under QEMU 285 calls of 287 are answered, from 25
   processes; the data migration ends no more than without it (it stops on `tccd`, then on
-  `accountsd`: Q76, Q87, Q88). Not on the board yet.
+  `accountsd`: Q76, Q87, Q88). On the Pi 5 (17:57): registered at boot +49.57 s; no call before
+  the boot task `mount -P 1` panics (Q70).
 - **The disk of DarwinTV and its driver (2026-12-07, patches 0049, 0050 and 0061):** the microSD
   card as a block device with its MBR slices, read-only, and as the root (`rd=disk0s2`: under QEMU,
   behind a fake host, the second partition is mounted and `launchd` says `hello`); the SD Host

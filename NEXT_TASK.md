@@ -43,12 +43,13 @@ Commence par la section 1, puis vérifie l'état de départ (section 2) au lieu 
   d'intégration `Vincas94/darwintv#13`, à `f6bd7b0`), puis repris le même soir. Ce que tu écris
   maintenant reste privé : l'arbre local et mon Forgejo (remote `forgejo`). **Ne pousse rien vers
   `github` ni `origin`** : ce qui est public l'est pour de bon.
-- Noyau : `xnu-8796.141.3` + `patches/0001`–`0061`, construit sans KDK par
+- Noyau : `xnu-8796.141.3` + `patches/0001`–`0062`, construit sans KDK par
   `scripts/build-xnu.sh`, pages de 16 Kio, un seul CPU. Depuis la troisième session : 0049, 0050
   et 0061 (la carte comme périphérique bloc et comme racine, son contrôleur SDHCI, la mesure du
-  débit) et 0051 à 0060 (l'écran en logiciel, depuis ios-sweet : `IOSurface`,
+  débit), 0051 à 0060 (l'écran en logiciel, depuis ios-sweet : `IOSurface`,
   `IOMobileFramebuffer`, une racine RAM inscriptible, un diagnostic de plantage, un échantillonneur
-  de fils). Sous QEMU `virt` et sur le vrai Pi 5 il va
+  de fils) et 0062 (un magasin de clés logiciel, `AppleKeyStore`, qui dit ce qu'il est ; depuis
+  ios-sweet 0038). Sous QEMU `virt` et sur le vrai Pi 5 il va
   jusqu'au shell racine `dtv# ` (au banc : démarrage réseau par TFTP, bannière à +40 s, toute la
   RAM, console du noyau sur HDMI, interruption de réception de la console sur SPI 120 ;
   `STATUS.md`). Sous QEMU : `docs/building-xnu.md`, « Boot it under QEMU ».
@@ -118,7 +119,7 @@ Commence par la section 1, puis vérifie l'état de départ (section 2) au lieu 
   dans le lecteur** : TFTP ne porte que 100 Mo ; le noyau seul (37 Mo) peut encore y passer.
   Le lecteur du Mac s'est figé une fois (08:32) : garde chaque appel à la carte d'un délai, et
   s'il ne répond plus, demande-moi de retirer la carte et de la remettre.
-- Banc au départ : laissé neutre le 2026-12-07 à 14:47 (prise coupée, alias et MAC vérifiés ;
+- Banc au départ : laissé neutre le 2026-12-07 à 17:59 (prise coupée, alias et MAC vérifiés ;
   PiKVM allumé ; service DHCP + TFTP désinstallé ; racine TFTP vide, sans `kernel8.img` ; EEPROM
   inchangée ; la carte n'a reçu aucune écriture par le pilote, qui n'en envoie pas). Depuis que le
   service a été retiré par `hil setup --uninstall`, `hil setup --check` le lit `not-found` quand le
@@ -212,7 +213,7 @@ sur la voie prise (Q65, Q66), et Q82 à Q86 sur le pilote. Les CPU secondaires (
 lente.
 
 **4. L'écran dessiné par le processeur (G1c) — en cours depuis la troisième session (2026-12-07,
-08:30).** *Où en est la troisième session (2026-12-07, 16:00) : une session de six est passée, la
+08:30).** *Où en est la troisième session (2026-12-07, 18:05) : une session de six est passée, la
 porte n'est pas franchie. Ce qui marche :*
 - **le pilote de la carte lit la racine complète sur le Pi 5** (13:46, `logs/uart_20261207-134637.log` :
   `hello` à +53,02 s ; 4,01 Mio/s ; cinq boots de lecture sans erreur, puis un bloc refusé en CRC
@@ -237,32 +238,38 @@ porte n'est pas franchie. Ce qui marche :*
   en 0 pour `-P` et appelle le `mount` d'Apple sinon (`docs/research/2026-12-07-oneplus-pad-2pro-macos.md`).
   Tant qu'elle n'est pas prise, un démarrage depuis la carte s'arrête à « `hello`, puis le plantage
   connu » ;
-- **mur 2, sous QEMU : l'image est noire, et la cause est lue (15:25).** `PineBoard` attend à
-  `checkInAndWaitForDataMigration:` que la migration de tvOS finisse. Les fichiers du guest disent
-  pourquoi elle ne finit pas : ses rapports de pile (`stacks+com.apple.datamigrator-*.ips`) disent
-  « `com.apple.securityd.KeychainMigrator … Returned NO from -performMigration: (erase)` ». Le
-  trousseau ne se fabrique pas parce que **le noyau n'a pas de magasin de clés** (`AppleKeyStore`,
-  Q62). Un identifiant de machine (`unique-chip-id`, `chip-id`) seul ne change rien : testé sous
-  QEMU, même boucle. **Ce qui se fait sans décision de ta part :** le magasin de clés logiciel
-  d'ios-sweet (0038, MIT : un appareil sans code, trousseau toujours chargé) est porté en patch
-  0062 et testé sous QEMU (un sous-agent ; résultat attendu). ios-sweet, lui, court-circuite la
-  migration en écrivant `LastSystemVersion` dans l'image : **ce sont des états de réglage initial,
-  je te les demande avant de les écrire** (règle de Q40), et je ne les propose que si le magasin
-  de clés ne suffit pas. L'identifiant de machine reste une valeur à nous : ta décision aussi (le
-  port d'OnePlus Pad 2 Pro l'écrit dans l'arbre à chaque démarrage) ;
+- **mur 2, sous QEMU : l'image est noire.** `PineBoard` attend à
+  `checkInAndWaitForDataMigration:` que la migration de tvOS finisse, et la migration est une
+  chaîne dont chaque maillon est un défaut de chez nous, lu dans les rapports que le guest écrit
+  (`docs/facts.md`, « A key store of ours ») : (1) le migrateur du trousseau répond non, avec ou
+  sans magasin de clés, et la cause n'est pas lue (Q87) ; (2) le magasin de clés manquait : **il
+  est porté en 0062 et pris par userland** (285 appels sur 287), sans que la migration avance
+  d'un cran pour autant ; (3) la migration attend `tccd`, qui meurt parce que l'image de QEMU a
+  perdu les droits de `/private/var/tmp` (`0755` au lieu de `1777` : notre outil de copie, Q89) ;
+  (4) ce droit remis, elle attend `accountsd`, qui meurt (Q88). Un identifiant de machine seul ne
+  change rien : testé, même boucle. **Sans décision de ta part, la suite est :** corriger
+  l'outil qui construit l'image de QEMU (il garde les modes de la racine complète), puis lire
+  `accountsd` et le migrateur du trousseau. **La décision qui est tienne :** ios-sweet
+  court-circute toute cette chaîne en écrivant `LastSystemVersion` dans l'image. C'est un état de
+  réglage initial de tvOS, **je ne l'écris pas sans ton accord** (règle de Q40). L'identifiant de
+  machine reste une valeur à nous, ta décision aussi (le port d'OnePlus Pad 2 Pro l'écrit dans
+  l'arbre à chaque démarrage) ;
 - **mur 3, la taille de `BOOT`.** Une racine d'interface de 1 935 Mio en ramdisk (Q66) suffit sous
   QEMU à lancer `PineBoard` et `backboardd`, en RAM inscriptible, sans le pilote ; il faut un
   `payload.bin` de 2,5 Gio et `BOOT` fait 1 Gio. **Cela demande une passe de la carte au lecteur**
   (repartition, puis le payload avec le noyau combiné), et le firmware n'a pas encore montré qu'il
   lit 2,5 Gio depuis la carte (682 Mo en 29,5 s aujourd'hui).
 
-*Ce qui peut avancer sans décision :* le magasin de clés (0062) et la fin de la migration sous
-QEMU, M4 (la vitesse du pilote), `lsd` (Q75), les démons en boucle (Q79).
+*Ce qui peut avancer sans décision :* l'image de QEMU fidèle à la racine complète (Q89), puis la
+fin de la migration sous QEMU (Q87, Q88), M4 (la vitesse du pilote), `lsd` (Q75), les démons en
+boucle (Q79, Q91).
 
-La suite, dans l'ordre : **tes décisions** (la migration de données, Q76 ; `mount -P 1`, Q70) ;
+La suite, dans l'ordre : **ta décision sur la migration** (suivre la chaîne, maillon par
+maillon, ou l'écourter par un état de tvOS que tu m'autorises à écrire) ; sous QEMU, l'image
+fidèle puis `backboardd` et `PineBoard` jusqu'à une image visible ; **ta décision sur
+`mount -P 1`** (Q70 : trois réglages, ou les deux scripts lus dans le port d'OnePlus Pad 2 Pro) ;
 une passe de la carte au lecteur (`BOOT` à 4 Gio, un payload de 2,5 Gio avec le noyau combiné :
-Q66) ; sous QEMU, avec le magasin de clés (0062), la migration jusqu'à sa fin puis `backboardd` et
-`PineBoard` jusqu'à une image visible ; puis le banc, et M4 quand le banc attend. Sont faits : `IOSurface` et
+Q66) ; puis le banc, et M4 quand le banc attend. Sont faits : `IOSurface` et
 `IOMobileFramebuffer` en rendu logiciel (ios-sweet 0046, MIT), l'échelle de l'écran dans l'ADT
 (`/chosen/display-scale`, Q74), la recopie dans le framebuffer du chargeur (il est vivant sur HDMI,
 `docs/facts.md`). **Règle, ici plus qu'ailleurs : pas de contournement
