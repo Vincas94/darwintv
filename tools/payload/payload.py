@@ -34,7 +34,12 @@ import zlib
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from tools.adt.adt import BOARDS, build_adt, reserved_ranges_text
+from tools.adt.adt import (
+    BOARDS,
+    build_adt,
+    has_no_effaceable_storage,
+    reserved_ranges_text,
+)
 
 MAGIC = b"DTVPLD01"
 VERSION = 1
@@ -234,6 +239,7 @@ def build_payload(
     board: str | None = None,
     ramdisk_image: bytes | None = None,
     upper_bank: bool = False,
+    no_effaceable_storage: bool = False,
 ) -> tuple[bytes, PayloadHeader]:
     """Pack a kernel Mach-O, an ADT and a command line into payload.bin.
 
@@ -272,6 +278,10 @@ def build_payload(
     mem_size``, and fills the property with the RAM it withholds there, which
     the kernel never releases (patches/0039). Without the property the window
     is the bank of ``phys_base``, as before.
+
+    ``no_effaceable_storage`` asks the ADT built here for
+    ``/defaults/no-effaceable-storage``: keybagd then reads the system keybag
+    of the root as a plain plist. Without it, the tree is as before.
     """
     macho = parse_macho(kernel)
     if virt_base is None:
@@ -302,6 +312,10 @@ def build_payload(
         raise ValueError(
             "--upper-bank needs the ADT built here, which carries /chosen/reserved-ranges"
         )
+    if no_effaceable_storage and adt is not None:
+        raise ValueError(
+            "--no-effaceable-storage needs the ADT built here, which carries /defaults"
+        )
 
     if adt is None:
         adt = build_adt(
@@ -312,6 +326,7 @@ def build_payload(
             timebase=timebase,
             ramdisk=ramdisk,
             reserved_ranges=upper_bank,
+            no_effaceable_storage=no_effaceable_storage,
         )
     cmdline_bytes = cmdline.encode() + b"\0"
 
@@ -468,6 +483,8 @@ def info_text(data: bytes) -> str:
         f"segments:   {header.nsegs}",
     ]
     lines.append(reserved_ranges_text(adt))
+    if has_no_effaceable_storage(adt):
+        lines.append("defaults:   no-effaceable-storage (keybagd reads a plain system keybag)")
     header_va = macho_header_vmaddr(data, segments)
     if header_va is not None:
         below = sum(seg.vmaddr < header_va for seg in segments)
@@ -538,6 +555,14 @@ def main(argv: list[str] | None = None) -> int:
             "kernel's window to the top of the highest /memory bank, capped by --mem-size"
         ),
     )
+    pack.add_argument(
+        "--no-effaceable-storage",
+        action="store_true",
+        help=(
+            "carry /defaults/no-effaceable-storage in the ADT: keybagd reads the system "
+            "keybag of the root as a plain plist"
+        ),
+    )
 
     info = sub.add_parser("info", help="validate and print a payload")
     info.add_argument("payload", type=Path)
@@ -569,6 +594,7 @@ def main(argv: list[str] | None = None) -> int:
             board=args.board,
             ramdisk_image=args.ramdisk.read_bytes() if args.ramdisk else None,
             upper_bank=args.upper_bank,
+            no_effaceable_storage=args.no_effaceable_storage,
         )
     except ValueError as exc:
         print(f"error: {exc}", file=sys.stderr)

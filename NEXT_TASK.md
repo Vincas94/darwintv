@@ -213,63 +213,54 @@ sur la voie prise (Q65, Q66), et Q82 à Q86 sur le pilote. Les CPU secondaires (
 lente.
 
 **4. L'écran dessiné par le processeur (G1c) — en cours depuis la troisième session (2026-12-07,
-08:30).** *Où en est la troisième session (2026-12-07, 18:05) : une session de six est passée, la
-porte n'est pas franchie. Ce qui marche :*
+08:30).** *Où en est la quatrième session (2026-12-07, 19:56) : deux sessions de six sont passées,
+la porte n'est pas franchie. Ce qui marche :*
 - **le pilote de la carte lit la racine complète sur le Pi 5** (13:46, `logs/uart_20261207-134637.log` :
   `hello` à +53,02 s ; 4,01 Mio/s ; cinq boots de lecture sans erreur, puis un bloc refusé en CRC
-  à 25 MHz où le pilote est revenu seul à 12,5 MHz, Q86) ;
+  à 25 MHz où le pilote est revenu seul à 12,5 MHz, Q86 ; pareil aux boots du soir, sans conséquence) ;
 - **les services de l'écran sont dans le noyau** (patches 0051 à 0060, depuis ios-sweet, `bb1a284`) :
   `IOSurface` et `IOMobileFramebuffer` sur le framebuffer que le chargeur remet, une racine RAM
   inscriptible (`dtv_root_rw=1`), un diagnostic de plantage (`dtvcrash=1`), un échantillonneur de
   fils (`dtvsample=`). **Sur le Pi 5, leurs quatre bandes de test sont sur HDMI** (14:42,
-  `logs/screen_20261207-144207.jpg` : blanc, bleu, vert, rouge, plein cadre) : le framebuffer du
-  firmware est bien celui que le service écrit ;
-- **sous QEMU, sur une racine RAM inscriptible**, `containermanagerd` répond, `backboardd` tient
-  1 000 s, crée quatre surfaces 1920x1080 et présente : l'échange et la présentation marchent.
+  `logs/screen_20261207-144207.jpg` : blanc, bleu, vert, rouge, plein cadre) ;
+- **sur une racine de la carte, `launchd` passe ses tâches de démarrage jusqu'à `keybag`** : le
+  `fsck` d'Apple passe seul ; `mount -P 1` et `mount -P 2` sont répondus par un programme de nous
+  posé en `/sbin/mount` (Q70, `796d68b` ; tvOS 16.6 n'a pas de shell, donc un programme et non
+  les deux scripts du port d'OnePlus) ; sur le Pi 5 à 19:39, `fips: all tests PASSED` à +75,31 s
+  (`logs/uart_20261207-193858.log`), comme sous QEMU, ligne pour ligne. Les droits de la racine
+  sont redevenus ceux du volume d'Apple sur la carte (Q89).
 
-*Ce qui bloque, trois murs, et deux t'appartiennent :*
-- **mur 1, sur la carte : `mount -P 1`** (Q70). Après `hello` sur une racine de disque, `launchd`
-  lance `/sbin/mount -P 1` (pid 3 : un exit non nul panique le noyau, sur le banc comme sous QEMU).
-  Il lui manque `boot-manifest-hash` sous `/chosen` (exit 66), puis deux répertoires, puis l'update
-  de `/` en lecture-écriture, que le noyau refuse. **Les trois réglages sont une décision tienne**
-  (une propriété de nous, comme le `BNCH` local ; les deux répertoires sur la racine ; l'update
-  acceptée en lecture seule). **Une quatrième voie, lue dans le port d'OnePlus Pad 2 Pro** (ta
-  référence du jour) : deux scripts posés sur la racine, `fsck` qui sort en 0 et `mount` qui sort
-  en 0 pour `-P` et appelle le `mount` d'Apple sinon (`docs/research/2026-12-07-oneplus-pad-2pro-macos.md`).
-  Tant qu'elle n'est pas prise, un démarrage depuis la carte s'arrête à « `hello`, puis le plantage
-  connu » ;
-- **mur 2, sous QEMU : l'image est noire.** `PineBoard` attend à
-  `checkInAndWaitForDataMigration:` que la migration de tvOS finisse, et la migration est une
-  chaîne dont chaque maillon est un défaut de chez nous, lu dans les rapports que le guest écrit
-  (`docs/facts.md`, « A key store of ours ») : (1) le migrateur du trousseau répond non, avec ou
-  sans magasin de clés, et la cause n'est pas lue (Q87) ; (2) le magasin de clés manquait : **il
-  est porté en 0062 et pris par userland** (285 appels sur 287), sans que la migration avance
-  d'un cran pour autant ; (3) la migration attend `tccd`, qui meurt parce que l'image de QEMU a
-  perdu les droits de `/private/var/tmp` (`0755` au lieu de `1777` : notre outil de copie, Q89) ;
-  (4) ce droit remis, elle attend `accountsd`, qui meurt (Q88). Un identifiant de machine seul ne
-  change rien : testé, même boucle. **Sans décision de ta part, la suite est :** corriger
-  l'outil qui construit l'image de QEMU (il garde les modes de la racine complète), puis lire
-  `accountsd` et le migrateur du trousseau. **La décision qui est tienne :** ios-sweet
-  court-circute toute cette chaîne en écrivant `LastSystemVersion` dans l'image. C'est un état de
-  réglage initial de tvOS, **je ne l'écris pas sans ton accord** (règle de Q40). L'identifiant de
-  machine reste une valeur à nous, ta décision aussi (le port d'OnePlus Pad 2 Pro l'écrit dans
-  l'arbre à chaque démarrage) ;
-- **mur 3, la taille de `BOOT`.** Une racine d'interface de 1 935 Mio en ramdisk (Q66) suffit sous
-  QEMU à lancer `PineBoard` et `backboardd`, en RAM inscriptible, sans le pilote ; il faut un
-  `payload.bin` de 2,5 Gio et `BOOT` fait 1 Gio. **Cela demande une passe de la carte au lecteur**
-  (repartition, puis le payload avec le noyau combiné), et le firmware n'a pas encore montré qu'il
-  lit 2,5 Gio depuis la carte (682 Mo en 29,5 s aujourd'hui).
+*Ce qui bloque :*
+- **le mur, sur la carte : la tâche de démarrage `keybag` (Q94).** `keybagd --init` veut
+  `/private/var/keybags/systembag.kb` ; sans ce fichier il demande un redémarrage en mode
+  récupération et le noyau panique (`Halt/Restart Timed Out`). **Ta décision du 2026-12-07 : la
+  voie 3**, le trousseau fabriqué comme ios-sweet (MIT) le fait : une propriété de notre arbre,
+  `/defaults/no-effaceable-storage` (**faite** : `tools.payload pack --no-effaceable-storage`), et
+  sur la racine un fichier `systembag.kb`, lu alors comme un plist simple. **Rien n'est sur la
+  carte** : le fichier y va après la répétition sous QEMU, et **il faudra une passe de la carte au
+  lecteur**. Les deux autres voies (rester en environnement de restauration par `rd=md0` ; un
+  programme de nous en place de `keybagd`) restent écrites dans Q94 ;
+- **ce qui vient après `keybag`**, lu chez ios-sweet : `tzinit`, `prng_seedctl`, puis
+  `launchd_cache_loader`, qui s'arrête sur `Unable to find AMFI` : autant de murs possibles, qu'une
+  répétition sous QEMU dit avant le banc ;
+- **la racine de la carte est en lecture seule** : une couche d'écriture en RAM est en répétition
+  (patches 0063 et 0064, à venir dans le dépôt), pour que tvOS écrive sa racine sans écrire la
+  carte ;
+- **sous QEMU, l'image est noire : la migration de tvOS (mur 2).** Tu as choisi de suivre la
+  chaîne sans écrire `LastSystemVersion`. Ses maillons : le magasin de clés est porté (0062) ;
+  `tccd` mourait à cause des droits de `/private/var/tmp`, rendus (Q89) ; restent `accountsd`
+  (Q88) et le migrateur du trousseau (Q87), en lecture. L'identifiant de machine reste une valeur
+  à nous, ta décision aussi.
 
-*Ce qui peut avancer sans décision :* l'image de QEMU fidèle à la racine complète (Q89), puis la
-fin de la migration sous QEMU (Q87, Q88), M4 (la vitesse du pilote), `lsd` (Q75), les démons en
-boucle (Q79, Q91).
+*Ce qui n'est plus un mur :* la taille de `BOOT` (ancien mur 3) : la fenêtre du ramdisk du
+firmware est de 653 Mio, aucune racine d'interface ne vient par le ramdisk, quelle que soit la
+carte ; la racine vient par la carte (Q66, clos). Et `mount -P 1` (ancien mur 1) est répondu.
 
-La suite, dans l'ordre : **ta décision sur la migration** (suivre la chaîne, maillon par
-maillon, ou l'écourter par un état de tvOS que tu m'autorises à écrire) ; sous QEMU, l'image
-fidèle puis `backboardd` et `PineBoard` jusqu'à une image visible ; **ta décision sur
-`mount -P 1`** (Q70 : trois réglages, ou les deux scripts lus dans le port d'OnePlus Pad 2 Pro) ;
-une passe de la carte au lecteur (`BOOT` à 4 Gio, un payload de 2,5 Gio avec le noyau combiné :
-Q66) ; puis le banc, et M4 quand le banc attend. Sont faits : `IOSurface` et
+La suite, dans l'ordre : la répétition sous QEMU de la voie 3 ; **une passe de la carte au
+lecteur** (le fichier `systembag.kb` sur `TVOS`, avec son répertoire) ; le boot du banc par TFTP
+avec la propriété ; la couche d'écriture, puis le noyau qui va avec sur le banc ; sous QEMU, la fin
+de la migration (Q87, Q88) puis `PineBoard` jusqu'à une image visible ; M4 quand le banc attend.
+Sont faits : `IOSurface` et
 `IOMobileFramebuffer` en rendu logiciel (ios-sweet 0046, MIT), l'échelle de l'écran dans l'ADT
 (`/chosen/display-scale`, Q74), la recopie dans le framebuffer du chargeur (il est vivant sur HDMI,
 `docs/facts.md`). **Règle, ici plus qu'ailleurs : pas de contournement

@@ -17,6 +17,8 @@ from tools.adt.adt import (
     QEMU_VIRT,
     Board,
     Node,
+    build_adt,
+    has_no_effaceable_storage,
     pi5_adt,
     read_prop,
     u32,
@@ -343,3 +345,20 @@ def test_tree_carries_an_empty_product_node(build: Callable[[], bytes]) -> None:
     product_props, product_children = children["product"]
     assert product_props == {"name": b"product\0"}
     assert product_children == {}
+
+
+def test_tree_names_no_effaceable_storage_only_when_asked() -> None:
+    """/defaults/no-effaceable-storage: only when a boot asks for it.
+
+    With it, keybagd reads the system keybag of the root as a plain plist; without it, the
+    boot task `keybag` of launchd ends with "Can't load the keybag" (docs/facts.md, "The wall
+    after `mount`"). The property is Apple's; the author decided on 2026-12-07 to carry it
+    (docs/open-questions.md, Q94).
+    """
+    assert read_prop(pi5_adt(), "/defaults", "no-effaceable-storage") is None
+
+    tree = build_adt(PI5, no_effaceable_storage=True)
+
+    assert read_prop(tree, "/defaults", "no-effaceable-storage") == u32(1)
+    assert has_no_effaceable_storage(tree)
+    assert not has_no_effaceable_storage(pi5_adt())

@@ -10,6 +10,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Branch `hil/pi5-bringup`, 2026-12-06 and 2026-12-07:
 
 ### Added
+- **The property of the tree for the keybag of the root (2026-12-07, evening, Q94):** on the
+  board, the boot task `keybag` of `launchd` fails for want of `/private/var/keybags/systembag.kb`
+  and asks a reboot into recovery. The author chose the road of ios-sweet (MIT): a system keybag
+  of ours on the root, which `keybagd` reads as a plain plist when the tree carries
+  `/defaults/no-effaceable-storage`. `tools.payload pack --no-effaceable-storage` puts the
+  property in the tree (`tools/adt/adt.py`). No such file is on the card: it goes there after the
+  rehearsal under QEMU.
 - **The modes of a root of tvOS given back (2026-12-07, evening, Q89):** two copies lose bits of
   the modes of the system volume of the IPSW: a root copied without its modes loses the write bits
   of the group and of the others, and `ditto` by a plain user drops the set-user-ID, the

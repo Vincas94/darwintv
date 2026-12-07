@@ -361,3 +361,25 @@ def test_pack_command_names_the_rule_the_loader_applies(
 
     assert main([*common, hex(PHYS_BASE_PRELINKED)]) == 0
     assert f"header:     0x{header_va:016x}, 1 segment below it" in info_text(out.read_bytes())
+
+
+def test_no_effaceable_storage_needs_the_adt_built_here() -> None:
+    image, _, _ = make_macho()
+    with pytest.raises(ValueError, match="no-effaceable-storage"):
+        build_payload(image, adt=bytes(4096), no_effaceable_storage=True)
+
+
+def test_pack_command_carries_no_effaceable_storage(tmp_path: Path) -> None:
+    image, _, _ = make_macho()
+    kernel = tmp_path / "kernel"
+    kernel.write_bytes(image)
+    plain = tmp_path / "plain.bin"
+    asked = tmp_path / "asked.bin"
+
+    assert main(["pack", "--kernel", str(kernel), "--out", str(plain)]) == 0
+    assert (
+        main(["pack", "--kernel", str(kernel), "--out", str(asked), "--no-effaceable-storage"]) == 0
+    )
+
+    assert "no-effaceable-storage" not in info_text(plain.read_bytes())
+    assert "no-effaceable-storage" in info_text(asked.read_bytes())
