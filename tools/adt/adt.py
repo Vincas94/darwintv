@@ -343,6 +343,14 @@ def build_adt(
     root.prop("compatible", board.compatible)
     root.prop("model", board.model)
 
+    # /product.  On a device of Apple's the boot loader builds the node at each boot, and
+    # the tree of the IPSW keeps no trace of it (docs/ipsw.md).  com.apple.security.
+    # AppleImage4 looks the node up by its path and stops with "failed to get ephemeral
+    # data mode property: 19" when it does not exist (ENODEV), while a property it reads
+    # there, ephemeral-data-mode, may be missing.  The identity of the product goes in it
+    # when a boot asks for it (docs/research/2026-12-06-ios-sweet-notes.md, section 5).
+    root.child("product")
+
     chosen = root.child("chosen")
     chosen.prop("dram-base", u64(dram_base))
     chosen.prop("dram-size", u64(dram_size))

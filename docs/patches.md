@@ -495,6 +495,7 @@ after each change. QEMU 11.1.0 (`virt`, `gic-version=2`, `cortex-a76`, `-smp 4`,
 |---|---|---|---|
 | p4 | 21:19 | `BNCH`, 48 bytes, a property of `/chosen` | the same panic as p3: `failed to read boot nonce hash: secure boot level = 0: 2` |
 | p5 | 21:22 | `BNCH` in the node `/chosen/manifest-properties` instead, and gone from `/chosen` | past it: `panic(cpu 0 caller 0xfffffff00814088c): failed to get ephemeral data mode property: 19` |
+| p6 | 21:24 | an empty node `/product` | past it: `panic(cpu 0 caller 0xfffffff0081408dc): unexpected nvram read return: 19` |
 
 p4 changed nothing because the kext does not read the nonce in `/chosen`. It looks the node
 `/chosen/manifest-properties` up by its path, the lookup p2 and p3 had already passed, then reads
@@ -504,8 +505,13 @@ of the kext (`CHIP`, `CPRO`, `CSEC`, `ECID`, `EPRO`, `ESEC`). A read that fails 
 "not found" is the panic of p3, and "not found" is tolerated only at a security level other than 0.
 
 p5 is the first boot past the nonce: Q53 is closed. The next demand is a node, not a property:
-the kext looks `/product` up by its path and stops with `ENODEV` (19) when it does not exist,
-before it reads `ephemeral-data-mode` in it, which may be missing.
+the kext looks `/product` up by its path (`0xfffffff0081406ec`) and stops with `ENODEV` (19) when
+it does not exist, before it reads `ephemeral-data-mode` in it, which may be missing.
+
+p6 passes that one with a node that carries nothing but its name. The demand after it is a second
+node, `/options`: the kext reads its NVRAM variables there as properties of the node
+(`oblit-inprogress` first) through a helper whose own error is `no options node: %d`
+(`0xfffffff00813f70c`), and a variable it does not find is tolerated.
 
 ## Applied series: interrupts for drivers (0041, 0042)
 

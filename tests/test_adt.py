@@ -249,3 +249,18 @@ def test_manifest_properties_carry_a_boot_nonce_hash_of_our_own(build: Callable[
     assert dict(MANIFEST_PROPERTIES_OF_OURS) == {"BNCH": value}
     # Not a property of /chosen itself: the kext reads it in the node.
     assert read_prop(build(), "/chosen", "BNCH") is None
+
+
+@pytest.mark.parametrize("build", [pi5_adt, virt_adt], ids=["pi5", "virt"])
+def test_tree_carries_an_empty_product_node(build: Callable[[], bytes]) -> None:
+    """/product: a node of its own, and nothing in it yet.
+
+    com.apple.security.AppleImage4 looks the node up by its path and stops with "failed to
+    get ephemeral data mode property: 19" (ENODEV) without it; the property it reads there,
+    ephemeral-data-mode, may be missing. On a device of Apple's the boot loader builds the
+    node at each boot, and the tree of the IPSW keeps no trace of it (docs/ipsw.md).
+    """
+    _props, children = parse_tree(build())
+    product_props, product_children = children["product"]
+    assert product_props == {"name": b"product\0"}
+    assert product_children == {}

@@ -18,6 +18,10 @@ Branch `hil/pi5-bringup`, 2026-12-06:
   the nonce (Q53 closed) and asks next for a node `/product`, then for a node `/options`: gate
   B1 continues one boot at a time (`docs/patches.md`, "Under QEMU, the gate resumed").
   `MANIFEST_PROPERTIES_OF_OURS` in `tools/adt/adt.py`; one test more in `tests/test_adt.py`.
+- An empty node `/product` in the ADT: `AppleImage4` looks it up by its path and stops with
+  `ENODEV` without it ("failed to get ephemeral data mode property: 19"); with it, the boot
+  under QEMU passes that demand and stops on the next, the node `/options` ("unexpected nvram
+  read return: 19"). One test more.
 - The branch was published on 2026-12-06: the fork `elkir0/darwintv`, the pull request
   `Vincas94/darwintv#13`, and a note to each project this one read.
 - A study of the GPU of the Pi 5 through Mesa (`docs/research/2026-12-06-gpu-through-mesa.md`):
