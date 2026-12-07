@@ -106,8 +106,11 @@ uint32_t fdt_cells(const struct fdt *fdt, int node, const char *name, uint32_t d
 /* Decodes a reg-style property; returns the number of regions stored. */
 int fdt_regions(const struct fdt *fdt, int node, const char *name, struct fdt_region *out, int max,
 		uint32_t address_cells, uint32_t size_cells);
-/* /chosen/linux,initrd-start..-end: where a ramdisk was loaded, if any. */
+/* /chosen/linux,initrd-start..-end: where a ramdisk was loaded, if any. Each
+ * property is one cell or two, whatever the #address-cells of the root. */
 int fdt_initrd(const struct fdt *fdt, struct fdt_region *out);
+/* Prints what /chosen says of a ramdisk: "fdt:     initrd start 4 bytes, end absent". */
+void fdt_initrd_report(const struct fdt *fdt);
 /*
  * The image of a root that the firmware loaded behind the payload, in the
  * ramdisk of fdt_initrd: it begins at the first multiple of 16 KiB past the

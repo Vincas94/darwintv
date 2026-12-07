@@ -153,6 +153,8 @@ void loader_main(uint64_t dtb)
 			pl011_puts(PL011_BASE, "+");
 			pl011_put_hex(PL011_BASE, (uintptr_t)initrd.size);
 			pl011_puts(PL011_BASE, "\n");
+		} else {
+			fdt_initrd_report(&fdt);
 		}
 	} else {
 		pl011_puts(PL011_BASE, "fdt:     no flattened device tree at ");

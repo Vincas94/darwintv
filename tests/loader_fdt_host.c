@@ -10,6 +10,7 @@
  *   loader_fdt_host <tree.dtb> limit <base> <window>     hexadecimal, as 0x...
  *   loader_fdt_host <tree.dtb> cells <path> <property>   effective cells, or 99
  *   loader_fdt_host <tree.dtb> initrd
+ *   loader_fdt_host <tree.dtb> initrd-props                   what /chosen says (fdt_initrd_report)
  *   loader_fdt_host <tree.dtb> initrd-root <payload size>   hexadecimal, as 0x...
  *   loader_fdt_host <tree.dtb> withheld <base> <window> <image-end>
  *   loader_fdt_host <tree.dtb> withheld-unreadable <base> <window> <image-end>
@@ -292,6 +293,8 @@ int main(int argc, char **argv)
 		} else {
 			pl011_puts(0, "initrd: none\n");
 		}
+	} else if (argc == 3 && string_is(argv[2], "initrd-props")) {
+		fdt_initrd_report(ok ? &fdt : &unreadable);
 	} else if (argc == 4 && string_is(argv[2], "initrd-root")) {
 		/* What the loader hands to the kernel when the payload has that many
 		 * bytes: the root behind it in the region, or none. */

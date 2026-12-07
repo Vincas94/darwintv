@@ -789,28 +789,48 @@ def test_without_a_bank_that_holds_the_kernel_the_window_is_all_there_is(driver:
     )
 
 
+def initrd_chosen(address_cells: int, start_width: int | None, end_width: int | None) -> bytes:
+    """/chosen of a root with #address-cells: the start and the end of a ramdisk, each
+    start_width (end_width) cells wide; a property is absent when its width is None."""
+    props: dict[str, bytes] = {}
+    if start_width is not None:
+        props["linux,initrd-start"] = (0x48000000).to_bytes(4 * start_width, "big")
+    if end_width is not None:
+        props["linux,initrd-end"] = (0x480018E6).to_bytes(4 * end_width, "big")
+    root = Node("", {"#address-cells": cells(address_cells)})
+    root.add(Node("chosen", props))
+    return build(root)
+
+
 def test_initrd_start_and_end(driver: Driver) -> None:
-    """/chosen/linux,initrd-start..-end, as wide as the address cells of the root."""
-
-    def chosen(address_cells: int, width: int) -> bytes:
-        root = Node("", {"#address-cells": cells(address_cells)})
-        root.add(
-            Node(
-                "chosen",
-                {
-                    "linux,initrd-start": (0x48000000).to_bytes(4 * width, "big"),
-                    "linux,initrd-end": (0x480018E6).to_bytes(4 * width, "big"),
-                },
-            )
-        )
-        return build(root)
-
+    """/chosen/linux,initrd-start..-end: one cell or two in each, whatever the root says."""
     found = "initrd: 0x0000000048000000+0x00000000000018e6\n"
-    assert driver.run(chosen(2, 2), "initrd") == found
-    assert driver.run(chosen(1, 1), "initrd") == found
-    # A width that is not the one of the root is not accepted.
-    assert driver.run(chosen(2, 1), "initrd") == "initrd: none\n"
+    assert driver.run(initrd_chosen(2, 2, 2), "initrd") == found
+    assert driver.run(initrd_chosen(1, 1, 1), "initrd") == found
+    # The length of each property says how many cells: as Linux reads them.
+    assert driver.run(initrd_chosen(2, 1, 1), "initrd") == found
+    assert driver.run(initrd_chosen(2, 2, 1), "initrd") == found
+    assert driver.run(initrd_chosen(1, 2, 2), "initrd") == found
+    # No end, a width that is neither, or no tree.
+    assert driver.run(initrd_chosen(2, 2, None), "initrd") == "initrd: none\n"
+    assert driver.run(initrd_chosen(2, 3, 2), "initrd") == "initrd: none\n"
     assert driver.run(build(Node("", {})), "initrd") == "initrd: none\n"
+
+
+def test_initrd_report(driver: Driver) -> None:
+    """What the loader prints when the tree gives no ramdisk: the lengths it saw."""
+    both = initrd_chosen(2, 1, 2)
+    line = "fdt:     initrd start 4 bytes, end 8 bytes\n"
+    assert driver.run(both, "initrd-props") == line
+    assert driver.run(initrd_chosen(2, 1, None), "initrd-props") == (
+        "fdt:     initrd start 4 bytes, end absent\n"
+    )
+    assert driver.run(initrd_chosen(2, None, 1), "initrd-props") == (
+        "fdt:     initrd start absent, end 4 bytes\n"
+    )
+    assert driver.run(build(Node("", {})), "initrd-props") == (
+        "fdt:     initrd start absent, end absent\n"
+    )
 
 
 def initrd_tree(start: int, end: int) -> bytes:

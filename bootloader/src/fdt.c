@@ -532,28 +532,55 @@ int fdt_regions(const struct fdt *fdt, int node, const char *name, struct fdt_re
 	return count;
 }
 
+static void report_decimal(uint32_t value);
+
+/* Whether /chosen/linux,initrd-start or -end is one cell or two. */
+static int initrd_prop_len(int len)
+{
+	return len == 4 || len == 8;
+}
+
+void fdt_initrd_report(const struct fdt *fdt)
+{
+	static const char *const names[2] = {"linux,initrd-start", "linux,initrd-end"};
+	struct fdt_prop prop;
+	int node = fdt_path(fdt, "/chosen");
+	int i;
+
+	pl011_puts(PL011_BASE, "fdt:     initrd");
+	for (i = 0; i < 2; i++) {
+		pl011_puts(PL011_BASE, i == 0 ? " start " : ", end ");
+		if (node >= 0 && fdt_prop(fdt, node, names[i], &prop) != 0) {
+			report_decimal((uint32_t)prop.len);
+			pl011_puts(PL011_BASE, " bytes");
+		} else {
+			pl011_puts(PL011_BASE, "absent");
+		}
+	}
+	pl011_puts(PL011_BASE, "\n");
+}
+
 int fdt_initrd(const struct fdt *fdt, struct fdt_region *out)
 {
 	struct fdt_prop start;
 	struct fdt_prop end;
 	uint64_t first;
 	uint64_t last;
-	uint32_t cells;
 	int node = fdt_path(fdt, "/chosen");
 
 	if (node < 0) {
 		return 0;
 	}
-	/* The address cells of the root, as before: a property of /chosen itself
-	 * has no parent to take them from. */
-	cells = fdt_cells(fdt, fdt_root(fdt), "#address-cells", FDT_ADDRESS_CELLS);
-	if (cells < 1u || cells > 2u || fdt_prop(fdt, node, "linux,initrd-start", &start) == 0 ||
-	    fdt_prop(fdt, node, "linux,initrd-end", &end) == 0 ||
-	    (uint32_t)start.len != 4u * cells || (uint32_t)end.len != 4u * cells) {
+	/* A cell or two in each property, as Linux reads them
+	 * (early_init_dt_check_for_initrd): the length of the property says how
+	 * many, not the #address-cells of the root. */
+	if (fdt_prop(fdt, node, "linux,initrd-start", &start) == 0 ||
+	    fdt_prop(fdt, node, "linux,initrd-end", &end) == 0 || !initrd_prop_len(start.len) ||
+	    !initrd_prop_len(end.len)) {
 		return 0;
 	}
-	first = read_cells(fdt, prop_offset(fdt, &start), cells);
-	last = read_cells(fdt, prop_offset(fdt, &end), cells);
+	first = read_cells(fdt, prop_offset(fdt, &start), (uint32_t)start.len / 4u);
+	last = read_cells(fdt, prop_offset(fdt, &end), (uint32_t)end.len / 4u);
 	out->start = first;
 	out->size = last - first;
 	/* The region is as long as what the firmware loaded, a root of gigabytes
