@@ -10,6 +10,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Branch `hil/pi5-bringup`, 2026-12-06 to 2026-12-08:
 
 ### Added
+- **Gate G2b, 2026-12-08: CoreAnimation of tvOS draws the boot screen through the GPU of the Pi 5.**
+  ADR 0013's four steps in one session: HakiOS's Metal device (`tools/gpu/metal/`, APSL-2.0) and its
+  AIR front end on our Mesa (`tools/gpu/air/`, `libdtv-air`, MIT) answer the Metal of tvOS 16.6; under
+  QEMU `backboardd` composes through them and `softpipe`, then on the Pi 5 through `v3d`, the logo
+  and its bar on HDMI at 16:58 (`HIL_JOURNAL.md`, the entries of 06:40 and 14:20). For `v3d`:
+  Mesa patches 0007 (the 5551 formats with alpha on top) and 0008 (`lower_flrp16`); constant buffer
+  n at slot n + 1; 8- and 16-bit values widened; the IO of every stage left to v3d. Kernel patches
+  0072 (`dtvmetal=2` names our device at start) and 0073 (`dtv kill:`). The device answers no to
+  tile shaders and to the GPU families Apple2 to 9, and the library serves Apple's private formats
+  550 and 551; `scripts/tvosroot-card-metal.sh` puts the bundle and the library on the card
+  (delegated to AGY Neon, reviewed); probes switched by boot-args (`dtvmetal_sync`, `_white`,
+  `_stderr`, `_v3d_debug`). The kernel used on the board also carries the scaler of the `Setup`
+  session, not yet a patch.
 - **Gate G2a, 2026-12-08: the GPU of the Pi 5 clears the HDMI frame through Mesa.** A probe of the GPU
   in the test payload of the loader (`bootloader/test/gpuprobe.c`; Q56 closed: the firmware's mailbox
   answers with no `start4.elf`, V3D 7.1 wakes at the firmware's clock); a driver of the GPU in the

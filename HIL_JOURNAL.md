@@ -2254,6 +2254,399 @@ library, the bundle, the shader and the program:
 16.6, our device, the front end of AIR and `softpipe`. The author accepted ADR 0013 with "Enchaîne"
 (07:20). Step 3 starts from the first log: QuartzCore's own pipelines do not build on this device yet.
 
+### 2026-12-08, 08:20 to 08:45 — the scaler on the board: the boot screen of tvOS on HDMI
+
+The author: "Oui, sur la carte"; the session of G2b, which holds the bench, was told before. The
+kernel of QEMU boot `sf-c` (0070, the scaler, the diagnostics of the display; worktree `setup-frame`,
+not committed) packed for the Pi 5 with the arguments of the boot of 01:38, `dtvfb_stats=100
+dtvsurf_stats=1000`, `dtvfb_hold` and `dtvgpu` off; the loader and tree of the boot of G2a
+(`notes-t3/s4/setup/netboot-scaler`); the card as it was, nothing written to it. `hil setup`, then
+`hil run --timeout 900 --wait-sd 0` (`logs/uart_20261208-082629.log`, power-on at 08:26:35.486) and
+HDMI every 100 s or so (`logs/screen_20261208-sf-board-t*.jpg`).
+
+| Boot +s | Line, or HDMI |
+|---|---|
+| 44.4 | `dtv scaler: AppleM2ScalerCSCDriver registered (transfers by the CPU, nearest-neighbour scaling)` |
+| 77.6 | `dtv fb: backboardd opened the display` |
+| 108.4 | `dtv scaler: backboardd opened the scaler`, `transform 1: src 2 (1920x1080) … -> dst 3 (1920x1080) … cb=yes -> 0x0`, `swap 1 layer 0 surface 3`, `present 0 … 2073600 nonzero` |
+| 100 | HDMI: the four bands of the service (before the first present) |
+| **200, 300** | **HDMI: the Apple logo and the progress bar of the data migration**, the bar moving (mean 3.15, 3.22) |
+| 339.8 | `swaps begun 13000, ended 12999, cancelled 0` |
+| 346.6 | `PineBoard` makes its surfaces: the migration has ended |
+| 375.5 | `Setup` up |
+| 380 to 850 | HDMI: the Apple logo alone (mean 2.77 in seven captures) |
+
+No panic in 900 s; `mediaserverd` died 87 times (Q61). The main thread of `Setup` is in its run
+loop at all nine samples. The main thread of `PineBoard` is in `__psynch_mutexwait` at all nine, from
+boot +375.5: a lock under `MediaExperience` (`FigSystemControllerGetTypeID+0x10e0`), from a
+`dispatch_once` of `SiriActivation` on the main queue; it was at the same address at 01:38, without
+the scaler. A queue of `PineBoard` waits in `MCIsDeviceActivated` → `lockdown_copy_brickState`, and
+the main thread of `lockdownd` at the request to FairPlay, as at 01:38.
+
+**The frames of tvOS reach the HDMI of the Pi 5**: the black of every boot since 2026-12-07 was the
+missing scaler. The screen of the first setup does not come: `PineBoard` keeps the boot logo, its
+main thread held in the media framework while `mediaserverd` dies (Q61, Q100), and it also waits on
+`lockdownd`. Which of the two holds the logo is not separated.
+
+*The bench at 08:42: neutral.* `hil-power off --wait-sd 0` (08:41:52), `hil-deploy --empty` (the
+TFTP root empty), `hil setup --uninstall` (its check reports what it removed: the service
+`not-found`), the EEPROM untouched; the card in the Pi 5, unchanged.
+
+*Step 3 of G2b, the first walls (08:40 to 09:05, QEMU, `backboardd` alone on the device).* The kernel
+service now takes `dtvmetal=2`, which publishes the two names from the start (in `third_party/xnu`,
+not yet a patch), with `dtvmetal_procs=backboardd` and `dtvmetal_software=1`:
+
+| Log | What stopped `backboardd` | What was found, and done |
+|---|---|---|
+| `qemu_20261208-g2b-h-backboardd.log` | "Metal failed to build render pipeline" with no pipeline asked of the device | QuartzCore builds a tile pipeline (`newRenderPipelineStateWithTileDescriptor:`, `+0x13c8c4`) when bit 22 of the flags at `0xa2c` of its Metal context is set, and that bit is the device's answer to `-supportsTileShaders` (`+0x14d2e8`), which `_MTLDevice` answers yes for this feature set. The device has no tile shading: it now answers no |
+| `-g2b-i-notile.log` | pixel format 550, unknown to the library | QuartzCore's own pipelines now build through the device and `softpipe` (downsample, blurs, clears, `p3_clamp`). 550 is the format QuartzCore gives its intermediate targets on any machine whose MobileGestalt `ChipID` is not `0xfe00` (`+0x189888`: `MGGetSInt64Answer("ChipID") == 0xfe00` chooses `RGBA16Float`); the library now serves 550 and 551 as `RGBA16Float` |
+| `-g2b-j-fmt550.log` | pixel format 554 (`BGR10_XR`) | QuartzCore renders in 554 when the destination surface is `b3a8` or `&b38` and its context has bit 9, the answer to `supportsFamily:` 1002 (Apple2). Not answered yet: why the destination is a surface of extended range here |
+
+Each wall moves the abort further into QuartzCore's drawing; nothing is on the frame yet through Metal.
+
+*Step 3 of G2b passed (10:00 to 10:45, QEMU).* The author: "Oui continue on enchaîne les etapes".
+
+- **554 is QuartzCore's reading of the family Apple2.** Its table from the format of an IOSurface to
+  a Metal format gives `w30r` 554 (`BGR10_XR`) only with bit 9 of the flags at `0xa2c`, and nothing
+  without it (`+0x13bdb8`); it views a `b3a8` or `&b38` surface as 554 with the same bit
+  (`+0x139ab4`). The bit is the answer to `supportsFamily:` 1002 (Apple2), asked four times
+  (`+0x14d05c` to `+0x14d0d4`, bits 1, 4, 9 and 10; 1003 gives bits 3 and 8, 1005 bit 7, and 2002
+  bit 19 under a condition). The failing pipeline was a `w30r` one (`Pw30rXm_TatcA2S1Xhf`) that
+  QuartzCore builds ahead of any surface: no surface had been made when it aborted. `_MTLDevice`
+  answers from the tables of the feature set the device must claim on tvOS (30004, the A8, which
+  is Apple2). The device now answers `-supportsFamily:` itself: no for Apple2 to Apple9 (no
+  extended-range formats, no tile shading), `_MTLDevice`'s own answer for the others (Apple1, Mac,
+  Common, Metal3).
+- **`qemu_20261208-g2b-k-family.log`** (the same kernel, `root-metal4.img`, a clone of `root-metal3`
+  with the new bundle): `backboardd` builds every pipeline, makes its surfaces (`BGRA`, 1920×1080)
+  and presents 16 frames (the kernel logs no more). Its page stays black: the scaler is missing
+  (the `Setup` study). It then leaves without a crash line and starts again (pid 51, then 114),
+  with `mediaserverd` (26, then 103); not read further, since with the scaler it does not happen.
+- **`qemu_20261208-g2b-l-scaler.log`**, a kernel built only for this run: `third_party/xnu` with the
+  uncommitted scaler and display diagnostics of the `Setup` session (its worktree's diff applied on
+  top of 0071 and `dtvmetal=2`, then taken off again), and a line `dtv kill:` for every process
+  ended by `SIGKILL` (with `dtvcrash=1`, in `kern_exit.c`), `dtvfb_stats=100`. The frames were read
+  with `tools.qemufb watch` (kept beside the IPSW, `notes-t3/s4/claude/frames-g2b-l/`).
+
+| Line | What it shows |
+|---|---|
+| `surface 2 (1920x1080) taken in: bytes on average 0 0 0 0, 0 of 1056 sampled pixels not black` | the target of the first frame, empty when the GPU takes it |
+| `newBufferWithBytesNoCopy: ...`, `a texture over a buffer is a copy of the buffer's bytes ...` | the image of the logo, from the memory of `backboardd` |
+| `surface 2 (1920x1080) written back: bytes on average 2 2 2 255, 11 of 1056 sampled pixels not black` | what `softpipe` drew into it |
+| `a command buffer of 2 draws, 0 dispatches and 0 blits took 4553 ms` | the frame, through QuartzCore's own pipelines |
+| `dtv scaler: backboardd transform 1: src 2 (1920x1080) ... -> dst 3` | the scaler copies it to the surface the display shows |
+| `dtv fb: swap 1 layer 0 surface 3 1920x1080 fmt 0x42475241` | and the display presents it |
+
+The screen of QEMU shows the boot screen of tvOS, the logo and its bar, drawn by `backboardd`
+through our Metal device and `softpipe`. The bar fills as the boot goes on (the mean of the frame rises from 2.96 to
+3.17 in the 39 readings of `tools.qemufb`, the bar near half at the end of the 900 s), so QuartzCore draws again through the device as the screen
+changes; only the first two command buffers took more than a second, the
+only ones the device logs. One `backboardd` (pid 51) and one `mediaserverd` all the run, 5,900
+presents, no `dtv kill:` line and no crash line at all. `PineBoard` does not start within the 900 s:
+the bar is the one of the data migration, which `PineBoard` follows (on the board it ended at
++346 s, the entry of 08:20), and `softpipe` shares the one processor of the guest with it.
+
+**Step 3 of ADR 0013 passed**: under QEMU, `backboardd` composes through Metal. What it rests on
+that is not committed: the scaler of the `Setup` session (the author decides its patch), the
+kernel's `dtvmetal=2` (patch 0071 still has only `dtvmetal=1`), the line `dtv kill:`, and the
+device's answers to `-supportsTileShaders` and `-supportsFamily:` with the formats 550 and 551 of
+the library.
+
+### 2026-12-08, 08:47 to 09:10 — `mediaserverd` kept up on the board: `Setup` meets `lockdownd`, as under QEMU
+
+The author: "Oui, je sors la carte", then "Carte remise". In the reader of the Mac (`TVOS` mounted
+with its owners ignored, every command bounded in time): the fault of `mediaserverd` placed in
+`VirtualAudio.plugin` (`+0xbd864`, `ldr x0, [x0, #0x390]`, the load base `0x105f3c000`, both return
+addresses after calls), the only plug-in of `/Library/Audio/Plug-Ins/HAL/`; the plug-in renamed
+into `/Library/Audio/Plug-Ins/HAL.disabled/` (SHA-256 of its binary the same after), `sync`,
+`diskutil eject`. Nothing else written; moving it back undoes it. The card back in the Pi 5 (the
+author), `hil setup`, the same netboot tree as at 08:26, `hil run --timeout 900`
+(`logs/uart_20261208-085420.log`, power-on 08:54:26.624; HDMI in `logs/screen_20261208-sf-board2-t*.jpg`).
+
+| | 08:26 (the plug-in in place) | 08:54 (the plug-in moved) |
+|---|---|---|
+| `mediaserverd` | 87 deaths | **0** |
+| main thread of `PineBoard` | `__psynch_mutexwait` under `MediaExperience` (nine of nine from +375 s) | **its run loop** (fourteen of fourteen) |
+| main thread of `Setup` | its run loop | `recvfrom` under `lockdown_enable_wireless_pairing` (eight of nine) |
+| `Setup` killed | never | twelve times from +681.7 s, `0x8badf00d` "scene-create watchdog transgression" |
+| a queue of `PineBoard` | `MCIsDeviceActivated` → `lockdown_copy_brickState` | the same |
+| HDMI | logo and bar, then the logo alone from +380 s | the same (logo and bar to +330 s, the logo alone from +380 s) |
+
+No panic. With the media server up, `PineBoard` goes on and the scene of `Setup` reaches its call to
+`lockdownd`, where it stays, as under QEMU: **the screen of the first setup waits on `lockdownd`, and
+`lockdownd` on FairPlay, on the board too.** This work stops there (Q40; Q100 answered).
+
+*The bench at 09:09:41: neutral* (plug off, the TFTP root empty, the service uninstalled, the
+EEPROM untouched). The card in the Pi 5 keeps the plug-in in `HAL.disabled`.
+
+### 2026-12-08, 14:20 to 17:15 — G2b step 4 on the board: from a 16-bit format `v3d` does not render to the boot screen through the GPU
+
+The author: "Carte au lecteur". The reader of the Mac saw the card (`system_profiler`: an SDHC card,
+"Link Width: Off") and made no disk of it for 90 s; the author took it out and put it back ("Carte
+remise"), and `TVOS` mounted at once (`disk9s2`, the link x1 at 5.0 GT/s). On the card, at 14:21:
+`scripts/tvosroot-card-gpu.sh --remove` (the job of G2a out of `launchd.plist`, `dtv-v3d-clear`
+deleted, so that nothing else takes the GPU from `backboardd`), then `scripts/tvosroot-card-metal.sh`:
+`DtvMetal.bundle` of 10:45 (the answers of `-supportsFamily:`) and `libdtv-air.dylib` of 08:59 (v3d
+and softpipe, 550 and 551), both signed ad hoc, `sync`. The card left the reader without an eject:
+at boot HFS replayed its journal (`jnl: replay_journal`, `journal replay done`, `hfs: mounted TVOS`
+at +50.88 s), which the boots of 08:26 and 08:54 did not. Eject it before it leaves the reader.
+
+The card in the Pi 5 (the author). `hil setup`, `hil-deploy netboot-g2b-metal` (the kernel of
+`g2b-l`: the scaler of the `Setup` session and `dtv kill:`; `dtvmetal=2 dtvmetal_procs=backboardd
+dtvfb_stats=100`, without `dtvmetal_software`, so the library takes `v3d`), `hil run --timeout 900
+--wait-sd 0` (`logs/uart_20261208-142235.log`), HDMI at 100 s and 200 s
+(`logs/screen_20261208-g2b4-t*.jpg`).
+
+| Boot +s | Line |
+|---|---|
+| 50.32 | `dtv scaler: AppleM2ScalerCSCDriver registered (transfers by the CPU, nearest-neighbour scaling)` |
+| 50.37 | `dtv metal: IOAcceleratorES registered (dtvmetal=2): MetalPluginName=DtvMetal and MetalPluginClassName=DtvMetalDevice published` |
+| 89.45 | `dtv fb: backboardd opened the display` |
+| 90.40 | `dtvmetal[backboardd 51]: the compiler library V3D 7.1.10.2`, `featureProfile 30004` |
+| 90.47 to 90.98 | `supportsFamily 1001: yes`; 1002 to 1008 `no` |
+| 91.16 to 91.70 | 14 pipelines of QuartzCore made on the V3D (`render pipeline downsample_4_frag_lph took 120 ms`) |
+| 91.75 | `pipeline com.apple.coreanimation.draw.PL555Xm_Tds8A2Xhf_Isrc`: `this render pipeline is refused: V3D 7.1.10.2 cannot render into MTLPixelFormatBGR5A1Unorm` |
+| 91.79 | `dtv crash: backboardd[51] sig 6`, `reason ns 13 code 0x4: Metal failed to build render pipeline` |
+
+Then the same about every ten seconds: 18 `backboardd` in 259 s, each one stopped at that pipeline,
+and 18 `SessionFilterPre` killed (`dtv kill: SessionFilterPre[...] SIGKILL, reason ns 2 code 0x9`),
+no panic. HDMI at 100 s and 200 s: the console of the kernel, never a frame. The run stopped at
+14:26:59, the loop having nothing more to say.
+
+**The wall is the 16-bit `L555`** that QuartzCore prepares at its start: `MTLPixelFormatBGR5A1Unorm`
+(43), Gallium's `R5G5B5A1_UNORM` in the table of the library. `softpipe` renders it, which is why
+QEMU passed; the gallium `v3d` of Mesa lists only `A1B5G5R5` and `X1B5G5R5` among the 5551 formats,
+so `is_format_supported` declines it as a render target. Mesa's Vulkan driver for the same GPU
+serves both layouts with the alpha on top (`VK_FORMAT_A1B5G5R5_UNORM_PACK16_KHR` and
+`VK_FORMAT_A1R5G5B5_UNORM_PACK16`) through the output format `RGBA5551` and the texture format
+`A1_RGB5` (`src/broadcom/vulkan/v3dvx_formats.c`). Patch `tools/gpu/mesa-patches/0007` adds the same
+two to the gallium table: the internal type comes from the default branch (8 bits, 32 bpp, as
+`ABGR1555`), the exchange of red and blue for `B5G5R5A1` from `v3d_format_needs_tlb_rb_swap()`.
+Built for tvOS at 14:28 (`scripts/build-mesa.sh --tvos`, the table compiled for v42 and v71); the GPU
+tests of the host pass (32, 1 skipped). Not measured on the board yet. Under QEMU the colour
+attachments of the pipelines of QuartzCore were BGRA8 (80), RGBA16Float (115) and BGR5A1 (43) and
+nothing else (`logs/qemu_20261208-g2b-l-scaler.log`); `v3d` renders the first two.
+
+*The bench at 14:27:03: neutral* (plug off, the TFTP root empty, the service uninstalled, the EEPROM
+untouched). The card in the Pi 5, with the bundle, the library of 08:59, and without the job of G2a.
+
+*The second boot, 15:13 to 15:20.* The author: "Carte au lecteur" (mounted at once this time).
+`scripts/tvosroot-card-metal.sh --library build/gpu/libdtv-air.dylib` (patch 0007, SHA-256
+`5607cb60…`), `sync`, `diskutil eject disk9` under a 90 s alarm. The card in the Pi 5 (the author),
+the same netboot tree, `hil run --timeout 900 --wait-sd 0` (`logs/uart_20261208-151354.log`, HDMI
+`logs/screen_20261208-g2b4b-t*.jpg`). **The L555 pipeline is made**
+(`pipeline com.apple.coreanimation.draw.PL555Xm_Tds8A2Xhf_Isrc: downsample_blur_vert_lph +
+downsample_8_frag_lph` at +91.27 s), the pipelines go on to `PBGRABsovXm_TimgA2Xhf_Isrc`, the
+first surface of 1920x1080 is made (`dtv surface: backboardd create id 3 ... fmt 0x42475241`),
+and the first draw stops `backboardd`: `sig 11 ... far 0x4c` at +93.23 s, 28 times in 28 by
+15:20. Symbolized against `build/mesa-tvos/mesa/src/gallium/libdtv-air.dylib` (the library loaded
+at `0x104000000`, the bundle at `0x103158000`, the only bases that put every return address
+after a call): `-[DtvMetalCommandBuffer commit]` → `runDraw:` → `rwa_render_draw` →
+`v3d_draw_vbo` → `v3d_write_uniforms` → `u_upload_data_ref` → `u_upload_alloc` →
+`u_transfer_helper_transfer_map`, whose `ldrh w28, [x1, #0x4c]` reads `upload->buffer`, NULL.
+`u_upload_alloc` took its quick path with a size of 0 on an uploader that had never allocated
+(`0 + 0 > 0` is false, `assert(size)` is compiled out), which is what `v3d_write_uniforms` does
+for a UBO it reads from an empty slot.
+
+**The slot is empty because v3d counts UBOs from 1.** The vertex stage of the first draw,
+`fixed_vert_lph_spc`, reads its `mvp_matrix` as `load_ubo 2` (`air2nir --interface`: the
+resource at Metal index 2, 64 bytes), and the library binds it at Gallium slot 2. The v3d
+compiler reads `load_ubo n` from slot `n + 1` (`nir_to_vir.c`: "QUNIFORM_UBO_ADDR takes a UBO
+index shifted up by 1", slot 0 being GL's default uniform block); softpipe, under QEMU, reads slot
+`n`. `libdtv-air` now binds constant buffer `n` at `n + ubo_base`, `ubo_base` 1 on a screen whose
+name starts with `V3D` and 0 otherwise (the draw's buffers, the constant tables of softpipe, the
+threads of a partial compute grid). Built for tvOS at 15:22 (SHA-256 `f9a16f00…`); the GPU tests
+of the host pass (32, 1 skipped), which run softpipe and so do not exercise the shift.
+
+*The bench at 15:20:19: neutral* (plug off, the TFTP root empty, the service uninstalled, the
+EEPROM untouched). The card in the Pi 5 with the library of patch 0007, without the shift.
+
+*The third boot, 15:27 to 15:36.* The library with the shift (SHA-256 `f9a16f00…`) on the card,
+ejected at 15:27:10; `hil run --timeout 900 --wait-sd 0` (`logs/uart_20261208-152746.log`, HDMI
+`logs/screen_20261208-g2b4c-*.jpg`). **The first draws pass on the V3D**: surface 2 taken in at
++91.60 s, written back at +93.06 s, `dtv scaler: backboardd transform 1`, `dtv fb: swap 1` at
++93.16 s, then surfaces 4 and 5 and `swap 2` at +94.91 s. Both pages were black (`dtv stats:
+present 0` and `present 1`: 0 nonzero), and so was each surface written back (`0 of 1056 sampled
+pixels not black`), where under QEMU the first one came back with the logo (the entry of 10:00).
+At +95.38 s, right after the pipeline `PBGRABsovXm_TlrpA2Xhf_Isrc_Isrc` (`fixed_vert_lph_spc +
+fixed_frag_lph_cph`, the blend of two images), `backboardd` aborted (`sig 6`): `rwa_render_draw` →
+`v3d_draw_vbo` → `v3d_update_compiled_shaders` → `v3d_compile` → `v3d_nir_to_vir` →
+`ntq_emit_cf_list`, whose cold path is `"Unknown NIR ALU inst: %s"` and `abort`. The message itself
+went to `backboardd`'s stderr, which reaches nobody. The second `backboardd` (99) made its
+pipelines, took surface 6 in, wrote it back black twice, presented it (`swap 4`), and drew nothing
+more to 15:36 apart from one black `swap 5` at +382 s; the HDMI stayed black. Other lines:
+`softwareupdated` (`sig 11`) and `assetsd` (`sig 6`) crashed, not read further.
+
+**The abort, read in the sources:** on V3D 7.1 the backend keeps `fadd`, `fmul`, `fneg`, `fabs`,
+`fmin` and `fmax` at 16 bits (`lower_bit_size_cb`). `nir_opt_algebraic` then folds a half-float `a +
+t * (b - a)` into `flrp@16`, because the gallium `v3d` sets `lower_flrp32` and not `lower_flrp16`;
+`v3d_compile` lowers `flrp` only for the sizes its options name, and `ntq_emit_alu` has no case for
+`flrp`. Mesa's Vulkan driver for the same backend sets `lower_flrp16`. Patch
+`tools/gpu/mesa-patches/0008` sets it in the gallium `v3d` too. That `flrp@16` is the instruction is
+inferred from the label, the sources and the backtrace: the message was not seen. So that the next
+one is: `DtvMetal.bundle` now sets `MESA_LOG_FILE=/dev/console` before it loads the library (when its
+stderr is not a terminal, and a value already set is kept), and the next payload,
+`notes-t3/s4/claude/netboot-g2b-sync`, is the same with `dtvmetal_sync=1`. With it the device names
+each draw and, for the first sixteen into a screen-sized target, the first words of each stage's
+buffers and the middle pixel once it has finished, which tells a vertex stage that puts everything
+nowhere from a fragment stage that writes zero. (That payload was repacked from
+`prelink-metal-scaler/kernel.macho` with the same arguments, checked first by repacking the old
+one: the same SHA-256, `246b23eb…`.) Built: the library at 15:33 (`fd6f9c93…`), at 15:36 the bundle
+`8f5f4b5f…`; the GPU tests of the host pass (32, 1 skipped).
+
+*The bench at 15:36:22: neutral* (plug off, the TFTP root empty, the service uninstalled, the
+EEPROM untouched). The card in the Pi 5 with the library of the shift and the bundle of 10:45.
+
+*The fourth boot, 15:43 to 15:47.* The library of patch 0008 (`fd6f9c93…`) and the bundle that
+sends Mesa's log to the console (`8f5f4b5f…`) on the card, ejected at 15:39:09; the payload
+`netboot-g2b-sync` (`dtvmetal_sync=1`); `logs/uart_20261208-154313.log`, HDMI
+`logs/screen_20261208-g2b4d-*.jpg`. **No abort any more**: in 3.5 minutes one `backboardd`, 3,092
+draws, and presents from `swap 1` at +80.2 s on. Mesa's log reaches the console (`MESA: error:
+Failed to get v3d handle for dmabuf 2`, the import of a surface the device then copies). **Every
+frame is black**, and the draws say where it goes: the second draw of the first frame,
+`fixed_vert_lph_spc/fixed_frag_lph_cph`, 6 vertices, its vertex buffer starting at `848 358 0 1`
+and its matrix `0.00104167 0 0 0 0 -0.00185185` (2/1920 and -2/1080: pixels to clip space), is
+followed by `attachment 0 at 960,540: 00 00 00 00`, and so are all sixteen draws the device
+probes. The vertex stage puts the logo's quad over the middle of the screen; the fragment stage
+writes zero there.
+
+**What differs from softpipe there**: the library hands QuartzCore's shaders to v3d as they are,
+half varyings, half outputs and narrow constant-buffer loads included, which is right for ir3 (a
+half register file) and which softpipe never sees (`widen_16bit` turns every 8- and 16-bit value into
+32 bits for it). v3d's compiler is GL's, which never hands it a half varying or output, and its
+16-bit float ALU on 7.1 stops at six ops. `libdtv-air` now widens for a `V3D` screen as it does for
+softpipe (`nir_lower_pack`, `widen_16bit`, and `ffma` split, which v3d has no case for either). That
+this is the cause is the hypothesis this change tests: the boot that follows says. Built at 15:47
+(`a9daa543…`); the GPU tests of the host pass (32, 1 skipped), on softpipe.
+
+*The bench at 15:47:12: neutral* (plug off, the TFTP root empty, the service uninstalled, the
+EEPROM untouched). The card in the Pi 5 with the library of patch 0008 and the bundle of 15:36.
+
+*The fifth boot, 15:50 to 15:56.* The widened library (`a9daa543…`) on the card, ejected at
+15:48:21; the payload `netboot-g2b-sync`; `logs/uart_20261208-155049.log`. The same as the fourth:
+no abort, 5,918 draws in five minutes, **every probed pixel 00000000** (sixteen of sixteen), every
+surface written back black. Widening is not the cause, or not the whole of it; it stays, being
+what softpipe draws the boot screen with.
+
+**The next boot asks two questions at once**, through probes the bundle switches on from the
+boot-args, so that a second boot needs no pass of the card: with `dtvmetal_sync=1`, each of the
+first 256 draws is wrapped in an occlusion query, and the line of the middle pixel says how many
+samples it passed (none: the draw made no fragments, and the fault is before the fragment stage;
+some: the fragment stage or the blend wrote zero); with `dtvmetal_white=1` as well
+(`notes-t3/s4/claude/netboot-g2b-white`), every pipeline draws with an opaque white fragment stage
+the library builds instead of its own (white on the HDMI: the draws, the target and its way back
+to the screen work, and QuartzCore's fragment stage on the V3D is what writes zero). Checked on the
+host, on softpipe: `air_metal_test --draw rast_frag.ll rf 125` gives `1 0 0 1` at (0, 0) with
+`RWA_PROBE` 0 or 1 and `1 1 1 1` with 3. Built at 15:55 and 15:56: the library `c1d511b6…`, the
+bundle `3e0ed0b8…`; the GPU tests of the host pass (32, 1 skipped).
+
+*The bench at 15:56:40: neutral* (plug off, the TFTP root empty, the service uninstalled, the
+EEPROM untouched). The card in the Pi 5 with the widened library and the bundle of 15:36.
+
+*Boots A and B, 16:16 to 16:25, with one pass of the card.* The library with the probes
+(`c1d511b6…`) and its bundle (`3e0ed0b8…`) on the card, ejected at 16:15:51. **Boot A**
+(`netboot-g2b-sync`, `logs/uart_20261208-161625.log`; `library probes on (RWA_PROBE=1)`): 1,752 draws
+to 16:19, every one of the sixteen probed `samples passed: 0`. **Boot B** (`netboot-g2b-white`,
+`dtvmetal_white=1` as well): its first try stopped at once, the plug not answering within 5 s
+(`kasa.exceptions.TimeoutError ... 192.168.1.29:9999`, `logs/uart_20261208-161939.log`); `hil-power
+status` then read the plug off, and the second try ran (`logs/uart_20261208-162035.log`,
+`RWA_PROBE=3`): 4,958 draws to 16:25, sixteen of sixteen `00 00 00 00; samples passed: 0`, every
+surface written back black.
+
+**So no fragment is made on the V3D**, whatever the fragment stage: the fault is before it, in
+what the vertex stage hands the binner, the binning, or the rasterizer's state, and QuartzCore's
+fragment shaders are not in question yet. (Or the occlusion counter itself reads nothing on this
+driver; the white stage drawing nothing says the same as the count.) These are the first draws
+`v3d` has made on the board at all: G2a cleared a target, which needs no binning, and step 2's
+triangle ran under QEMU on softpipe. The kernel's submission (`dtv_v3d_hw.c`: the bin list with
+`CT0QBA/CT0QEA`, `BPOA/BPOS` on `OUTOMEM`, then the render list) follows Linux's
+`v3d_sched.c`, and the buffers are write-combined both ways, so coherence is not the first
+suspect. One reading of the sources to settle next: the gallium `v3d` lowers the IO of every stage
+but the vertex one itself (`v3d_program.c`), and lays the vertex stage's outputs out in the VPM in
+its own compiler, while this library hands it a vertex stage already lowered with its own bases.
+
+**The next boot shows what v3d compiles**, still without a pass of the card for each question:
+the bundle (`88d5d2e9…`, 16:25) sends the process's stderr to the console with
+`dtvmetal_stderr=1` and sets `V3D_DEBUG` from `dtvmetal_v3d_debug=FLAGS` before the screen is made
+(the v3d compiler's own dumps: `nir`, `qpu`, `cl`, per stage with `vs`, `fs`); the library
+(`2b403831…`, 16:25) counts the primitives each probed draw generated as well
+(`PIPE_QUERY_PRIMITIVES_GENERATED`, beside the samples). The payload
+`notes-t3/s4/claude/netboot-g2b-dbg` has `dtvmetal_sync=1 dtvmetal_white=1 dtvmetal_stderr=1
+dtvmetal_v3d_debug=nir,vs`. The GPU tests of the host pass (32, 1 skipped), and the white probe
+still turns `1 0 0 1` into `1 1 1 1` there.
+
+*The bench at 16:25:48: neutral* (plug off, the TFTP root empty, the service uninstalled, the
+EEPROM untouched). The card in the Pi 5 with the library and bundle of the probes (16:15).
+
+*Boots D1 and D2, 16:38 to 16:46: what v3d was given, read off its own dumps.* The bundle and
+library of 16:25 on the card, ejected at 16:37:35. **D1** (`netboot-g2b-dbg`, `V3D_DEBUG=nir,vs`,
+`logs/uart_20261208-163805.log`): every probed draw `samples passed: 0; primitives generated: 2`,
+and the NIR v3d compiles for `fixed_vert_lph_spc` is right as far as it goes (the position read at
+`VERT_ATTRIB_GENERIC0`, the matrix by `load_ubo 2` at slot 3, `store_output` at `VARYING_SLOT_POS`),
+with its inputs already `load_input`s. **D2** (`netboot-g2b-cl`, `V3D_DEBUG=cl`,
+`logs/uart_20261208-164151.log`): Mesa's CLIF printer reads no packet of V3D 7.1 ("Unknown packet
+119!") and prints the lists as words, decoded here with `v3d_packet.xml` (`min_ver`/`max_ver` 71):
+the binning list is sound -- `Tile Binning Mode Cfg` 1920x1080, `clip_window` 1920x1080 at 0,0,
+`Clipper XY Scaling` 960 and -540 pixels, `Viewport Offset` 960,540, `Cfg Bits` with the depth
+test `ALWAYS`, then `Indexed Prim List` of 6 16-bit indices, triangles, at offset 432 of the
+window server's 256 KiB buffer (whose bytes at 176 are the matrix and at 240 the vertices, as the
+probes said). **The attribute records are not**: the shader state record at `0x935080` has two,
+the position at `0x8ef0f0` (240 into that buffer, stride 48) with `Number of values read by
+Coordinate shader = 0` and `by Vertex shader = 0`, the colour with 1 (GFXH-930's dummy load) and
+0. The vertex fetcher gives the stages no position at all.
+
+**Why**: v3d's compiler takes a vertex stage with its IO as variables. It scalarises them,
+removes the input variables no deref reads (`v3d_nir_lower_vs_early`: `nir_remove_dead_variables
+(nir_var_shader_in)`), lowers with its own VPM layout, and sizes each attribute from the variables
+that are left (`ntq_setup_vs_inputs`). This library had lowered every stage's IO itself first
+(`nir_lower_io` with `type_size_vec4`, for ir3 and softpipe), so no deref read the inputs, v3d
+removed all of them, and every `vattr_sizes` was 0. `finalize_for_gallium` now leaves the IO of a
+`V3D` screen as variables, as it already did for llvmpipe; v3d lowers the fragment stage's IO
+itself too (`v3d_program.c`). Built at 16:46 (`8b0fc9c0…`); the GPU tests of the host pass (32, 1
+skipped), on softpipe, which this does not touch.
+
+*The bench at 16:46:35: neutral* (plug off, the TFTP root empty, the service uninstalled, the
+EEPROM untouched). The card in the Pi 5 with the library and bundle of 16:25.
+
+*The boot of 16:56: the boot screen through the GPU.* The library of 16:46 (`8b0fc9c0…`) on the
+card, ejected at 16:54:17; the payload `netboot-g2b-sync` (the pipelines' own fragment stages, the
+counts on); `logs/uart_20261208-165646.log`, HDMI `logs/screen_20261208-g2b4k-*.jpg` (outside the
+repository, as `/logs/` is). The first frame's three draws:
+
+| Draw | Samples passed | Middle pixel after it |
+|---|---|---|
+| the background, the whole target | 8,294,400 | `00 00 00 ff` |
+| the logo, `fixed_vert_lph_spc/fixed_frag_lph_cph` | 328,500 | `ff ff ff ff` |
+| the bar (from the second frame) | 21,120 | `00 00 00 ff` |
+
+Surface 2 written back with `11 of 1056 sampled pixels not black`, `dtv stats: present 0 swap 1` at
++94.48 s with `2073600 nonzero`. **On HDMI at 16:58:48: the Apple logo and the progress bar of the
+data migration**, the bar further on at each capture; from about +520 s the logo alone, the
+migration over, as in the boots of 08:26 and 08:54. In 600 s: one `backboardd`, 10,305 draws
+(each one waited for, `dtvmetal_sync=1`), 5,045 swaps; no abort of `backboardd`;
+`softwareupdated` (`sig 11`) and `assetsd` (`sig 6`) died as before, and `Setup` was killed from
++569.6 s by the scene-create watchdog (`0x8badf00d`), waiting on `lockdownd` as at 08:54.
+
+*Without the probes, 17:07 to 17:14.* The payload of 10:35, `netboot-g2b-metal` (no
+`dtvmetal_sync`, nothing on the card changed); `logs/uart_20261208-170716.log`, HDMI
+`logs/screen_20261208-g2b4l-*.jpg`. The first frame at +81.56 s, the logo and its bar on HDMI at
+100, 120, 150 and 200 s, the bar further on each time; 9,298 swaps to +420 s (some 27 a second);
+no abort of `backboardd`; `softwareupdated` alone died.
+
+**Step 4 of ADR 0013 passed**: on the Pi 5, CoreAnimation of tvOS 16.6 draws through our Metal
+device, `libdtv-air` and Mesa's `v3d`, on the GPU, and the frames reach HDMI through the scaler.
+What `v3d` needed beyond softpipe, the walls of the day in order: Mesa patch 0007 (QuartzCore's
+`L555` pipeline renders into `R5G5B5A1`), constant buffer n at slot n + 1, Mesa patch 0008
+(`lower_flrp16`), every 8- and 16-bit value widened and `ffma` split, and the IO left to v3d.
+None of it is committed; nor are the bundle's answers of the morning, the card script, the
+kernel's `dtvmetal=2` and `dtv kill:`, nor the scaler of the `Setup` session, which the author
+decides. Past the boot screen the wall is the one of 08:54: `Setup` waits on `lockdownd`, and
+`lockdownd` on FairPlay (Q40).
+
+*The bench at 17:14:38: neutral* (plug off, the TFTP root empty, the service uninstalled, the
+EEPROM untouched). The card in the Pi 5 with the library of 16:46 and the bundle of 16:25 (its
+probes off unless the boot-args ask).
+
 ## Dead ends (do not retry)
 
 | Idea | Why not |

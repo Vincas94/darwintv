@@ -189,6 +189,15 @@ Commence par la section 1, puis vérifie l'état de départ (section 2) au lieu 
   dtvfb_hold=1`) : 7,8 ms. Q56 est close, Q57 à moitié (la ligne du cœur), Q58 répondue pour le GPU
   (`HIL_JOURNAL.md`, l'entrée de 01:30). Il reste cinq sessions pour G2b. L'auteur laisse le mur
   de FairPlay en place (Q40, 2026-12-08).
+- **G2b, étapes 1 à 4 de l'ADR 0013 passées le 2026-12-08** (session 1 de la porte 2) : sous
+  QEMU à 10:45 par `softpipe`, puis sur le Pi 5 à 16:58 par `v3d` : `backboardd` compose l'écran de
+  démarrage de tvOS (le logo et sa barre) sur le GPU, montré sur HDMI (`HIL_JOURNAL.md`, les
+  entrées de 06:40 et de 14:20 ; `docs/facts.md`). Rien n'est commité de cette étape : les patchs
+  Mesa 0007 et 0008, les changements de `libdtv-air` pour `v3d` (emplacements d'UBO, élargissement,
+  E/S laissées à `v3d`, sondes `RWA_PROBE`), ceux du bundle (familles, journal de Mesa, sondes),
+  le script de la carte, et côté noyau `dtvmetal=2` et la ligne `dtv kill:`. Le noyau du Pi 5 porte
+  le scaler de la session `Setup`, que l'auteur n'a pas encore accepté en patch. Au-delà de l'écran
+  de démarrage, `Setup` attend `lockdownd`, qui attend FairPlay (Q40) : le mur reste en place.
 
 Pour chaque porte : QEMU avant le matériel, et un constat qui n'est pas passé s'écrit aussi
 précisément qu'un constat passé.

@@ -5,7 +5,8 @@ Study of 2026-12-08, gate G1c ([ADR 0012](../decisions/0012-resume-behind-two-ga
 The question was whether the surface that `backboardd` presents is black, or whether the copy to the
 framebuffer is wrong, and what is missing for a picture.
 
-Method: QEMU only (the bench belongs to the session of gate G2b).
+Method: QEMU first (the bench belongs to the session of gate G2b), then one boot of the board with
+the scaler, on the author's agreement ("On the board, with the scaler").
 The kernel is the tree through patch 0070 with diagnostics of this study, built from a worktree of
 the clone (`setup-frame`, `../darwintv-xnu-setup`); `third_party/xnu` was not touched.
 The root is `root-nowd.img` of the night of 2026-12-07 (the machine identifier, the language data,
@@ -29,6 +30,10 @@ migration.
 So the black is in our kernel: a service is missing.
 `Setup` itself is a separate matter: under QEMU its main thread waits on `lockdownd`, which waits on
 FairPlay, from the launch of its scene.
+With a scaler of ours the boot screen of tvOS is on the framebuffer of QEMU, and on the HDMI of the
+Pi 5; there the screen then stays on the boot logo, first because the main thread of `PineBoard` is
+held in the media framework while `mediaserverd` dies in a loop, and, with that server kept up, on
+`lockdownd` and FairPlay, as under QEMU.
 
 ## Measures
 
@@ -154,9 +159,85 @@ Apple's interface drawn by the processor, not the screen of the first setup that
 
 The board differs: there, on 2026-12-08 at 01:38, the main thread of `Setup` was in its run loop at
 every sample, its scene launched, and the frame black. The cause measured here (no scaler) is on the
-board too, as the kernel is the same; whether `Setup` draws its first screen there once its frames
-can reach the display is the next test, on the bench (`docs/open-questions.md`, the questions of this
-study).
+board too, as the kernel is the same; the next section is the test.
+
+## On the board, with the scaler (2026-12-08, 08:26)
+
+The author agreed to a boot of the board ("Oui, sur la carte"); the session of G2b, which holds the
+bench, was told before. The kernel of boot `sf-c` packed for the Pi 5 (`--board pi5`, the arguments
+of the boot of 01:38 with `dtvfb_stats=100 dtvsurf_stats=1000`, `dtvfb_hold` and `dtvgpu` off), the
+loader and the tree of the boot of G2a, the card as it was (its owners, the keybag, the job cache;
+nothing written to it). One run of 900 s (`logs/uart_20261208-082629.log`; boot times below are from
+power-on, the capture starting 5.57 s before it), and HDMI captured every 100 s or so
+(`logs/screen_20261208-sf-board-t*.jpg`).
+
+| Boot +s | What |
+|---|---|
+| 44.4 | `dtv scaler: AppleM2ScalerCSCDriver registered`, 0.2 s after the banner |
+| 77.6 | `backboardd` opens the display |
+| 108.4 | `dtv scaler: backboardd opened the scaler`; `transform 1: src 2 (1920x1080) … -> dst 3 … cb=yes -> 0x0`; `swap 1 layer 0 surface 3`; `present 0 … 2073600 nonzero` |
+| 100 (HDMI) | the four bands of the service (`dtvfb_pattern=1`), before the first present |
+| 200, 300 (HDMI) | **the boot screen of tvOS on HDMI: the Apple logo and the progress bar of the data migration**, the bar further at 300 than at 200 (mean 3.15, then 3.22) |
+| 339.8 | `swaps begun 13000, ended 12999, cancelled 0`; then the frame stops changing |
+| 346.6 | `PineBoard` makes its surfaces (the migration has ended) |
+| 375.5 | `Setup` is up (the first sample that finds it) |
+| 380 to 850 (HDMI) | the Apple logo alone, the bar gone (mean 2.77 in every capture) |
+
+No panic; `mediaserverd` died 87 times (signal 11 at the address `0x390`, Q61), `assetsd` and
+`softwareupdated` once each.
+
+Where the three processes wait (the sampler of 0060, the main threads placed by hand since the
+serial line joins their long lines to the next):
+
+- **`Setup`:** in its run loop at every sample (`UIApplicationMain` → `GSEventRunModal` →
+  `CFRunLoopRunSpecific` → `mach_msg`), as at 01:38. It is not held: its scene is not shown.
+- **`PineBoard`:** its main thread in `__psynch_mutexwait` at every sample from boot +375.5 to the end
+  (nine of nine): a lock taken under `MediaExperience` (`FigSystemControllerGetTypeID+0x10e0`), from
+  a `dispatch_once` of `SiriActivation` run on the main queue; another thread of `PineBoard` waits on
+  the same lock from `MediaPlayer` (`MPTVOutCapabledAndPreferred`). Its main thread was at the same
+  address at 01:38 (`0x1803867c8` once the slide is taken away, in both boots): this is not the
+  scaler's doing. A queue of `PineBoard` still waits in `MCIsDeviceActivated` →
+  `lockdown_copy_brickState` → `recvfrom`, as at 01:38.
+- **`lockdownd`:** its main thread in `mach_msg` at the address of the request to FairPlay, at every
+  sample.
+
+So on the board the frames of tvOS reach HDMI, and the screen stays on the boot logo because the
+main thread of `PineBoard`, the system shell that dismisses the boot screen and puts the scene of
+`Setup` up, is held in the media framework, whose server `mediaserverd` dies in a loop on this
+board (Q61); `PineBoard` also waits on the activation state through `lockdownd`. Which of the two
+holds the boot logo is not separated by this run. The first is not FairPlay's: `mediaserverd` dies
+on a property of an audio device that the board has not (`docs/facts.md`, "Why `mediaserverd` dies
+on the board"), and ios-sweet, meeting the same fault (address `0x390` in the HAL plug-in
+`/Library/Audio/Plug-Ins/HAL/VirtualAudio.plugin`), moved that plug-in out of the directory in its
+next root, marked "untested" in its notes (`NOTES.md:75-76`): a change of the root that the author
+decides.
+
+### The second boot: `mediaserverd` up (2026-12-08, 08:54)
+
+The author took the card out ("Oui, je sors la carte") and put it back. In the reader of the Mac,
+the volume `TVOS` mounted with its owners ignored: first, the fault of `mediaserverd` placed in
+the plug-in (the instruction at `VirtualAudio+0xbd864` is `ldr x0, [x0, #0x390]`, the load base
+`0x105f3c000` is a whole page, and the two return addresses of the backtrace follow calls), the only
+plug-in of `/Library/Audio/Plug-Ins/HAL/`; then the plug-in renamed into
+`/Library/Audio/Plug-Ins/HAL.disabled/` on the same volume (its binary's SHA-256 the same before and
+after), and the card ejected. Nothing else was written. The same kernel and payload, 900 s
+(`logs/uart_20261208-085420.log`, HDMI in `logs/screen_20261208-sf-board2-t*.jpg`):
+
+- `mediaserverd` died **0** times (87 in the boot before); `assetsd` and `softwareupdated` once each.
+- The main thread of `PineBoard` is in its run loop at every sample (`UIApplicationMain` →
+  `GSEventRunModal` → `mach_msg`, fourteen of fourteen): the lock under `MediaExperience` is gone.
+  A queue of `PineBoard` still waits in `MCIsDeviceActivated` → `lockdown_copy_brickState`.
+- The main thread of `Setup` is now where it was under QEMU: `recvfrom` under
+  `lockdown_enable_wireless_pairing`, eight samples of nine (the same offsets once the slide
+  `0x15a50000` is taken away). From boot +681.7 s FrontBoard kills it every 20 s, twelve times:
+  `0x8badf00d`, "scene-create watchdog transgression: application<com.apple.purplebuddy>", as under
+  QEMU before `FBDisableWatchdog`.
+- HDMI: the logo and the bar at +150, +250 and +330 s, then the logo alone from +380 s to +860 s.
+
+So the media framework held `PineBoard` before `Setup` could reach its call to `lockdownd`; with
+`mediaserverd` up, the board stands where QEMU stands: the scene of `Setup` waits on `lockdownd`,
+which waits on FairPlay. The screen of the first setup is behind that wall on both, and this work
+stops there, as asked.
 
 ## What the boots were
 
@@ -177,9 +258,10 @@ named the sources of that tree: it carried none of the diagnostics, and is not u
 
 ## What remains
 
-- **The board** (the bench belongs to the session of gate G2b): the kernel with the scaler, the
-  card with its owners, `dtvfb_hold` off. The expected lines are those of boot `sf-c`; then whether
-  `Setup` draws its first screen on HDMI.
+- **The board:** the frames of tvOS are on HDMI (the boot screen). With `VirtualAudio.plugin` out of
+  the HAL directory of the card, `mediaserverd` stays up and `PineBoard` goes on; the screen of the
+  first setup then waits on `lockdownd` and FairPlay, as under QEMU (Q100). The card keeps the
+  plug-in in `/Library/Audio/Plug-Ins/HAL.disabled/`; moving it back undoes the change.
 - **The patches.** The scaler is one logical change (`DtvScaler.cpp`, `dtv_scaler_copy.{c,h}`, a
   personality, two lines of `files.arm64`); the diagnostics another (`dtvfb_stats`, `dtvsurf_stats`,
   the counts of the swaps, and `dtvfb_rendered`, which shows a surface the swaps do not name and is a

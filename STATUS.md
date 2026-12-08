@@ -29,7 +29,7 @@ root of tvOS pruned to 616 MiB, and `launchd` runs its daemons (`HIL_JOURNAL.md`
 07:59; `docs/facts.md`, "The root of tvOS from the card"). What that boot still lacks: the daemons
 that draw, whose images are not in that root; a driver of the card for a root that keeps the whole
 cache (Q59, closed, says why). **Budget of gate G2b: six sessions, G2a being passed by the
-third; G2a passed in session 1**, on 2026-12-08 at 06:07 (`HIL_JOURNAL.md`, the entry of 01:30; the budget set on 2026-12-07, G1a having taken one session: gate 2 has no recipe for this GPU, and
+third; G2a passed in session 1**, on 2026-12-08 at 06:07 (`HIL_JOURNAL.md`, the entry of 01:30), and steps 1 to 3 of ADR 0013 under QEMU in the same session: at 10:45, `backboardd` composes the boot screen of tvOS through our Metal device and `softpipe` (the entry of 06:40); **step 4 on the Pi 5 at 16:58: the same through `v3d`, the logo and its bar drawn by the GPU on HDMI** (the entry of 14:20; the budget set on 2026-12-07, G1a having taken one session: gate 2 has no recipe for this GPU, and
 asks for a driver, a port of Mesa, a Metal device and the drawing of CoreAnimation). **Budget of gate G1c: six
 sessions**, set by the author on 2026-12-07 (ADR 0012, second amendment), `PineBoard` on the
 HDMI output being the goal he names. **The third session (2026-12-07, from 08:30) goes to it.**
