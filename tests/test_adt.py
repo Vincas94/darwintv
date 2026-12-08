@@ -11,6 +11,8 @@ from tools.adt.adt import (
     DISPLAY_HEIGHT,
     DISPLAY_SCALE,
     DISPLAY_WIDTH,
+    MACHINE_CHIP_ID,
+    MACHINE_UNIQUE_CHIP_ID,
     MANIFEST_PROPERTIES_OF_OURS,
     MANIFEST_PROPERTY_SLOTS,
     PI5,
@@ -18,6 +20,7 @@ from tools.adt.adt import (
     Board,
     Node,
     build_adt,
+    has_machine_identifier,
     has_no_effaceable_storage,
     pi5_adt,
     read_prop,
@@ -362,3 +365,35 @@ def test_tree_names_no_effaceable_storage_only_when_asked() -> None:
     assert read_prop(tree, "/defaults", "no-effaceable-storage") == u32(1)
     assert has_no_effaceable_storage(tree)
     assert not has_no_effaceable_storage(pi5_adt())
+
+
+@pytest.mark.parametrize(
+    ("build", "board"), [(pi5_adt, PI5), (virt_adt, QEMU_VIRT)], ids=["pi5", "virt"]
+)
+def test_tree_carries_a_machine_identifier_of_ours_only_when_asked(
+    build: Callable[[], bytes], board: Board
+) -> None:
+    """/chosen/unique-chip-id and /chosen/chip-id: only when a boot asks for them.
+
+    XNU derives IOPlatformUUID only from these two properties (generatePlatformUUID(),
+    iokit/Kernel/IOPlatformExpert.cpp); without them configd of tvOS waits forever in
+    gethostuuid() (under QEMU, 2026-12-07). The 8 bytes are ours, made up, the identifier
+    of no device; 0x7000 is the chip of the Apple TV of the IPSW (AppleTV5,3). The author
+    decided on 2026-12-07 to carry them (docs/open-questions.md, Q92).
+    """
+    assert read_prop(build(), "/chosen", "unique-chip-id") is None
+    assert read_prop(build(), "/chosen", "chip-id") is None
+    assert not has_machine_identifier(build())
+
+    tree = build_adt(board, machine_identifier=True)
+
+    assert read_prop(tree, "/chosen", "unique-chip-id") == MACHINE_UNIQUE_CHIP_ID
+    assert read_prop(tree, "/chosen", "unique-chip-id") == bytes.fromhex("d6410a22f39128ad")
+    assert len(read_prop(tree, "/chosen", "unique-chip-id") or b"") == 8
+    # chip-id: 4 bytes little-endian, as XNU reads it.
+    assert read_prop(tree, "/chosen", "chip-id") == u32(MACHINE_CHIP_ID)
+    assert read_prop(tree, "/chosen", "chip-id") == MACHINE_CHIP_ID.to_bytes(4, "little")
+    assert read_prop(tree, "/chosen", "chip-id") == bytes.fromhex("00700000")
+    assert has_machine_identifier(tree)
+    # Without the option the tree is byte for byte as before.
+    assert build_adt(board, machine_identifier=False) == build_adt(board)

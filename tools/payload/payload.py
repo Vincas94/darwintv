@@ -37,6 +37,7 @@ from pathlib import Path
 from tools.adt.adt import (
     BOARDS,
     build_adt,
+    has_machine_identifier,
     has_no_effaceable_storage,
     reserved_ranges_text,
 )
@@ -240,6 +241,7 @@ def build_payload(
     ramdisk_image: bytes | None = None,
     upper_bank: bool = False,
     no_effaceable_storage: bool = False,
+    machine_identifier: bool = False,
 ) -> tuple[bytes, PayloadHeader]:
     """Pack a kernel Mach-O, an ADT and a command line into payload.bin.
 
@@ -282,6 +284,10 @@ def build_payload(
     ``no_effaceable_storage`` asks the ADT built here for
     ``/defaults/no-effaceable-storage``, the property ios-sweet carries with a
     system keybag of ours on the root. Without it, the tree is as before.
+
+    ``machine_identifier`` asks the ADT built here for ``/chosen/unique-chip-id`` and
+    ``/chosen/chip-id`` of ours, the two properties the kernel derives IOPlatformUUID
+    from. Without it, the tree is as before.
     """
     macho = parse_macho(kernel)
     if virt_base is None:
@@ -316,6 +322,11 @@ def build_payload(
         raise ValueError(
             "--no-effaceable-storage needs the ADT built here, which carries /defaults"
         )
+    if machine_identifier and adt is not None:
+        raise ValueError(
+            "--machine-identifier needs the ADT built here, which carries /chosen/unique-chip-id "
+            "and /chosen/chip-id"
+        )
 
     if adt is None:
         adt = build_adt(
@@ -327,6 +338,7 @@ def build_payload(
             ramdisk=ramdisk,
             reserved_ranges=upper_bank,
             no_effaceable_storage=no_effaceable_storage,
+            machine_identifier=machine_identifier,
         )
     cmdline_bytes = cmdline.encode() + b"\0"
 
@@ -485,6 +497,8 @@ def info_text(data: bytes) -> str:
     lines.append(reserved_ranges_text(adt))
     if has_no_effaceable_storage(adt):
         lines.append("defaults:   no-effaceable-storage (ios-sweet: a plain system keybag)")
+    if has_machine_identifier(adt):
+        lines.append("chosen:     machine identifier of ours (IOPlatformUUID)")
     header_va = macho_header_vmaddr(data, segments)
     if header_va is not None:
         below = sum(seg.vmaddr < header_va for seg in segments)
@@ -563,6 +577,14 @@ def main(argv: list[str] | None = None) -> int:
             "keybag of ours on the root"
         ),
     )
+    pack.add_argument(
+        "--machine-identifier",
+        action="store_true",
+        help=(
+            "carry /chosen/unique-chip-id and chip-id of ours in the ADT: the kernel derives "
+            "IOPlatformUUID from them"
+        ),
+    )
 
     info = sub.add_parser("info", help="validate and print a payload")
     info.add_argument("payload", type=Path)
@@ -595,6 +617,7 @@ def main(argv: list[str] | None = None) -> int:
             ramdisk_image=args.ramdisk.read_bytes() if args.ramdisk else None,
             upper_bank=args.upper_bank,
             no_effaceable_storage=args.no_effaceable_storage,
+            machine_identifier=args.machine_identifier,
         )
     except ValueError as exc:
         print(f"error: {exc}", file=sys.stderr)

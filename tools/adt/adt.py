@@ -122,6 +122,17 @@ DISPLAY_HEIGHT = 1080
 # of the board will say whether it changes anything.
 NO_EFFACEABLE_STORAGE = 1
 
+# /chosen/unique-chip-id and /chosen/chip-id: XNU derives IOPlatformUUID only from these
+# two, /chosen/unique-chip-id of 8 bytes and /chosen/chip-id of 4 bytes
+# (generatePlatformUUID(), iokit/Kernel/IOPlatformExpert.cpp); without them configd of
+# tvOS waits forever in gethostuuid(), lockdownd waits on configd and PineBoard on
+# lockdownd (under QEMU, 2026-12-07).  The 8 bytes are ours, made up, the identifier of
+# no device; 0x7000 is the chip of the Apple TV of the IPSW (AppleTV5,3).  The author
+# decided on 2026-12-07 to carry them (docs/open-questions.md, Q92): so the tree carries
+# them only when asked.
+MACHINE_UNIQUE_CHIP_ID = bytes.fromhex("d6410a22f39128ad")
+MACHINE_CHIP_ID = 0x7000
+
 
 @dataclass(frozen=True)
 class Board:
@@ -385,6 +396,15 @@ def has_no_effaceable_storage(adt: bytes) -> bool:
     return read_prop(adt, "/defaults", "no-effaceable-storage") is not None
 
 
+def has_machine_identifier(adt: bytes) -> bool:
+    """Whether the tree carries the machine identifier of ours in ``/chosen``
+    (``unique-chip-id`` and ``chip-id``, MACHINE_UNIQUE_CHIP_ID and MACHINE_CHIP_ID)."""
+    return (
+        read_prop(adt, "/chosen", "unique-chip-id") is not None
+        and read_prop(adt, "/chosen", "chip-id") is not None
+    )
+
+
 def build_adt(
     board: Board,
     dram_base: int = 0x03000000,
@@ -394,6 +414,7 @@ def build_adt(
     ramdisk: tuple[int, int] | None = None,
     reserved_ranges: bool = False,
     no_effaceable_storage: bool = False,
+    machine_identifier: bool = False,
 ) -> bytes:
     """Build the device tree of a ``board`` for XNU.
 
@@ -406,6 +427,10 @@ def build_adt(
     ``no_effaceable_storage`` adds ``/defaults/no-effaceable-storage``, the property
     ios-sweet carries with a system keybag of ours on the root (NO_EFFACEABLE_STORAGE). The
     tree is as before without it.
+
+    ``machine_identifier`` adds ``/chosen/unique-chip-id`` and ``/chosen/chip-id``, the two
+    properties XNU derives IOPlatformUUID from (MACHINE_UNIQUE_CHIP_ID, MACHINE_CHIP_ID).
+    The tree is as before without it.
 
     ``/chosen`` carries the properties of ``CHOSEN_OF_APPLE_KEXTS``, for both boards,
     and its node ``manifest-properties`` the 50 placeholders of
@@ -448,6 +473,10 @@ def build_adt(
     chosen.prop("random-seed", bytes([0xA5]) * 256)
     if reserved_ranges:
         chosen.prop("reserved-ranges", bytes(RESERVED_RANGES_MAX * RESERVED_RANGES_PAIR))
+    if machine_identifier:
+        # The 8 bytes as they are; the chip as 4 bytes little-endian, as XNU reads them.
+        chosen.prop("unique-chip-id", MACHINE_UNIQUE_CHIP_ID)
+        chosen.prop("chip-id", u32(MACHINE_CHIP_ID))
     memory_map = chosen.child("memory-map")
     if ramdisk is not None:
         base, size = ramdisk

@@ -3,6 +3,13 @@ from pathlib import Path
 
 import pytest
 
+from tools.adt.adt import (
+    MACHINE_CHIP_ID,
+    MACHINE_UNIQUE_CHIP_ID,
+    has_machine_identifier,
+    read_prop,
+    u32,
+)
 from tools.payload.payload import (
     HEADER_SIZE,
     MAGIC,
@@ -383,3 +390,45 @@ def test_pack_command_carries_no_effaceable_storage(tmp_path: Path) -> None:
 
     assert "no-effaceable-storage" not in info_text(plain.read_bytes())
     assert "no-effaceable-storage" in info_text(asked.read_bytes())
+
+
+def test_machine_identifier_needs_the_adt_built_here() -> None:
+    image, _, _ = make_macho()
+    with pytest.raises(ValueError, match="machine-identifier"):
+        build_payload(image, adt=bytes(4096), machine_identifier=True)
+
+
+def test_machine_identifier_reaches_the_adt_and_the_info_text() -> None:
+    """/chosen/unique-chip-id and /chosen/chip-id of ours: only when asked."""
+    image, _, _ = make_macho()
+    plain, _ = build_payload(image, board="virt")
+    asked, _ = build_payload(image, board="virt", machine_identifier=True)
+
+    _, _, plain_adt, _ = parse_payload(plain)
+    _, _, asked_adt, _ = parse_payload(asked)
+    assert not has_machine_identifier(plain_adt)
+    assert read_prop(plain_adt, "/chosen", "unique-chip-id") is None
+    assert read_prop(plain_adt, "/chosen", "chip-id") is None
+
+    assert has_machine_identifier(asked_adt)
+    assert read_prop(asked_adt, "/chosen", "unique-chip-id") == MACHINE_UNIQUE_CHIP_ID
+    assert read_prop(asked_adt, "/chosen", "chip-id") == u32(MACHINE_CHIP_ID)
+
+    assert "machine identifier of ours" not in info_text(plain)
+    assert "chosen:     machine identifier of ours (IOPlatformUUID)" in info_text(asked)
+
+
+def test_pack_command_carries_a_machine_identifier_of_ours(tmp_path: Path) -> None:
+    image, _, _ = make_macho()
+    kernel = tmp_path / "kernel"
+    kernel.write_bytes(image)
+    plain = tmp_path / "plain.bin"
+    asked = tmp_path / "asked.bin"
+
+    assert main(["pack", "--kernel", str(kernel), "--out", str(plain)]) == 0
+    assert main(["pack", "--kernel", str(kernel), "--out", str(asked), "--machine-identifier"]) == 0
+
+    assert "machine identifier of ours" not in info_text(plain.read_bytes())
+    assert "chosen:     machine identifier of ours (IOPlatformUUID)" in info_text(
+        asked.read_bytes()
+    )
