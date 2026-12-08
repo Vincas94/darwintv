@@ -49,3 +49,5 @@ third_party/refs/
 hil_tools/hil.env
 hil_tools/.venv/
 hil_tools/.pytest_cache/
+# Mesa, fetched to be built for tvOS (never committed): scripts/fetch-mesa.sh
+third_party/mesa/
