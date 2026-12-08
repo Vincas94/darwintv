@@ -43,7 +43,7 @@ Commence par la section 1, puis vérifie l'état de départ (section 2) au lieu 
   d'intégration `Vincas94/darwintv#13`, à `f6bd7b0`), puis repris le même soir. Ce que tu écris
   maintenant reste privé : l'arbre local et mon Forgejo (remote `forgejo`). **Ne pousse rien vers
   `github` ni `origin`** : ce qui est public l'est pour de bon.
-- Noyau : `xnu-8796.141.3` + `patches/0001`–`0067`, construit sans KDK par
+- Noyau : `xnu-8796.141.3` + `patches/0001`–`0068`, construit sans KDK par
   `scripts/build-xnu.sh`, pages de 16 Kio, un seul CPU. Depuis la troisième session : 0049, 0050
   et 0061 (la carte comme périphérique bloc et comme racine, son contrôleur SDHCI, la mesure du
   débit), 0051 à 0060 (l'écran en logiciel, depuis ios-sweet : `IOSurface`,

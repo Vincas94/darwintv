@@ -20,7 +20,9 @@ Branch `hil/pi5-bringup`, 2026-12-06 and 2026-12-07:
   launches `Setup`, which waits on `lockdownd`, which waits on FairPlay; going further is DRM
   circumvention, for the author to decide (Q40). Patch 0067 reads the card by CMD18 (on the board
   `backboardd` opens the display at +82.92 s instead of +266.35 s). Tools: `tools/dyldcache`,
-  `tools/qemufb`, `scripts/tvosroot-card-owners.sh`. Delegated to AGY Neon and Mistral Large, reviewed.
+  `tools/qemufb`, `scripts/tvosroot-card-owners.sh`. Patch 0068 gives `watchdogd` an `IOWatchdog` of
+  ours that arms nothing (ios-sweet 0040, 0045, MIT): it no longer dies (Q62). Delegated to AGY Neon
+  and Mistral Large, reviewed.
 - **On the Pi 5, every boot task passes and `backboardd` presents (2026-12-07, 21:40):** from the
   root of the card, with the kernel through 0064 over TFTP, `dtv_cow=1 dtv_root_rw=1
   launchd_unsecure_cache=1 rd=disk0s2`, the system keybag on `TVOS` and the job cache renamed:
