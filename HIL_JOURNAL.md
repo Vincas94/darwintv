@@ -1930,6 +1930,67 @@ refused; the card received no write. Gate G1c is not passed: the frame is not Ap
 The bench was left neutral at 21:48:20 (plug off, TFTP root empty, service `not-found`, EEPROM
 untouched).
 
+### 2026-12-07, 21:50 to … — the night: the chain that kept the frame black, read link by link
+
+The author asked at 21:50 to commit, push and go on; at 22:43 he went to bed ("continue seul"),
+with AGY Neon as much as possible and Mistral Large for the simpler tasks, no GLM; at 22:53 he
+decided to carry a machine identifier of ours ("pousse au max y compris avec les identifiants
+machine"). The rule of Q40 stands: no state of activation or of first setup is written.
+
+*accountsd and installcoordinationd (21:56 to 22:20, QEMU boots j, k, l).* `dtvcrashscan` read the
+two deaths: `accountsd` cannot create `/var/mobile/Library/Accounts/` (Code=513, permission):
+on an image made by a plain user patch 0046 reports every file as root's (Q60, Q88);
+`installcoordinationd` gets `ENOTSUP` from Apple's HFS+ when it asks a class of data protection.
+Two answers: `tools/tvosroot/hfsowners.py` (AGY Neon) writes the owners of the system volume into
+the catalog of an unmounted image (102,785 owners on the image of the display; `fsck_hfs`: OK);
+patch 0065 answers a class asked of a volume without content protection as done. Boot l went
+further than any before (`PineBoard` makes its surfaces) and panicked at +374 s in
+`mbuf_drain_locked()`: with one CPU, `percpu_foreach_secondary()` ran once on a base of
+`VM_MAX_KERNEL_ADDRESS` (the far is that base plus the slot of `mbuf_mtypes`); patch 0066. Boot m:
+1,201 s, no panic, the frame black.
+
+*The chain (22:30 to 22:45, boots n, o, p, q).* The samples of 0060, placed in the dyld cache and
+named by its exports (a script of the night, now `tools/dyldcache`, AGY Neon): `PineBoard` waits in
+`MCIsDeviceActivated` → `lockdown_copy_brickState` → `recvfrom`; `lockdownd` runs (with
+`launchd_log_serial=1`, a boot argument of `launchd` read in its strings, its log is on the serial
+line) and waits in `SCPreferencesLock`; `configd` waits in `gethostuuid()`, forever: the kernel
+publishes no `IOPlatformUUID` without `/chosen/unique-chip-id` and `chip-id` (Q92).
+
+*A machine identifier of ours (22:48 to 23:10, boots r, s, t, v; the board at 22:53).* With the
+two properties (`tools.payload pack --machine-identifier`, Mistral Large), `configd` and
+`lockdownd` go on; `lockdownd` then aborts in `_langid_create_with_datapath_internal` on the image
+of the display, whose builder leaves `usr/share/langid` out (the card has it): with the language
+data back (`root-lang.img`) no daemon dies but `watchdogd`. The first round of the data migration
+ends with `exit(0)` of `migrationpluginwrapper` after 5 min 14 s (and starts again), and
+`PineBoard` goes past `FBSystemShellInitialize` to `UIApplicationMain`. **It then launches the
+first-setup application of tvOS, `com.apple.purplebuddy` (`Setup`), which FrontBoard kills after
+20 s: "scene-create watchdog transgression" (0x8badf00d), 56 times in fifteen minutes**: the
+emulated CPU is too slow for the watchdog (`logs/qemu_20261207-s4c-v-launchd.log`). On the board
+at 22:53 (`logs/uart_20261207-225343.log`), the kernel through 0066 with the identifier: no panic
+in 720 s, `backboardd` presents at +304.38 s, the frame black; the root of the card has not its
+owners yet (that pass needs root's account on the Mac: `scripts/tvosroot-card-owners.sh`).
+
+*QEMU at native speed is not at hand:* `-accel hvf` refuses GICv2 ("HVF does not support GICv2
+emulation"), and our kernel drives the GIC-400 of the Pi 5 alone.
+
+*What `Setup` waits on (23:14 to 23:47, boots w, y, z).* On the RAM root that userland writes to
+(boot w), the guest left its reports: one `Setup-*.ips` per kill (bug type 509, "scene-create
+watchdog transgression ... 20.00 seconds"), each a stackshot of every process. Between two reports
+`Setup` had 0.3 s of CPU and the machine was mostly idle: `Setup` waits. Its main thread:
+`lockdown_enable_wireless_pairing` → `recvfrom` on the socket of `lockdownd`; the main thread of
+`lockdownd`: `mach_msg`, the reply of a MIG request (id 0x1513) sent from an obfuscated part of
+`lockdownd`, whose strings name FairPlay; `fairplayd.T2` exits with 0 every 30 s, 84 times in
+fifteen minutes. With `FBDisableWatchdog` and `BKNoWatchdogs` in the preferences of a copy of the
+image (boot y), `Setup` is no longer killed and waits on, the frame black. **That is the wall: to go
+past it, FairPlay would have to answer, or `lockdownd` skip it, which is DRM circumvention
+(`AGENTS.md`); nothing of the kind was done, and the author decides (Q40).**
+
+*M4 on the board (23:24 to 23:48).* AGY Neon wrote the reads of several blocks (CMD18 with Auto
+CMD12, by PIO) against the fake controller of the third session, in a worktree of XNU (416 checks);
+patch 0067. On the board (`logs/uart_20261207-233842.log`): `Early boot complete` at boot +57.78 s
+instead of +88.97 s, `backboardd` opens the display at +82.92 s instead of +266.35 s; the first CMD18
+failed its CRC at 25 MHz and the driver went on at 12.5 MHz (Q86).
+
 ## Dead ends (do not retry)
 
 | Idea | Why not |

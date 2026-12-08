@@ -74,6 +74,8 @@ nothing there is left to integrate.
 
 **The fourth session (2026-12-07, 18:22 to 21:50; Claude took it over from ZCode at 21:05) is the second of G1c, and the gate is not passed.** On the board, from the root of the card made writable in memory (patches 0063 and 0064: `dtv_cow=1 dtv_root_rw=1`, nothing written to the card), every boot task of `launchd` passes and Apple's `backboardd` presents its first frame on HDMI at boot +324.57 s (`logs/uart_20261207-214048.log`): black, as under QEMU, while the data migration runs. What it took: the program of ours as `/sbin/mount` (Q70), a system keybag of ours on `TVOS` (Q94, the author's choice), `launchd_unsecure_cache=1` (`launchd_cache_loader` asks otherwise for an AMFI service of Apple's), and `_PanicOnCrash` renamed in the job cache of `launchd` too (`tools/tvosroot/nopanic.py`). The one wall left before a frame of Apple's is the migration (Q76: `accountsd`, Q88; the migrator of the keychain, Q87; Q91). Everything of that session is uncommitted until the author asks for a commit.
 
+**The night of 2026-12-07 (Claude, alone at the author's request) read the chain that kept the frame black and stopped at FairPlay.** Under QEMU: the owners of the system volume written into the image (`tools/tvosroot/hfsowners.py`), a class of data protection answered on a volume without content protection (0065), one CPU and the per-CPU walks (0066), and a machine identifier of ours (`tools.payload pack --machine-identifier`, the author's decision at 22:53) carry the boot to `PineBoard`, which launches `Setup`, the first setup of tvOS; `Setup` waits on `lockdownd`, which waits on a reply an obfuscated part asks of FairPlay, while `fairplayd.T2` exits every 30 s. Going further is DRM circumvention (`AGENTS.md`): the author decides (Q40). On the board the reads of several blocks (0067) bring `backboardd` to the display at +82.92 s. The tools of the night: `tools/dyldcache` (frames of the samples placed and named in the dyld cache), `tools/qemufb` (the screen of the QEMU guest), `scripts/tvosroot-card-owners.sh` (the owners on the card, with sudo); `launchd_log_serial=1` puts the log of `launchd` on the serial line.
+
 If you pick it up, everything below still holds, and the bench of the author does not come with
 it unless he hands it to you. QEMU is the test bed (`docs/building-xnu.md`); a board of your own
 needs the harness of `hil_tools/` and the rules of "The bench" below.
@@ -94,7 +96,7 @@ needs the harness of `hil_tools/` and the rules of "The bench" below.
 
 ## Current state in one paragraph
 
-XNU `xnu-8796.141.3` plus `patches/0001`–`0064` builds with Xcode alone, as the `BCM2712`
+XNU `xnu-8796.141.3` plus `patches/0001`–`0067` builds with Xcode alone, as the `BCM2712`
 configuration of the Raspberry Pi 5 (`scripts/build-xnu.sh`), and it **boots on a real Pi 5 to
 a root shell** since 2026-12-06 09:43: through our loader, fetched over the network from the
 PiKVM, it prints its banner, takes its timer interrupt and, since 18:46, the receive interrupt of

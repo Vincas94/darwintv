@@ -43,7 +43,7 @@ Commence par la section 1, puis vérifie l'état de départ (section 2) au lieu 
   d'intégration `Vincas94/darwintv#13`, à `f6bd7b0`), puis repris le même soir. Ce que tu écris
   maintenant reste privé : l'arbre local et mon Forgejo (remote `forgejo`). **Ne pousse rien vers
   `github` ni `origin`** : ce qui est public l'est pour de bon.
-- Noyau : `xnu-8796.141.3` + `patches/0001`–`0064`, construit sans KDK par
+- Noyau : `xnu-8796.141.3` + `patches/0001`–`0067`, construit sans KDK par
   `scripts/build-xnu.sh`, pages de 16 Kio, un seul CPU. Depuis la troisième session : 0049, 0050
   et 0061 (la carte comme périphérique bloc et comme racine, son contrôleur SDHCI, la mesure du
   débit), 0051 à 0060 (l'écran en logiciel, depuis ios-sweet : `IOSurface`,
@@ -244,30 +244,33 @@ sessions de six sont passées, la porte n'est pas franchie. Ce qui marche :*
   (`logs/uart_20261207-193858.log`), comme sous QEMU, ligne pour ligne. Les droits de la racine
   sont redevenus ceux du volume d'Apple sur la carte (Q89).
 
-*Ce qui bloque :*
-- **un seul mur avant une image d'Apple : la migration de données de tvOS (Q76).** Sous QEMU sur
-  la route de la carte (`logs/qemu_20261207-s4c-i-cache-renamed.log`, 15 min sans panique) comme
-  sur le Pi 5, `backboardd` présente une image noire pendant que `PineBoard` attend la fin de la
-  migration. Ses maillons, dans l'ordre où ils se lisent : `accountsd` meurt sur un abort (103 fois
-  en 15 min, Q88) ; le migrateur du trousseau répond NON (Q87) ; `mobileactivationd` (SIGTRAP),
-  `installcoordinationd` (`Failed to create data directory … Code=45`) et `cloudd` meurent en
-  boucle (Q91). Ta décision tient : la chaîne se suit maillon par maillon, sans écrire
-  `LastSystemVersion` ni aucun état de tvOS ; **rien d'activation ne s'écrit sans ton accord (Q40)** ;
-- `watchdogd` meurt en boucle faute d'`IOWatchdog` (Q62) : sans conséquence depuis que la clé est
-  renommée dans le cache, mais il occupe la console ; `wdt_test=no_user_checkin` ne l'arrête pas ;
-- sur le Pi 5, quelle pièce passe `keybag` (le fichier ou la propriété de l'arbre) n'est pas
-  séparé : les deux y étaient (Q94, répondue) ;
-- `mediaserverd` meurt en boucle sur le Pi 5 (signal 11, Q61), comme sous QEMU.
+*Ce qui bloque (la nuit du 2026-12-07, reprise par Claude) :*
+- **le mur : FairPlay, avant l'écran de réglages initiaux (Q40).** Sous QEMU, avec ce que la nuit a
+  posé (les vrais propriétaires dans l'image, `tools/tvosroot/hfsowners.py` ; 0065, 0066 ; ton
+  identifiant de machine, `tools.payload pack --machine-identifier`), `PineBoard` passe la migration
+  et lance `Setup` (`com.apple.purplebuddy`, l'écran de réglages initiaux, qui compterait pour G1c).
+  Le fil principal de `Setup` attend `lockdownd` (`lockdown_enable_wireless_pairing` → `recvfrom`),
+  dont le fil principal attend la réponse d'une partie obfusquée qui nomme FairPlay, pendant que
+  `fairplayd.T2` sort avec 0 toutes les 30 s (84 fois en 15 min). FrontBoard tue `Setup` après 20 s
+  (0x8badf00d) ; avec `FBDisableWatchdog`/`BKNoWatchdogs` (préférences de test, sur une copie
+  d'image QEMU seulement) il n'est plus tué et reste en attente. **Passer ce mur, c'est faire
+  répondre FairPlay ou faire sauter cet appel à `lockdownd` : un contournement de DRM, qu'`AGENTS.md`
+  interdit. Je ne l'ai pas fait ; c'est ta décision** (`docs/facts.md`, « What `Setup` waits on ») ;
+- **la carte n'a pas encore les vrais propriétaires** : il faut `sudo`, la carte au lecteur :
+  `sudo scripts/tvosroot-card-owners.sh --reference <volume système de l'IPSW monté> --apply`
+  (le volume est monté en lecture seule à `~/dev/darwintv-apple/notes-t3/s4/own/mnt-ipsw` tant que le
+  Mac ne redémarre pas) ; sans eux `accountsd` ne peut pas écrire son répertoire sur le banc ;
+- `watchdogd` (Q62) et `mediaserverd` (signal 11, Q61) meurent en boucle, sans bloquer.
 
 *Ce qui n'est plus un mur :* la taille de `BOOT` (ancien mur 3) : la fenêtre du ramdisk du
 firmware est de 653 Mio, aucune racine d'interface ne vient par le ramdisk, quelle que soit la
 carte ; la racine vient par la carte (Q66, clos). Et `mount -P 1` (ancien mur 1) est répondu.
 
-La suite, dans l'ordre : sous QEMU sur la route de la carte (`notes-t3/s4/claude/` à côté de
-l'IPSW : `root-cache.img`, `payload-s4c-g.bin`, `qemu-display-prop.sh`), lire la mort de
-`accountsd` (Q88) et la réponse du migrateur du trousseau (Q87), un maillon à la fois, jusqu'à la
-fin de la migration ; puis `PineBoard` jusqu'à une image visible ; puis le même boot sur le banc
-par TFTP (`notes-t3/s4/claude/netboot-s4c-cow`, la carte est prête). M4 quand le banc attend.
+La suite, dans l'ordre : **ta décision sur FairPlay (Q40)** ; la passe `sudo` des propriétaires
+de la carte ; puis sur le banc, avec le noyau jusqu'à 0067 et ton identifiant, voir si `Setup` est
+lancé sur le vrai Pi 5 (le banc de 23:50 échantillonne `Setup`, `lockdownd` et `PineBoard`).
+Sans décision : M4 (DMA, mode high speed) ; un GICv3 pour QEMU sous `-accel hvf` (QEMU à la vitesse
+du M4 : `hvf` refuse le GICv2) ; Q95.
 Sont faits : `IOSurface` et
 `IOMobileFramebuffer` en rendu logiciel (ios-sweet 0046, MIT), l'échelle de l'écran dans l'ADT
 (`/chosen/display-scale`, Q74), la recopie dans le framebuffer du chargeur (il est vivant sur HDMI,

@@ -10,6 +10,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Branch `hil/pi5-bringup`, 2026-12-06 and 2026-12-07:
 
 ### Added
+- **The night of 2026-12-07: from a black frame to the first setup of tvOS, under QEMU, and the wall of
+  FairPlay.** `tools/tvosroot/hfsowners.py` writes the owners of the system volume into the catalog of
+  an image (`accountsd` could not write its home); patch 0065 answers a class of data protection asked
+  of a volume without content protection (`installcoordinationd`); patch 0066 empties the walks of the
+  secondary per-CPU slots with one CPU (a panic in `mbuf_drain_locked()`); `tools.payload pack
+  --machine-identifier` carries a machine identifier of ours, the author's decision (`configd` waited
+  forever in `gethostuuid()`, `lockdownd` on `configd`, `PineBoard` on `lockdownd`). Then `PineBoard`
+  launches `Setup`, which waits on `lockdownd`, which waits on FairPlay; going further is DRM
+  circumvention, for the author to decide (Q40). Patch 0067 reads the card by CMD18 (on the board
+  `backboardd` opens the display at +82.92 s instead of +266.35 s). Tools: `tools/dyldcache`,
+  `tools/qemufb`, `scripts/tvosroot-card-owners.sh`. Delegated to AGY Neon and Mistral Large, reviewed.
 - **On the Pi 5, every boot task passes and `backboardd` presents (2026-12-07, 21:40):** from the
   root of the card, with the kernel through 0064 over TFTP, `dtv_cow=1 dtv_root_rw=1
   launchd_unsecure_cache=1 rd=disk0s2`, the system keybag on `TVOS` and the job cache renamed:
