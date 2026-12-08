@@ -560,6 +560,9 @@ static struct {
 							  char *, size_t);
 	void (*depth_stencil_destroy)(struct rwa_depth_stencil *);
 	int (*finish)(struct rwa_device *, char *, size_t);
+	/* rwa_probe_last_samples: the samples the last draw passed, with RWA_PROBE (optional) */
+	uint64_t (*probe_samples)(void);
+	uint64_t (*probe_prims)(void);
 	void (*draw_wait)(int);
 	void (*constants_register)(const void *, size_t, const struct rwa_constant *, unsigned);
 	/* rwa_linked_register: what a pipeline links into a stage (MTLLinkedFunctions) */
@@ -577,6 +580,52 @@ mesa_available(void)
 		return mesa.handle != NULL;
 	}
 	tried = true;
+	/* Mesa's own messages to the console, where these lines go: a daemon's stderr reaches nobody, and
+	 * the v3d compiler names what it cannot compile only in its log before it aborts ("Unknown NIR
+	 * ALU inst", logs/uart_20261208-152746.log). Read once, when Mesa first logs; a value already set
+	 * is kept. */
+	/* boot-args dtvmetal_stderr=1 (this process's stderr to the console: the v3d compiler's own dumps
+	 * go there) and dtvmetal_v3d_debug=FLAGS (V3D_DEBUG, read when the screen is made: nir, qpu, cl, vs...) */
+	{
+		char args[1024] = "";
+		size_t sz = sizeof(args) - 1;
+		const char *at;
+		if (sysctlbyname("kern.bootargs", args, &sz, NULL, 0) == 0) {
+			if (strstr(args, "dtvmetal_stderr=1") != NULL) {
+				int fd = open("/dev/console", O_WRONLY | O_NOCTTY | O_CLOEXEC);
+				if (fd >= 0) {
+					dup2(fd, STDERR_FILENO);
+					close(fd);
+				}
+			}
+			if ((at = strstr(args, "dtvmetal_v3d_debug=")) != NULL) {
+				char flags[128];
+				size_t n = strcspn(at + 19, " ");
+				snprintf(flags, sizeof(flags), "%.*s", (int)MIN(n, sizeof(flags) - 1), at + 19);
+				setenv("V3D_DEBUG", flags, 1);
+				rw_print("V3D_DEBUG=%s\n", flags);
+			}
+		}
+	}
+	if (!isatty(STDERR_FILENO)) {
+		setenv("MESA_LOG_FILE", "/dev/console", 0);
+	}
+	/* boot-args dtvmetal_sync=1 and dtvmetal_white=1: the library's probes (RWA_PROBE, air_metal.c) -- the
+	 * samples each draw passed, and an opaque white fragment stage in place of every pipeline's */
+	{
+		char args[1024] = "";
+		size_t sz = sizeof(args) - 1;
+		if (sysctlbyname("kern.bootargs", args, &sz, NULL, 0) == 0) {
+			int probe = (strstr(args, "dtvmetal_sync=1") != NULL ? 1 : 0) |
+				    (strstr(args, "dtvmetal_white=1") != NULL ? 2 : 0);
+			if (probe != 0) {
+				char value[4];
+				snprintf(value, sizeof(value), "%d", probe);
+				setenv("RWA_PROBE", value, 0);
+				rw_print("library probes on (RWA_PROBE=%d)\n", probe);
+			}
+		}
+	}
 	mesa.handle = dlopen("/usr/local/lib/libdtv-air.dylib", RTLD_NOW);
 	if (mesa.handle == NULL) {
 		rw_print("no compiler library: %s\n", dlerror());
@@ -635,6 +684,8 @@ mesa_available(void)
 	*(void **)&mesa.depth_stencil_create = dlsym(mesa.handle, "rwa_depth_stencil_create");
 	*(void **)&mesa.depth_stencil_destroy = dlsym(mesa.handle, "rwa_depth_stencil_destroy");
 	*(void **)&mesa.finish = dlsym(mesa.handle, "rwa_finish");
+	*(void **)&mesa.probe_samples = dlsym(mesa.handle, "rwa_probe_last_samples");
+	*(void **)&mesa.probe_prims = dlsym(mesa.handle, "rwa_probe_last_prims");
 	*(void **)&mesa.draw_wait = dlsym(mesa.handle, "rwa_draw_wait");
 	*(void **)&mesa.constants_register = dlsym(mesa.handle, "rwa_constants_register");
 	*(void **)&mesa.linked_register = dlsym(mesa.handle, "rwa_linked_register");
@@ -1612,6 +1663,71 @@ rw_metal_wanted_here(void)
  * tvOS_GPUFamily1_v4, the newest set of the A8 of the Apple TV HD. The boot argument
  * dtvmetal_profile=N overrides it, so that each profile is measured rather than argued.
  */
+/*
+ * QuartzCore of tvOS 16.6 asks -supportsTileShaders when it makes its Metal context and keeps the
+ * answer as bit 22 of the flags at 0xa2c of the context (QuartzCore+0x14d2e8); with it set it
+ * builds its tile pipelines (newRenderPipelineStateWithTileDescriptor:, QuartzCore+0x13c8c4) and
+ * aborts on "Metal failed to build render pipeline" when they do not build. _MTLDevice answers
+ * yes from its own tables for the feature set this device claims; this driver has no tile
+ * shading (every tile binding is refused, -dtvNoTileShading), so the truthful answer is no
+ * (logs/qemu_20261208-g2b-h-backboardd.log).
+ */
+- (BOOL)supportsTileShaders
+{
+	RW_ONCE("supportsTileShaders: no (no tile shading here)\n");
+	return NO;
+}
+
+/*
+ * QuartzCore of tvOS 16.6 asks -supportsFamily: MTLGPUFamilyApple2 (1002) four times when it makes
+ * its Metal context (QuartzCore+0x14d05c to +0x14d0d4) and keeps the answers as bits 1, 4, 9 and 10
+ * of the flags at 0xa2c. Bit 9 is its reading of the extended-range formats: its table from an
+ * IOSurface's pixel format to a Metal one gives 'w30r' MTLPixelFormatBGR10_XR (554) with that bit
+ * and nothing without it (+0x13bdb8), and it views a 'b3a8' or '&b38' surface as 554 with it
+ * (+0x139ab4). _MTLDevice answers yes from the tables of the feature set this device has to claim
+ * (tvOS_GPUFamily1_v4, the A8, -featureProfile above), and backboardd then aborts on a pipeline
+ * whose colour attachment is 554 (logs/qemu_20261208-g2b-j-fmt550.log). Gallium has no
+ * extended-range format and this driver has none either. A family promises all of its features,
+ * so the truthful answer is no for Apple2 and every later Apple family; the others (Apple1, the
+ * Mac, Common and Metal3 families) stay _MTLDevice's own.
+ */
+- (BOOL)supportsFamily:(MTLGPUFamily)gpuFamily
+{
+	static uint32_t said;
+	BOOL answer;
+	NSInteger family = (NSInteger)gpuFamily;
+
+	if (family >= 1002 && family <= 1009) {
+		answer = NO;
+	} else {
+		answer = [super supportsFamily:gpuFamily];
+	}
+	/* one line per family asked, the first time it is asked (bits: Apple 1-9, Mac 1-2,
+	 * Common 1-3, Metal3) */
+	{
+		int bit = -1;
+
+		if (family >= 1001 && family <= 1009) {
+			bit = (int)(family - 1001);
+		} else if (family >= 2001 && family <= 2002) {
+			bit = 9 + (int)(family - 2001);
+		} else if (family >= 3001 && family <= 3003) {
+			bit = 11 + (int)(family - 3001);
+		} else if (family == 5001) {
+			bit = 14;
+		}
+		if (bit < 0 || !(said & (1u << bit))) {
+			if (bit >= 0) {
+				said |= 1u << bit;
+			}
+			rw_print("supportsFamily %ld: %s%s\n", (long)family, answer ? "yes" : "no",
+			         family >= 1002 && family <= 1009 ?
+			             " (no extended-range formats, no tile shading: not an Apple2 GPU)" : "");
+		}
+	}
+	return answer;
+}
+
 - (NSUInteger)featureProfile
 {
 	static NSUInteger profile = (NSUInteger)-1;
@@ -5502,7 +5618,11 @@ rw_say_sync_inputs(DtvMetalWork *work)
 		[work->color[0] getBytes:px bytesPerRow:16 fromRegion:MTLRegionMake2D(x, y, 1, 1)
 			     mipmapLevel:work->colorLevel[0]];
 	}
-	rw_print("sync   after it, attachment 0 at %u,%u: %02x %02x %02x %02x\n", x, y, px[0], px[1], px[2], px[3]);
+	unsigned long long samples = mesa.probe_samples != NULL ? (unsigned long long)mesa.probe_samples() : ~0ull;
+	unsigned long long prims = mesa.probe_prims != NULL ? (unsigned long long)mesa.probe_prims() : ~0ull;
+	rw_print("sync   after it, attachment 0 at %u,%u: %02x %02x %02x %02x; samples passed: %lld; primitives "
+	         "generated: %lld\n", x, y, px[0], px[1], px[2], px[3], samples == ~0ull ? -1ll : (long long)samples,
+	         prims == ~0ull ? -1ll : (long long)prims);
 }
 
 /*

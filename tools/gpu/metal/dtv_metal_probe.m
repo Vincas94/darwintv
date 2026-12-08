@@ -68,8 +68,15 @@ static void print_device(const char *label, id<MTLDevice> dev, BOOL *found_dtv)
 	}
 }
 
-int main(void)
+/*
+ * dtv-metal-probe [--keep]: with --keep, name the bundle on IOAcceleratorES and exit, leaving the
+ * names set, so that the programs dtvmetal_procs= names take the device when they next ask Metal
+ * (for backboardd, at its next launch); nothing else is done.
+ */
+int main(int argc, char **argv)
 {
+	BOOL keep = argc > 1 && strcmp(argv[1], "--keep") == 0;
+
 	setvbuf(stdout, NULL, _IOLBF, 0);
 	setvbuf(stderr, NULL, _IONBF, 0);
 
@@ -93,6 +100,11 @@ int main(void)
 		printf("dtv-metal-probe: set MetalPluginName=DtvMetal "
 		       "MetalPluginClassName=DtvMetalDevice -> kern_return_t=%#x (%d)\n",
 		       (unsigned)set_kr, (int)set_kr);
+		if (keep) {
+			printf("dtv-metal-probe: --keep: the names stay set\n");
+			IOObjectRelease(service);
+			return set_kr == KERN_SUCCESS ? 0 : 1;
+		}
 
 		BOOL found_dtv = NO;
 		id<MTLDevice> defaultDev = MTLCreateSystemDefaultDevice();

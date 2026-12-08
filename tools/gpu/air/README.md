@@ -65,3 +65,10 @@ unchanged from `e72c3ed`.
    `NIR_PASS(_, c.nir, nir_split_var_copies);` in `air_to_nir()`. Upstream Mesa
    27 removed `nir_split_var_copies` because `nir_lower_var_copies` (already
    called on the next line) lowers aggregate deref copies directly.
+
+### Format 550 (DarwinTV, 2026-12-08)
+
+`air_metal.c` serves Apple's private pixel formats 550 and 551 as `RGBA16Float`. QuartzCore of
+tvOS 16.6 gives them to its intermediate targets on any machine whose MobileGestalt `ChipID` is not
+`0xfe00` (where it takes `RGBA16Float` itself); HakiOS's table refused them, and `backboardd`
+aborted on "Metal failed to build render pipeline" (`logs/qemu_20261208-g2b-i-notile.log`).

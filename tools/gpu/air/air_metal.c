@@ -159,6 +159,13 @@ struct rwa_device {
     */
    unsigned ubo_offset_align, ssbo_offset_align;
 
+   /* The Gallium slot of the shader's UBO 0. The translation reads Metal's constant buffer n
+    * as load_ubo n, which softpipe and ir3 take from slot n; the v3d compiler takes load_ubo n
+    * from slot n + 1, slot 0 being GL's default uniform block (nir_to_vir.c,
+    * QUNIFORM_UBO_ADDR). Bound at n there, the first draw on the Pi 5 read an empty slot and
+    * u_upload_alloc mapped a buffer that did not exist (logs/uart_20261208-151354.log). */
+   unsigned ubo_base;
+
    /* Every buffer that holds an argument-buffer encoding, so that destroying a texture,
     * a sampler or a buffer can scrub it out of the records that name it. Short by
     * construction: a buffer joins only when something is encoded into it.
@@ -1232,6 +1239,19 @@ finalize_for_gallium(nir_shader *nir, struct pipe_screen *screen)
       }
       NIR_PASS(_, nir, scratch_to_temp_array);
       NIR_PASS(_, nir, nir_opt_dce);
+   } else if (!strncmp(screen->get_name(screen), "V3D", 3)) {
+      /* The v3d compiler is GL's: it is never handed a half varying, a half output or a narrow
+       * constant-buffer load, and its 16-bit float ALU stops at fadd/fmul/fneg/fabs/fmin/fmax. Under
+       * it QuartzCore's half shaders drew nothing on the Pi 5 -- the logo's quad placed, the middle
+       * pixel 00000000 after it (logs/uart_20261208-154313.log, dtvmetal_sync=1) -- where softpipe
+       * drew the boot screen from the same shaders widened. Widened the same way here, and without
+       * ffma, which v3d has no case for and no lowering option asking to split. */
+      NIR_PASS(_, nir, nir_lower_pack);
+      NIR_PASS(_, nir, nir_opt_copy_prop);
+      NIR_PASS(_, nir, nir_opt_dce);
+      NIR_PASS(_, nir, widen_16bit);
+      NIR_PASS(_, nir, nir_shader_alu_pass, lp_split_ffma, nir_metadata_control_flow, NULL);
+      NIR_PASS(_, nir, nir_opt_dce);
    }
    /* A fragment shader's [[position]]: the frontend hands it over as a system-value
     * variable, because that is the one form both of the drivers behind this library can
@@ -1286,8 +1306,15 @@ finalize_for_gallium(nir_shader *nir, struct pipe_screen *screen)
     * flat and smooth are the same number.
     */
    /* (llvmpipe, the host reference build's screen, takes its varyings as variables and
-    * lowers them in its own finalize_nir: it has no load_barycentric_pixel) */
-   if (strncmp(screen->get_name(screen), "llvmpipe", 8) != 0)
+    * lowers them in its own finalize_nir: it has no load_barycentric_pixel. So does v3d,
+    * in its own compiler: it scalarises the IO variables, removes the input variables no
+    * deref reads and lowers with its own VPM layout (vir.c, v3d_nir_lower_vs_early). A vertex
+    * stage lowered here has inputs no deref reads, so v3d removed every one, sized every
+    * attribute 0 and fetched no position: the binner had two primitives a draw and the
+    * rasterizer not one sample (logs/uart_20261208-164151.log, V3D_DEBUG=cl, the attribute
+    * records). Its fragment IO it lowers itself as well, in v3d_program.c.) */
+   if (strncmp(screen->get_name(screen), "llvmpipe", 8) != 0 &&
+       strncmp(screen->get_name(screen), "V3D", 3) != 0)
       NIR_PASS(_, nir, nir_lower_io, nir_var_shader_in | nir_var_shader_out,
                type_size_vec4, nir_lower_io_use_interpolated_input_intrinsics);
    if (screen->finalize_nir && strncmp(screen->get_name(screen), "llvmpipe", 8) == 0) {
@@ -1690,6 +1717,7 @@ rwa_device_open(char *why, size_t why_size)
     */
    device->ubo_offset_align = MAX2(device->screen->caps.constant_buffer_offset_alignment, 1);
    device->ssbo_offset_align = MAX2(device->screen->caps.shader_buffer_offset_alignment, 1);
+   device->ubo_base = !strncmp(device->screen->get_name(device->screen), "V3D", 3) ? 1 : 0;
 
    return device;
 
@@ -2003,6 +2031,13 @@ static const struct rwa_pixel_format rwa_pixel_formats[] = {
    { 113, "MTLPixelFormatRGBA16Uint",      PIPE_FORMAT_R16G16B16A16_UINT },
    { 114, "MTLPixelFormatRGBA16Sint",      PIPE_FORMAT_R16G16B16A16_SINT },
    { 115, "MTLPixelFormatRGBA16Float",     PIPE_FORMAT_R16G16B16A16_FLOAT },
+   /* DarwinTV: Apple's private formats 550 and 551, which QuartzCore of tvOS 16.6 gives its
+    * intermediate targets (its pipelines' "b3a8", QuartzCore+0x134290) on any machine whose
+    * MobileGestalt ChipID is not 0xfe00, where it takes RGBA16Float instead (QuartzCore+0x189888).
+    * They hold extended-range colour, which half floats hold too, and these targets live on the
+    * GPU only: served as RGBA16Float (logs/qemu_20261208-g2b-i-notile.log in DarwinTV). */
+   { 550, "Apple private 550 (as RGBA16Float)",      PIPE_FORMAT_R16G16B16A16_FLOAT },
+   { 551, "Apple private 551 (as RGBA16Float)",      PIPE_FORMAT_R16G16B16A16_FLOAT },
    { 123, "MTLPixelFormatRGBA32Uint",      PIPE_FORMAT_R32G32B32A32_UINT },
    { 124, "MTLPixelFormatRGBA32Sint",      PIPE_FORMAT_R32G32B32A32_SINT },
    { 125, "MTLPixelFormatRGBA32Float",     PIPE_FORMAT_R32G32B32A32_FLOAT },
@@ -5010,7 +5045,7 @@ bind_stage(struct rwa_device *device, mesa_shader_stage stage,
       struct pipe_constant_buffer cdata = {
          .user_buffer = info->constant_data, .buffer_size = info->constant_data_size,
       };
-      pipe->set_constant_buffer(pipe, stage, AIR_CONSTANT_DATA_UBO, &cdata);
+      pipe->set_constant_buffer(pipe, stage, AIR_CONSTANT_DATA_UBO + device->ubo_base, &cdata);
    }
 
    for (unsigned i = 0; i < info->num_resources; i++) {
@@ -5141,7 +5176,7 @@ bind_stage(struct rwa_device *device, mesa_shader_stage stage,
          break;
 
       case AIR_RESOURCE_CONSTANT_BUFFER: {
-         if (r->index >= PIPE_MAX_CONSTANT_BUFFERS) {
+         if (r->index + device->ubo_base >= PIPE_MAX_CONSTANT_BUFFERS) {
             say(why, why_size, "%s binds a constant buffer at index %u, past the %u "
                                "Gallium has slots for", name, r->index,
                 (unsigned)PIPE_MAX_CONSTANT_BUFFERS);
@@ -5180,7 +5215,7 @@ bind_stage(struct rwa_device *device, mesa_shader_stage stage,
             cb.buffer_offset = 0;
             cb.buffer_size = (unsigned)want;
          }
-         pipe->set_constant_buffer(pipe, stage, r->index, &cb);
+         pipe->set_constant_buffer(pipe, stage, r->index + device->ubo_base, &cb);
          break;
       }
 
@@ -5732,7 +5767,7 @@ rwa_dispatch_buffers(struct rwa_compute *compute, const struct rwa_bindings *bin
       for (unsigned r = 0; r < compute->info.num_resources; r++)
          if (compute->info.resources[r].kind == AIR_RESOURCE_CONSTANT_BUFFER)
             slot = MAX2(slot, compute->info.resources[r].index + 1);
-      if (slot >= 16) {
+      if (slot + device->ubo_base >= 16) {
          say(why, why_size, "%s binds constant buffers up to index %u, which leaves none of "
                             "this GPU's sixteen to give it the threads of a dispatch whose "
                             "last groups are partial", name, slot - 1);
@@ -5784,7 +5819,8 @@ rwa_dispatch_buffers(struct rwa_compute *compute, const struct rwa_bindings *bin
       struct pipe_constant_buffer cb = {
          .user_buffer = compute->grid_words, .buffer_size = 16,
       };
-      pipe->set_constant_buffer(pipe, MESA_SHADER_COMPUTE, (unsigned)grid_slot, &cb);
+      pipe->set_constant_buffer(pipe, MESA_SHADER_COMPUTE, (unsigned)grid_slot + device->ubo_base,
+                                &cb);
    }
 
    struct pipe_grid_info grid = {
@@ -9124,6 +9160,58 @@ attachment_shape_fits(const struct rwa_texture *t, unsigned samples, const char 
    return true;
 }
 
+/* Probes for a GPU whose draws leave their target as it was (the Pi 5, 2026-12-08: the logo's
+ * quad placed, the pixel under it 00000000). RWA_PROBE, read once: bit 0 counts the samples
+ * each of the first 256 draws passes (rwa_probe_last_samples: none, the draw made no
+ * fragments; some, its fragment stage or its blend wrote zero), bit 1 draws with an opaque
+ * white fragment stage instead of the pipeline's (white on the screen: the draws, the target
+ * and its way back work, and the pipeline's fragment stage is what writes zero). */
+static int probe_mode = -1;
+static unsigned probe_draws;
+static uint64_t probe_samples = ~(uint64_t)0;
+static uint64_t probe_prims = ~(uint64_t)0;
+static void *probe_white_cso;
+
+static int
+probe_flags(void)
+{
+   if (probe_mode < 0)
+      probe_mode = getenv("RWA_PROBE") ? atoi(getenv("RWA_PROBE")) : 0;
+   return probe_mode;
+}
+
+uint64_t
+rwa_probe_last_samples(void)
+{
+   return probe_samples;
+}
+
+uint64_t
+rwa_probe_last_prims(void)
+{
+   return probe_prims;
+}
+
+static void *
+probe_white_fs(struct rwa_device *device)
+{
+   if (!probe_white_cso) {
+      nir_builder b = nir_builder_init_simple_shader(MESA_SHADER_FRAGMENT, device->nir_options,
+                                                     "rwa_probe_white");
+      nir_variable *out = nir_variable_create(b.shader, nir_var_shader_out, glsl_vec4_type(),
+                                              "white");
+      out->data.location = FRAG_RESULT_DATA0;
+      out->data.driver_location = 0;
+      nir_store_var(&b, out, nir_imm_vec4(&b, 1.0f, 1.0f, 1.0f, 1.0f), 0xf);
+      b.shader->num_outputs = 1;
+      uint8_t sw_pair[RWA_MAX_TEXTURES] = { 0 };
+      char why[256];
+      probe_white_cso = make_stage_cso(device, b.shader, sw_pair, why, sizeof(why));
+      ralloc_free(b.shader);
+   }
+   return probe_white_cso;
+}
+
 int
 rwa_render_draw(struct rwa_render *render, const struct rwa_draw *draw,
                 char *why, size_t why_size)
@@ -9500,7 +9588,8 @@ rwa_render_draw(struct rwa_render *render, const struct rwa_draw *draw,
    }
    pipe->bind_rasterizer_state(pipe, rast);
    pipe->bind_vs_state(pipe, render->vs_cso);
-   pipe->bind_fs_state(pipe, render->fs_cso);
+   void *probe_fs = (probe_flags() & 2) ? probe_white_fs(device) : NULL;
+   pipe->bind_fs_state(pipe, probe_fs ? probe_fs : render->fs_cso);
 
    /*
     * The vertex state, bound on BOTH paths and never NULL.
@@ -9710,7 +9799,30 @@ rwa_render_draw(struct rwa_render *render, const struct rwa_draw *draw,
          .count = draw->vertex_count,
          .index_bias = index_size ? draw->base_vertex : 0,
       };
+      bool probing = (probe_flags() & 1) && probe_draws < 256;
+      struct pipe_query *probe_q = probing
+         ? pipe->create_query(pipe, PIPE_QUERY_OCCLUSION_COUNTER, 0) : NULL;
+      struct pipe_query *probe_p = probing
+         ? pipe->create_query(pipe, PIPE_QUERY_PRIMITIVES_GENERATED, 0) : NULL;
+      if (probe_q)
+         pipe->begin_query(pipe, probe_q);
+      if (probe_p)
+         pipe->begin_query(pipe, probe_p);
       pipe->draw_vbo(pipe, &info, 0, NULL, &sc, 1);
+      if (probe_p) {
+         union pipe_query_result r;
+         pipe->end_query(pipe, probe_p);
+         probe_prims = pipe->get_query_result(pipe, probe_p, true, &r) ? r.u64 : ~(uint64_t)0;
+         pipe->destroy_query(pipe, probe_p);
+      }
+      if (probe_q) {
+         union pipe_query_result r;
+         pipe->end_query(pipe, probe_q);
+         probe_samples = pipe->get_query_result(pipe, probe_q, true, &r) ? r.u64 : ~(uint64_t)0;
+         pipe->destroy_query(pipe, probe_q);
+      }
+      if (probing)
+         probe_draws++;
       /* softpipe keeps what a draw wrote in its render tile cache, and what a sampler read in its
        * texture tile cache, until a flush: a pass that samples a texture an earlier pass drew,
        * with no flush between, reads the texture as it was. Flushed after each draw, as the

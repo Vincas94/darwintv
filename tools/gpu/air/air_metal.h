@@ -683,6 +683,11 @@ int rwa_dispatch_buffers(struct rwa_compute *compute, const struct rwa_bindings 
 int rwa_finish(struct rwa_device *device, char *why, size_t why_size);
 /* whether rwa_render_draw waits for each draw (default true; a driver that calls rwa_finish once a command buffer sets false) */
 void rwa_draw_wait(int wait);
+/* With RWA_PROBE's bit 0 set: the samples the last of the first 256 draws passed (all ones:
+ * not counted). Bit 1 draws with an opaque white fragment stage (air_metal.c, the probes). */
+uint64_t rwa_probe_last_samples(void);
+/* and the primitives it generated (PIPE_QUERY_PRIMITIVES_GENERATED; all ones: not counted) */
+uint64_t rwa_probe_last_prims(void);
 
 /*
  * ---------------------------------------------------------------------------------------
