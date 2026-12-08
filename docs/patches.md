@@ -742,7 +742,7 @@ that dyld refuses to open with any subcache missing or cut. So G1b is not passed
 measured, and the three routes left, are in `docs/facts.md` ("The root of tvOS on the board")
 and in `docs/open-questions.md` (Q59, Q64).
 
-## Applied series: the GPU through Mesa (0069, 0070)
+## Applied series: the GPU through Mesa (0069 to 0071)
 
 Ours, for gate G2a ([ADR 0012](decisions/0012-resume-behind-two-gates.md)): a program of ours
 clears the screen of the Pi 5 through Mesa, with a driver of the GPU in our kernel. The facts it
@@ -754,6 +754,7 @@ the firmware leaves it"); the registers are named from Mesa's headers and Raspbe
 |---|---|---|---|
 | 0069 | a driver of the V3D 7.1 GPU of the Pi 5, `DtvV3D`, for Mesa's `v3d` driver | `iokit/Kernel/arm/DtvV3D.cpp` (the service on `IOResources` and its user client) over `dtv_v3d_hw.c` (the hardware behind a table of operations, built on the host against a fake GPU). With `dtvgpu=1`: the power domain as the firmware leaves it, the firmware's clock switched on by the mailbox and never given a rate, the SMS woken, the GPU identified (version 71); one GPU address space of 4 GiB in 4 KiB pages; buffer objects of contiguous memory, mapped write-combined into the client; the submission of a bin and a render list, polled to its end, with the binner's overflow memory given on `OUTOMEM`; the HDMI framebuffer as buffer object 1. The selectors and structures are those of Mesa's `v3d_drm.h`, by the contract `dtv_v3d_abi.h`, whose copy is `tools/gpu/dtvdrm/dtv_v3d_abi.h` | none found; `dtv_v3d_drm.h` is Mesa's `include/drm-uapi/v3d_drm.h` (MIT, Broadcom) |
 | 0070 | `dtvfb_hold=1`: the display records the swaps and leaves the framebuffer to the GPU | `DtvFramebuffer.cpp` (0052): with the argument, the swaps of the clients are still recorded and answered and the vsync still sent, but no frame is copied to the framebuffer | none found |
+| 0071 | `IOAcceleratorES`, so that the Metal of tvOS can find a device of ours | `iokit/Kernel/arm/DtvAccelerator.cpp`: registered on `IOResources` with no property; with `dtvmetal=1`, user space may set `MetalPluginName` = `DtvMetal` and `MetalPluginClassName` = `DtvMetalDevice`, which the Metal of tvOS 16.6 reads to open `/System/Library/Extensions/DtvMetal.bundle` (`tools/gpu/metal/`), or remove them; anything else is refused. Under QEMU, `MTLCreateSystemDefaultDevice()` returns our device (ADR 0013, step 1; `logs/qemu_20261208-g2b-c-profile30004.log`) | HakiOS, `MiniIOMobileFramebuffer.cpp` (`IOAcceleratorES`), APSL-2.0 |
 
 On the board (2026-12-08, 06:07; `HIL_JOURNAL.md`, the entry of 01:30), from the root of the
 card: `dtv gpu: ready` at boot +44.74 s, then `launchd` starts `dtv-v3d-clear`
