@@ -2139,6 +2139,50 @@ What the run also answers:
 stays in the Pi 5 with the program and its job: on a boot without `dtvgpu=1`, `DtvV3D` refuses to
 start and the program, finding no service, exits (read in the code, not run).
 
+### 2026-12-08, 06:40 to … — gate G2b, step 1: the Metal of tvOS finds a device of ours (QEMU)
+
+The author chose G2b after G2a (06:41); a second session took the black frame of `Setup` (G1c)
+in parallel, under QEMU, with no bench. The design is ADR 0013 (proposed): HakiOS's first
+generation, through Gallium.
+
+*What the Metal of tvOS 16.6 asks (read in the cache of the IPSW, `Metal.framework` 306.6.6).*
+`+0xfa3d8` takes every service of `IOServiceMatching("IOAcceleratorES")`; `+0xfa2a8` reads
+`MetalPluginName`, opens `/System/Library/Extensions/<name>.bundle`, takes the class named by
+`MetalPluginClassName` (or the principal class) if it is a subclass of a class of Metal;
+`[[class alloc] initWithAcceleratorPort:]`; `MTLAddDevice` (`+0xa0c2c`) asserts two protocols,
+then `initLimits` (`+0x78660`) and `initFeatureQueries`. The path HakiOS measured on 306.6.4,
+with one difference below.
+
+*The pieces (AGY Neon, from briefs of Claude; reviewed).* In the kernel, `IOAcceleratorES`
+(`iokit/Kernel/arm/DtvAccelerator.cpp`, ported from HakiOS, APSL-2.0): registered at start
+with no property; with `dtvmetal=1`, user space may set `MetalPluginName` = `DtvMetal` and
+`MetalPluginClassName` = `DtvMetalDevice`, or remove them with an empty string, and nothing
+else. In `tools/gpu/metal/` (APSL-2.0, from HakiOS's `metal_stubdev.m` and `metal_driver.m`):
+`DtvMetal.bundle`, a subclass of `_MTLDevice` that adds `MTLDeviceSPI` at run time, answers
+four methods and logs every other one it is asked; `dtv-metal-probe`, which sets the two
+properties, asks Metal for a device and removes them. `scripts/build-metal.sh` builds both for
+tvOS; `tests/test_build_metal.py` checks what it builds.
+
+*Three boots under QEMU* (the kernel through 0070 and the service, prelinked at `0x2400000`;
+`root-lang.img` cloned, the bundle, the probe and its job added; `dtvmetal=1`):
+
+| Log | `featureProfile` | What happened |
+|---|---|---|
+| `qemu_20261208-g2b-a-discovery.log` | 0 (HakiOS's) | the properties set (`kern_return_t` 0); Metal opens the bundle, calls `initWithAcceleratorPort:` and `featureProfile`, then `failed assertion _limits.maxColorAttachments > 0 at line 3793 in -[_MTLDevice initLimits]` |
+| `-g2b-b-profile1.log` | 1 | the same assertion |
+| `-g2b-c-profile30004.log` | 30004 | `featureProfile`, `maxBufferLength`, `name`; **`dtv-metal-probe: MTLCreateSystemDefaultDevice: class=DtvMetalDevice name="DarwinTV V3D (stub)"`**; the properties removed |
+
+On tvOS the profile is not HakiOS's index from 0: `initLimits` compares it with 30000, 30001,
+30002 and 30004, the tvOS feature sets (`MTLFeatureSet_tvOS_GPUFamily1_v1` to `_v4`). The
+device answers 30004, the newest set of the A8 of the Apple TV HD, and `dtvmetal_profile=N`
+overrides it. `MTLCopyAllDevices` is not exported by this Metal. **Step 1 of ADR 0013 is passed
+under QEMU:** a program asks the Metal of tvOS 16.6 for a device and gets ours. The device draws
+nothing yet: step 2 is a triangle through the front end of AIR and `softpipe`.
+
+`scripts/build-tvos-qemu.sh` prelinks at `0x2400000` by default now (`PRELINK_SLIDE`
+overrides it). `qemu-display-hvf.sh` of the notes cannot run this machine: "HVF does not
+support GICv2 emulation"; the runner of TCG (`qemuroute/qemu-display-prop.sh`) does.
+
 ## Dead ends (do not retry)
 
 | Idea | Why not |
