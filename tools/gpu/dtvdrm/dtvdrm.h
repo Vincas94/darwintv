@@ -1,0 +1,64 @@
+/*
+ * dtvdrm.h: public interface of DarwinTV's minimal libdrm replacement over
+ * IOKit (DtvV3D / DtvV3DUserClient).
+ *
+ * SPDX-License-Identifier: MIT
+ */
+
+#ifndef DTVDRM_H
+#define DTVDRM_H
+
+#include <stddef.h>
+#include <stdint.h>
+
+#include "dtv_v3d_abi.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* GEM global name used with DRM_IOCTL_GEM_OPEN to import the display framebuffer. */
+#define DTVDRM_FB_NAME 1u
+
+/* Open a DtvV3D user client and return a pseudo-fd key, or -1 on error. */
+int dtvdrm_open(void);
+
+/* Close the DtvV3D user client associated with fd. Returns 0 or -1 on error. */
+int dtvdrm_close(int fd);
+
+/* Query DTV_V3D_SEL_VERSION from the kernel driver. Returns 0 or -1 on error. */
+int dtvdrm_get_version(int fd, uint32_t *version_out);
+
+/* Query DTV_V3D_SEL_OPEN_FB from the kernel driver. Returns 0 or -1 on error. */
+int dtvdrm_open_fb(int fd, struct dtv_v3d_fb *fb_out);
+
+/* Map a BO previously prepared with DRM_IOCTL_V3D_MMAP_BO. Returns MAP_FAILED on error. */
+void *dtvdrm_mmap(int fd, size_t size, uint64_t offset_token);
+
+/* Unmap a BO previously mapped with dtvdrm_mmap(). Returns 0 or -1 on error. */
+int dtvdrm_munmap(int fd, void *addr, size_t size);
+
+/* Table of IOKit calls, swappable in host tests compiled with -DDTVDRM_TEST. */
+struct dtvdrm_kernel_ops {
+	int32_t (*service_open)(const char *service_class, uint32_t connect_type,
+				uint32_t *conn_out);
+	int32_t (*service_close)(uint32_t conn);
+	int32_t (*call_method)(uint32_t conn, uint32_t selector, const uint64_t *input,
+			       uint32_t input_cnt, const void *input_struct,
+			       size_t input_struct_cnt, uint64_t *output, uint32_t *output_cnt,
+			       void *output_struct, size_t *output_struct_cnt);
+	int32_t (*map_memory64)(uint32_t conn, uint32_t memory_type, uint64_t *addr_inout,
+				uint64_t *size_inout, uint32_t options);
+	int32_t (*unmap_memory64)(uint32_t conn, uint32_t memory_type, uint64_t addr);
+};
+
+#ifdef DTVDRM_TEST
+/* Install fake kernel ops for host testing (pass NULL to restore defaults). */
+void dtvdrm_set_kernel_ops(const struct dtvdrm_kernel_ops *ops);
+#endif
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* DTVDRM_H */

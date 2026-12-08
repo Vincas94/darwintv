@@ -4,6 +4,11 @@ Short answer: **for self-testing, debugging and booting, the Pi 5 + Ethernet is 
 platform.** Fastboot is an excellent image-loading pipe, but the phone platform is much more
 complex and much harder to recover and automate.
 
+Measured since: on the bench, TFTP loads 10 MB in 2.94 s and XNU boots on the Pi 5
+(`docs/facts.md`, "A boot with XNU over the network"). The other ports that run XNU on hardware
+that is not Apple's, and what this project takes from them, are in
+[the survey of 2026-12-06](research/2026-12-06-comparable-projects.md).
+
 ## Scorecard
 
 | Dimension | Pi 5 + Ethernet | Phone + fastboot |

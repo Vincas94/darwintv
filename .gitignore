@@ -18,6 +18,10 @@ __pycache__/
 
 # Upstream XNU (fetched, never committed)
 third_party/xnu/
+# Sources and libraries fetched or built to compile XNU without the KDK
+third_party/xnu-deps/
+# Reference ports, cloned to be read (never committed): make refs
+third_party/refs/
 
 # Apple firmware and userland (never commit)
 *.ipsw
@@ -40,3 +44,10 @@ third_party/xnu/
 .idea/
 .vscode/
 *.swp
+
+# HIL bench (addresses, API password, logs, private venv)
+hil_tools/hil.env
+hil_tools/.venv/
+hil_tools/.pytest_cache/
+# Mesa, fetched to be built for tvOS (never committed): scripts/fetch-mesa.sh
+third_party/mesa/

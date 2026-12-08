@@ -2,9 +2,17 @@ repos:
   - repo: https://github.com/pre-commit/pre-commit-hooks
     rev: v4.6.0
     hooks:
+      # patches/, tools/gpu/mesa-patches/ and tools/gpu/air/ are left alone by both: a unified
+      # diff has lines made of a single space (blank context lines), a patch must stay
+      # byte-exact, and tools/gpu/air/ is HakiOS's code as copied (its README lists our changes).
       - id: trailing-whitespace
+        exclude: ^(patches|tools/gpu/mesa-patches|tools/gpu/air)/
       - id: end-of-file-fixer
+        exclude: ^(patches|tools/gpu/mesa-patches|tools/gpu/air)/
+      # Syntax only: mkdocs.yml uses mkdocs-material's !!python/name: tags, which
+      # this hook cannot construct. Broken YAML is still rejected.
       - id: check-yaml
+        args: ["--unsafe"]
       - id: check-toml
       - id: check-added-large-files
         args: ["--maxkb=1024"]

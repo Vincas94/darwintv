@@ -1,0 +1,147 @@
+From 09894407398a34bb0afe1cc144a3057429c5dd81 Mon Sep 17 00:00:00 2001
+From: elkir0 <anthony.dhaene@gmail.com>
+Date: Sat, 5 Dec 2026 18:42:29 -0400
+Subject: [PATCH 09/13] arm64/pmap: build without Apple's SART, UAT and AMCC
+ drivers
+
+arm/pmap/pmap.c includes <arm64/ppl/sart.h> and <arm64/ppl/uat.h>, and uses what the
+first declares before pmap.c defines it (pmap_phys_write_disable): neither header is in
+the published sources. The two headers here are what pmap.c needs of a SoC that has
+neither device: nothing to bootstrap, no page owned by a DMA translator.
+
+conf/files.arm64 names amcc_rorgn_ppl.c and amcc_rorgn_common.c, which are not in the
+published sources either; their interface (amcc_rorgn.h) declares nothing without KTRR
+or CTRR, so the two lines are commented out.
+
+pmap_cs_lockdown_pages() and pmap_cs_unlockdown_pages() have no caller without XNU_MONITOR:
+__unused, as the functions above them.
+
+Signed-off-by: elkir0 <anthony.dhaene@gmail.com>
+---
+ osfmk/arm/pmap/pmap.c  |  4 ++--
+ osfmk/arm64/ppl/sart.h | 47 ++++++++++++++++++++++++++++++++++++++++++
+ osfmk/arm64/ppl/uat.h  | 18 ++++++++++++++++
+ osfmk/conf/files.arm64 |  6 ++++--
+ 4 files changed, 71 insertions(+), 4 deletions(-)
+ create mode 100644 osfmk/arm64/ppl/sart.h
+ create mode 100644 osfmk/arm64/ppl/uat.h
+
+diff --git a/osfmk/arm/pmap/pmap.c b/osfmk/arm/pmap/pmap.c
+index fc2096f..d5310d8 100644
+--- a/osfmk/arm/pmap/pmap.c
++++ b/osfmk/arm/pmap/pmap.c
+@@ -11617,7 +11617,7 @@ pmap_unpin_kernel_pages(vm_offset_t kva __unused, size_t nbytes __unused)
+ #endif /* !XNU_MONITOR */
+ 
+ 
+-MARK_AS_PMAP_TEXT static inline void
++MARK_AS_PMAP_TEXT static inline void __unused
+ pmap_cs_lockdown_pages(vm_address_t kva, vm_size_t size, bool ppl_writable)
+ {
+ #if XNU_MONITOR
+@@ -11627,7 +11627,7 @@ pmap_cs_lockdown_pages(vm_address_t kva, vm_size_t size, bool ppl_writable)
+ #endif
+ }
+ 
+-MARK_AS_PMAP_TEXT static inline void
++MARK_AS_PMAP_TEXT static inline void __unused
+ pmap_cs_unlockdown_pages(vm_address_t kva, vm_size_t size, bool ppl_writable)
+ {
+ #if XNU_MONITOR
+diff --git a/osfmk/arm64/ppl/sart.h b/osfmk/arm64/ppl/sart.h
+new file mode 100644
+index 0000000..d020810
+--- /dev/null
++++ b/osfmk/arm64/ppl/sart.h
+@@ -0,0 +1,47 @@
++/*
++ * SART, the DMA filter of Apple's SoCs, as seen by pmap on a core that has none.
++ *
++ * arm/pmap/pmap.c includes <arm64/ppl/sart.h> and uses what it declares, but the
++ * header is not in the published sources of this release. Without the device there
++ * is nothing to bootstrap, no page is ever owned by a DMA translator, and the
++ * lockdown of a range is the lockdown of each of its pages.
++ */
++
++#ifndef _ARM64_PPL_SART_H_
++#define _ARM64_PPL_SART_H_
++
++#include <mach/vm_param.h>
++#include <stdint.h>
++#include <stdbool.h>
++
++static inline void
++sart_bootstrap(void)
++{
++}
++
++/* no page is owned by a DMA translator */
++#define ptep_get_iommu(pte_p) NULL
++
++/* defined further down in arm/pmap/pmap.c, used before that */
++static void pmap_phys_write_disable(vm_address_t va);
++
++extern void pmap_ppl_lockdown_page(vm_address_t kva, uint64_t lockdown_flag, bool ppl_writable);
++extern void pmap_ppl_unlockdown_page(vm_address_t kva, uint64_t lockdown_flag, bool ppl_writable);
++
++static inline void
++pmap_ppl_lockdown_pages(vm_address_t kva, vm_size_t size, uint64_t lockdown_flag, bool ppl_writable)
++{
++	for (vm_address_t va = kva; va < kva + size; va += PAGE_SIZE) {
++		pmap_ppl_lockdown_page(va, lockdown_flag, ppl_writable);
++	}
++}
++
++static inline void
++pmap_ppl_unlockdown_pages(vm_address_t kva, vm_size_t size, uint64_t lockdown_flag, bool ppl_writable)
++{
++	for (vm_address_t va = kva; va < kva + size; va += PAGE_SIZE) {
++		pmap_ppl_unlockdown_page(va, lockdown_flag, ppl_writable);
++	}
++}
++
++#endif /* _ARM64_PPL_SART_H_ */
+diff --git a/osfmk/arm64/ppl/uat.h b/osfmk/arm64/ppl/uat.h
+new file mode 100644
+index 0000000..7c89d17
+--- /dev/null
++++ b/osfmk/arm64/ppl/uat.h
+@@ -0,0 +1,18 @@
++/*
++ * UAT, the GPU address translator of Apple's SoCs, as seen by pmap on a core that
++ * has none.
++ *
++ * arm/pmap/pmap.c includes <arm64/ppl/uat.h>, but the header is not in the
++ * published sources of this release. Without the device there is nothing to
++ * bootstrap.
++ */
++
++#ifndef _ARM64_PPL_UAT_H_
++#define _ARM64_PPL_UAT_H_
++
++static inline void
++uat_bootstrap(void)
++{
++}
++
++#endif /* _ARM64_PPL_UAT_H_ */
+diff --git a/osfmk/conf/files.arm64 b/osfmk/conf/files.arm64
+index c40d57b..c974f20 100644
+--- a/osfmk/conf/files.arm64
++++ b/osfmk/conf/files.arm64
+@@ -25,8 +25,10 @@ osfmk/arm64/WKdmCompress_4k.s	standard
+ osfmk/arm64/WKdmData.s		standard
+ osfmk/arm64/lz4_decode_arm64.s  standard
+ osfmk/arm64/lz4_encode_arm64.s  standard
+-osfmk/arm64/amcc_rorgn_ppl.c optional nos_arm_asm config_pmap_ppl
+-osfmk/arm64/amcc_rorgn_common.c optional nos_arm_asm
++# amcc_rorgn_ppl.c and amcc_rorgn_common.c are not in the published sources; nothing calls
++# their interface (amcc_rorgn.h) without KTRR or CTRR.
++#osfmk/arm64/amcc_rorgn_ppl.c optional nos_arm_asm config_pmap_ppl
++#osfmk/arm64/amcc_rorgn_common.c optional nos_arm_asm
+ osfmk/arm64/bcopy.s standard
+ osfmk/arm64/bzero.s standard
+ osfmk/arm/caches.c		standard
+-- 
+2.52.0
+

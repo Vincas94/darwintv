@@ -9,6 +9,18 @@ and validates it before copying anything. Layout, little-endian::
     cmdline     aligned 16, NUL-terminated
     segment data aligned 16
 
+The segments are the kernel Mach-O's, then the RAM disk image when there is
+one (``pack --ramdisk``): the bootloader copies it behind the kernel and the
+ADT names that address as ``/chosen/memory-map/RAMDisk``, which XNU picks up
+as ``/dev/md0`` (``IOFindBSDRoot``).
+
+The base, ``virt_base``, is the address of the lowest segment: the bootloader
+puts it at ``phys_base + 16 KiB``, and no segment may sit below it. In a kernel
+without kexts that is the segment of the Mach-O header. A kernel with kexts
+prelinked below its header (XnuPrelink, with a negative slide) has segments
+below that one: the base is the lowest of them, and the header lands at
+``phys_base + 16 KiB + (its vmaddr - virt_base)``.
+
 The header's CRC32 covers the whole file with the CRC field zeroed. The
 bootloader can compute it without allocating a second copy.
 """
@@ -17,11 +29,18 @@ from __future__ import annotations
 
 import argparse
 import struct
+import sys
 import zlib
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from tools.adt.adt import pi5_adt
+from tools.adt.adt import (
+    BOARDS,
+    build_adt,
+    has_machine_identifier,
+    has_no_effaceable_storage,
+    reserved_ranges_text,
+)
 
 MAGIC = b"DTVPLD01"
 VERSION = 1
@@ -30,11 +49,25 @@ SEGMENT_SIZE = 40
 ALIGN = 16
 HEADER_FORMAT = "<8sII9QII32s"
 CRC_OFFSET = 92
+PAGE_16K = 0x4000
+# Where the bootloader puts the Mach-O header above the base it is given
+# (bootloader/src/boot.c); the bytes of a segment at vmaddr V follow at
+# phys_base + KERNEL_HEADER_OFFSET + (V - virt_base).
+KERNEL_HEADER_OFFSET = PAGE_16K
+# The loader maps the image with blocks of this size, whose index comes from the
+# virtual address (bootloader/src/boot.c, L2_BLOCK_32M). The page below the image
+# must sit at the same place in a block as its link address does, or the loader stops.
+L2_BLOCK_32M = 0x2000000
+# The boot-arg that makes the RAM disk of the ADT the root device.
+RAMDISK_ROOT = "rd=md0"
 
 LC_SEGMENT_64 = 0x19
 LC_UNIXTHREAD = 0x5
 LC_MAIN = 0x80000028
 MH_MAGIC_64 = 0xFEEDFACF
+# How the kernel begins: magic, CPU type arm64, CPU subtype 0, MH_EXECUTE. A prelinked
+# kext begins with MH_KEXT_BUNDLE (11), which this does not match.
+KERNEL_HEADER_PREFIX = struct.pack("<IIII", MH_MAGIC_64, 0x0100000C, 0, 2)
 
 
 def align_up(value: int, alignment: int = ALIGN) -> int:
@@ -115,12 +148,15 @@ class MachOSegment:
     file_size: int
     vmaddr: int
     vmsize: int
+    name: str = ""
 
 
 @dataclass(frozen=True)
 class MachO:
     entry: int
     segments: tuple[MachOSegment, ...]
+    # The vmaddr of the segment that holds the Mach-O header, the first byte of the file.
+    header_vmaddr: int
 
 
 def compute_crc(data: bytes) -> int:
@@ -147,6 +183,7 @@ def parse_macho(data: bytes) -> MachO:
     segments: list[MachOSegment] = []
     entry = 0
     text_vmaddr = 0
+    header_vmaddr = 0
     offset = 32
     for _ in range(ncmds):
         if offset + 8 > len(data):
@@ -164,7 +201,11 @@ def parse_macho(data: bytes) -> MachO:
             if filesize:
                 if fileoff + filesize > len(data):
                     raise ValueError(f"segment {name} extends past the file")
-                segments.append(MachOSegment(fileoff, filesize, vmaddr, vmsize))
+                segments.append(MachOSegment(fileoff, filesize, vmaddr, vmsize, name))
+                # The header is the first byte of the file: it lies in the segment that has
+                # bytes there, which is the lowest one only when no kext is prelinked below it.
+                if fileoff == 0:
+                    header_vmaddr = vmaddr
         elif cmd == LC_UNIXTHREAD:
             if cmdsize < 288:
                 raise ValueError("LC_UNIXTHREAD is too small")
@@ -180,42 +221,151 @@ def parse_macho(data: bytes) -> MachO:
         raise ValueError("Mach-O has no loadable segments")
     if entry == 0:
         raise ValueError("Mach-O has no entry point (LC_UNIXTHREAD or LC_MAIN)")
-    return MachO(entry=entry, segments=tuple(segments))
+    if not header_vmaddr:
+        # No segment has its bytes at the first byte of the file: take the lowest one.
+        header_vmaddr = min(seg.vmaddr for seg in segments)
+    return MachO(entry=entry, segments=tuple(segments), header_vmaddr=header_vmaddr)
 
 
 def build_payload(
     kernel: bytes,
     *,
-    virt_base: int = 0xFFFFFFF006000000,
-    phys_base: int = 0x02000000,
+    virt_base: int | None = None,
+    phys_base: int = 0x03000000,
     mem_size: int = 0x0FE000000,
     cmdline: str = "debug=0xc serial=1 cpus=1 keepsyms=1 -noprogress",
     adt: bytes | None = None,
     ramdisk: tuple[int, int] | None = None,
-    timebase: int = 54_000_000,
+    timebase: int | None = None,
+    board: str | None = None,
+    ramdisk_image: bytes | None = None,
+    upper_bank: bool = False,
+    no_effaceable_storage: bool = False,
+    machine_identifier: bool = False,
 ) -> tuple[bytes, PayloadHeader]:
-    """Pack a kernel Mach-O, an ADT and a command line into payload.bin."""
+    """Pack a kernel Mach-O, an ADT and a command line into payload.bin.
+
+    ``virt_base`` is the address of the lowest segment: the bootloader places
+    the bytes of a segment at vmaddr V at ``phys_base + 16 KiB + (V -
+    virt_base)`` and reports ``virt_base - 16 KiB`` to XNU as
+    ``boot_args.virtBase``. It defaults to the kernel's own value rather than
+    to a constant, because XNU maps its image as ``VA = virtBase + (PA -
+    physBase)``: a ``virt_base`` that is not the kernel's own would run the
+    kernel shifted.
+
+    The Mach-O header is the first byte of the file, so it is in the lowest
+    segment of a kernel without kexts, and ``virt_base`` is its link address.
+    A kernel with kexts prelinked below its header has segments below it: the
+    base is the lowest of those, and the header lands at ``phys_base + 16 KiB +
+    (its vmaddr - virt_base)``. The header's address cannot be the base then,
+    since no segment may sit below the base.
+
+    ``phys_base`` has to sit in its 32 MiB block as ``virt_base - 16 KiB`` sits
+    in its own: the loader maps the image with 32 MiB blocks and stops on a
+    base that does not ("kernel base is not aligned like its link address").
+    A kernel whose lowest segment is not the one of its header needs a
+    ``--phys-base`` chosen for it.
+
+    ``board`` selects the ADT built here (the Raspberry Pi 5 by default);
+    ``adt`` gives one built elsewhere instead.
+
+    ``ramdisk_image`` is a RAM disk image. It becomes the last segment, behind
+    the kernel, and the ADT names its address: this needs the ADT to be built
+    here and ``rd=md0`` in ``cmdline``, the boot-arg under which XNU mounts it
+    as root. ``ramdisk`` names an image placed by other means.
+
+    ``upper_bank`` asks the ADT built here for ``/chosen/reserved-ranges``,
+    empty: the bootloader then widens the kernel's window to the top of the
+    highest ``/memory`` bank of the firmware's tree, capped by ``phys_base +
+    mem_size``, and fills the property with the RAM it withholds there, which
+    the kernel never releases (patches/0039). Without the property the window
+    is the bank of ``phys_base``, as before.
+
+    ``no_effaceable_storage`` asks the ADT built here for
+    ``/defaults/no-effaceable-storage``, the property ios-sweet carries with a
+    system keybag of ours on the root. Without it, the tree is as before.
+
+    ``machine_identifier`` asks the ADT built here for ``/chosen/unique-chip-id`` and
+    ``/chosen/chip-id`` of ours, the two properties the kernel derives IOPlatformUUID
+    from. Without it, the tree is as before.
+    """
     macho = parse_macho(kernel)
+    if virt_base is None:
+        virt_base = min(seg.vmaddr for seg in macho.segments)
+
+    segments = list(macho.segments)
+    ramdisk_segment: MachOSegment | None = None
+    if ramdisk_image is not None:
+        if not ramdisk_image:
+            raise ValueError("the RAM disk image is empty")
+        if adt is not None:
+            raise ValueError("a RAM disk image needs the ADT built here, which names its address")
+        if ramdisk is not None:
+            raise ValueError("give the RAM disk either as an image or by address, not both")
+        if RAMDISK_ROOT not in cmdline.split():
+            raise ValueError(
+                f"a RAM disk image is the root device under {RAMDISK_ROOT}, "
+                "which the command line does not carry"
+            )
+        vmaddr = align_up(max(seg.vmaddr + seg.vmsize for seg in macho.segments), PAGE_16K)
+        size = align_up(len(ramdisk_image), PAGE_16K)
+        ramdisk_segment = MachOSegment(source_offset=0, file_size=size, vmaddr=vmaddr, vmsize=size)
+        segments.append(ramdisk_segment)
+        # Where the bootloader will have copied the image when the kernel runs.
+        ramdisk = (phys_base + KERNEL_HEADER_OFFSET + (vmaddr - virt_base), size)
+
+    if upper_bank and adt is not None:
+        raise ValueError(
+            "--upper-bank needs the ADT built here, which carries /chosen/reserved-ranges"
+        )
+    if no_effaceable_storage and adt is not None:
+        raise ValueError(
+            "--no-effaceable-storage needs the ADT built here, which carries /defaults"
+        )
+    if machine_identifier and adt is not None:
+        raise ValueError(
+            "--machine-identifier needs the ADT built here, which carries /chosen/unique-chip-id "
+            "and /chosen/chip-id"
+        )
 
     if adt is None:
-        adt = pi5_adt(
+        adt = build_adt(
+            BOARDS[board or "pi5"],
             dram_base=phys_base,
             dram_size=mem_size,
             cmdline=cmdline,
             timebase=timebase,
             ramdisk=ramdisk,
+            reserved_ranges=upper_bank,
+            no_effaceable_storage=no_effaceable_storage,
+            machine_identifier=machine_identifier,
         )
     cmdline_bytes = cmdline.encode() + b"\0"
 
-    for seg in macho.segments:
+    if virt_base < KERNEL_HEADER_OFFSET:
+        raise ValueError("virt_base is below the page the loader keeps under the image")
+    lowest = min(seg.vmaddr for seg in segments)
+    for seg in segments:
         if seg.vmaddr < virt_base:
-            raise ValueError(f"segment 0x{seg.vmaddr:x} is below virt_base 0x{virt_base:x}")
+            raise ValueError(
+                f"segment 0x{seg.vmaddr:x} is below virt_base 0x{virt_base:x}: the base is the "
+                f"address of the lowest segment, 0x{lowest:x} here; the Mach-O header is at "
+                f"0x{macho.header_vmaddr:x}"
+            )
         if seg.vmaddr - virt_base + seg.vmsize > mem_size:
             raise ValueError("segment does not fit in the kernel memory window")
     if macho.entry < virt_base:
         raise ValueError("entry point is below virt_base")
+    # The rule the loader applies before it writes anything (bootloader/src/boot.c,
+    # boot_handoff: "kernel base is not aligned like its link address").
+    if (phys_base ^ (virt_base - KERNEL_HEADER_OFFSET)) & (L2_BLOCK_32M - 1):
+        raise ValueError(
+            f"phys_base 0x{phys_base:x} does not sit in its 32 MiB block as the image's link "
+            f"address 0x{virt_base - KERNEL_HEADER_OFFSET:x} does in its own: the loader would "
+            'stop with "kernel base is not aligned like its link address"'
+        )
 
-    nsegs = len(macho.segments)
+    nsegs = len(segments)
     table_end = HEADER_SIZE + nsegs * SEGMENT_SIZE
     adt_offset = align_up(table_end)
     adt_size = len(adt)
@@ -228,10 +378,14 @@ def build_payload(
     out[cmdline_offset : cmdline_offset + cmdline_size] = cmdline_bytes
 
     built: list[Segment] = []
-    for seg in macho.segments:
+    for seg in segments:
         out += b"\0" * (-len(out) & (ALIGN - 1))
         file_offset = len(out)
-        out += kernel[seg.source_offset : seg.source_offset + seg.file_size]
+        if seg is ramdisk_segment:
+            assert ramdisk_image is not None
+            out += ramdisk_image.ljust(seg.file_size, b"\0")
+        else:
+            out += kernel[seg.source_offset : seg.source_offset + seg.file_size]
         built.append(
             Segment(
                 file_offset=file_offset,
@@ -318,6 +472,15 @@ def parse_payload(data: bytes) -> tuple[PayloadHeader, tuple[Segment, ...], byte
     return header, segments, adt, cmdline
 
 
+def macho_header_vmaddr(data: bytes, segments: tuple[Segment, ...]) -> int | None:
+    """The vmaddr of the segment whose bytes begin with the kernel's Mach-O header, if one does."""
+    end = len(KERNEL_HEADER_PREFIX)
+    for seg in segments:
+        if data[seg.file_offset : seg.file_offset + end] == KERNEL_HEADER_PREFIX:
+            return seg.vmaddr
+    return None
+
+
 def info_text(data: bytes) -> str:
     header, segments, adt, cmdline = parse_payload(data)
     lines = [
@@ -331,6 +494,20 @@ def info_text(data: bytes) -> str:
         f"cmdline:    {cmdline.decode(errors='replace')!r}",
         f"segments:   {header.nsegs}",
     ]
+    lines.append(reserved_ranges_text(adt))
+    if has_no_effaceable_storage(adt):
+        lines.append("defaults:   no-effaceable-storage (ios-sweet: a plain system keybag)")
+    if has_machine_identifier(adt):
+        lines.append("chosen:     machine identifier of ours (IOPlatformUUID)")
+    header_va = macho_header_vmaddr(data, segments)
+    if header_va is not None:
+        below = sum(seg.vmaddr < header_va for seg in segments)
+        if below:
+            plural = "s" if below != 1 else ""
+            place = f"{below} segment{plural} below it"
+        else:
+            place = "in the lowest segment"
+        lines.append(f"header:     0x{header_va:016x}, {place}")
     for i, seg in enumerate(segments):
         lines.append(
             f"  [{i}] file 0x{seg.file_offset:08x}+0x{seg.file_size:x} "
@@ -346,14 +523,68 @@ def main(argv: list[str] | None = None) -> int:
     pack = sub.add_parser("pack", help="pack a kernel Mach-O")
     pack.add_argument("--kernel", type=Path, required=True)
     pack.add_argument("--out", type=Path, required=True)
-    pack.add_argument("--adt", type=Path)
+    source = pack.add_mutually_exclusive_group()
+    source.add_argument(
+        "--adt",
+        type=Path,
+        help="ADT built elsewhere (default: built here for --board)",
+    )
+    source.add_argument(
+        "--ramdisk",
+        type=Path,
+        help="RAM disk image, loaded behind the kernel and named in the ADT as the root "
+        f"device of a command line that carries {RAMDISK_ROOT}",
+    )
+    pack.add_argument(
+        "--board", choices=sorted(BOARDS), help="machine the ADT describes (default: pi5)"
+    )
     pack.add_argument("--cmdline", default="debug=0xc serial=1 cpus=1 keepsyms=1 -noprogress")
-    pack.add_argument("--virt-base", type=lambda x: int(x, 0), default=0xFFFFFFF006000000)
-    pack.add_argument("--phys-base", type=lambda x: int(x, 0), default=0x02000000)
+    pack.add_argument(
+        "--virt-base",
+        type=lambda x: int(x, 0),
+        help=(
+            "address of the lowest segment, the one the loader puts at phys_base + 16 KiB "
+            "(default: the kernel's own; the Mach-O header's when no segment lies below it)"
+        ),
+    )
+    pack.add_argument(
+        "--phys-base",
+        type=lambda x: int(x, 0),
+        default=0x03000000,
+        help="page below the kernel image; must sit in a 32 MiB block like the link base",
+    )
     pack.add_argument("--mem-size", type=lambda x: int(x, 0), default=0x0FE000000)
     pack.add_argument("--ramdisk-base", type=lambda x: int(x, 0))
     pack.add_argument("--ramdisk-size", type=lambda x: int(x, 0))
-    pack.add_argument("--timebase", type=lambda x: int(x, 0), default=54_000_000)
+    pack.add_argument(
+        "--timebase",
+        type=lambda x: int(x, 0),
+        help="timer frequency of the ADT (default: the board's)",
+    )
+    pack.add_argument(
+        "--upper-bank",
+        action="store_true",
+        help=(
+            "carry /chosen/reserved-ranges in the ADT, empty: the bootloader widens the "
+            "kernel's window to the top of the highest /memory bank, capped by --mem-size"
+        ),
+    )
+    pack.add_argument(
+        "--no-effaceable-storage",
+        action="store_true",
+        help=(
+            "carry /defaults/no-effaceable-storage in the ADT, as ios-sweet does with a system "
+            "keybag of ours on the root"
+        ),
+    )
+    pack.add_argument(
+        "--machine-identifier",
+        action="store_true",
+        help=(
+            "carry /chosen/unique-chip-id and chip-id of ours in the ADT: the kernel derives "
+            "IOPlatformUUID from them"
+        ),
+    )
 
     info = sub.add_parser("info", help="validate and print a payload")
     info.add_argument("payload", type=Path)
@@ -369,18 +600,28 @@ def main(argv: list[str] | None = None) -> int:
         if args.ramdisk_base is None or args.ramdisk_size is None:
             parser.error("--ramdisk-base and --ramdisk-size must be given together")
         ramdisk = (args.ramdisk_base, args.ramdisk_size)
+    if args.ramdisk is not None and ramdisk is not None:
+        parser.error("--ramdisk places the image itself; give no --ramdisk-base or --ramdisk-size")
 
-    adt = args.adt.read_bytes() if args.adt else None
-    blob, header = build_payload(
-        args.kernel.read_bytes(),
-        virt_base=args.virt_base,
-        phys_base=args.phys_base,
-        mem_size=args.mem_size,
-        cmdline=args.cmdline,
-        adt=adt,
-        ramdisk=ramdisk,
-        timebase=args.timebase,
-    )
+    try:
+        blob, header = build_payload(
+            args.kernel.read_bytes(),
+            virt_base=args.virt_base,
+            phys_base=args.phys_base,
+            mem_size=args.mem_size,
+            cmdline=args.cmdline,
+            adt=args.adt.read_bytes() if args.adt else None,
+            ramdisk=ramdisk,
+            timebase=args.timebase,
+            board=args.board,
+            ramdisk_image=args.ramdisk.read_bytes() if args.ramdisk else None,
+            upper_bank=args.upper_bank,
+            no_effaceable_storage=args.no_effaceable_storage,
+            machine_identifier=args.machine_identifier,
+        )
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_bytes(blob)
     print(f"wrote {args.out} ({header.total_size} bytes, {header.nsegs} segments)")
