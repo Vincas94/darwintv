@@ -13,7 +13,9 @@ under QEMU within three or four sessions, then on the board, then a frame of App
 drawn by the processor), then gate 2 (the GPU through Mesa). A gate that is not passed within its
 budget stops the work. A local `BNCH` is accepted; an activation bypass is not (Q40 stays a
 question to ask the author). The new work stays on the author's Forgejo: nothing goes to the
-public fork or to another repository without his go. `STATUS.md` counts the sessions spent on
+public fork or to another repository without his go. He gave it once, on 2026-12-08: the work
+since `f6bd7b0` as a separate draft pull request on `Vincas94/darwintv` (ADR 0012, third
+amendment). `STATUS.md` counts the sessions spent on
 G1a, and `NEXT_TASK.md` is the mission of a session.
 
 **Gate G1a is passed** (2026-12-06, 23:01 Atlantic time, in session 1 of three or four): under

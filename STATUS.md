@@ -17,7 +17,7 @@ time): a program of ours, Mesa's `v3d` driver over our libdrm, and a driver of t
 two exit gates (ADR 0012 (`docs/decisions/0012-resume-behind-two-gates.md`)). The fork
 [`elkir0/darwintv`](https://github.com/elkir0/darwintv) and the pull request
 [`Vincas94/darwintv#13`](https://github.com/Vincas94/darwintv/pull/13) show the branch as it was
-published, at `f6bd7b0`; the new work stays on the author's Forgejo until he asks for more. The
+published, at `f6bd7b0`; the new work goes to the author's Forgejo, and on 2026-12-08 he asked for it to be published as a separate draft pull request on `Vincas94/darwintv` (ADR 0012, third amendment). The
 mission of a session is `NEXT_TASK.md`. **Budget of gate G1a: passed in session 1 of three or
 four**, on 2026-12-06 at 23:01 Atlantic time: under QEMU, Apple's `launchd` is process 1 on a
 pruned copy of the system volume of tvOS 16.6 and starts its daemons (`docs/patches.md`, "Apple's

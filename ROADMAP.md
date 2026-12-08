@@ -23,7 +23,7 @@ A gate that is not passed within its budget stops the work.
 | G1a | Apple's `launchd` is process 1 and starts one of Apple's daemons | QEMU | three or four sessions; **passed in one** (2026-12-06, 23:01) |
 | G1b | the same | the Pi 5 | none in ADR 0012 (three proposed on 2026-12-07); **passed in two** (2026-12-07, 07:59): a root of 616 MiB, read from the card behind the kernel |
 | G1c | a frame of Apple's interface on HDMI, drawn by the processor | the Pi 5 | **six sessions** (set by the author on 2026-12-07: `PineBoard` is the goal); asks for the driver of the card (SDHCI); **one session spent** (2026-12-07, from 08:30: the driver on the board and the services of the display on HDMI; the frame not reached: Q66, Q70, Q76) |
-| G2a | a program of ours clears the screen through Mesa | the Pi 5 | within the six sessions of gate 2, passed by the third |
+| G2a | a program of ours clears the screen through Mesa | the Pi 5 | within the six sessions of gate 2, passed by the third; **passed in one** (2026-12-08, 06:07): Mesa's `v3d` over a driver of our kernel clears the HDMI frame in 7.8 ms |
 | G2b | CoreAnimation draws through a Metal device of ours over Mesa | the Pi 5 | six sessions, G2a being passed by the third (set on 2026-12-07) |
 
 ## Deliberately deferred

@@ -88,6 +88,20 @@ setup screen still passes the gate, as the criterion says. If nothing of Apple's
 the capture at the end of the sixth session, the work stops there with the state written. The
 budget of G1c does not change that of gate 2.
 
+## Third amendment (2026-12-08)
+
+G2a was passed in the first session of gate 2 (2026-12-08, 06:07, `HIL_JOURNAL.md`). On the
+board, as under QEMU, `Setup` waits on `lockdownd`, which waits on FairPlay; the author leaves
+that wall standing (point 6, Q40) and G1c stays unpassed, its sessions counted in `STATUS.md`.
+
+The author then asked for the work since `f6bd7b0` to be published: point 7 gives way, this
+once. The branch goes to the fork under a name of its own, and to a separate pull request on
+`Vincas94/darwintv`, opened as a draft after #13, which stays as it is. Its description names
+the AI tools that wrote the work and says what the work does not do: no Apple binary is in the
+repository, and no activation or DRM is bypassed (the wall of FairPlay is written down, not
+crossed). Every later publication, to this pull request or to another repository, asks the
+author again. Nothing goes to Mesa: the patches of `tools/gpu/mesa-patches` stay ours.
+
 ## Alternatives considered
 
 - **Stay closed:** rejected by the author after the study.

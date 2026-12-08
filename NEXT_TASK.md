@@ -1,6 +1,6 @@
 # Mission DarwinTV, tâche 3 : le lanceur d'Apple, l'écran en logiciel, puis le GPU
 
-À faire lire à une nouvelle tâche Zcode dans le dépôt `/Users/anthony/dev/darwinTV` (« lis
+À faire lire à une nouvelle tâche Zcode à la racine du dépôt (« lis
 NEXT_TASK.md à la racine et exécute cette mission en entier »), ou à coller tel quel.
 Écrit le 2026-12-06 au soir : le projet a été fermé et publié, puis repris derrière deux portes
 de sortie ([ADR 0012](docs/decisions/0012-resume-behind-two-gates.md)). Ce prompt vaut pour
@@ -16,7 +16,7 @@ MISSION : FAIRE DÉMARRER LE LANCEUR D'APPLE SUR NOTRE NOYAU, PUIS L'INTERFACE D
 DESSINÉE PAR LE PROCESSEUR, PUIS PAR LE GPU DU PI 5 À TRAVERS MESA ; ET S'ARRÊTER PROPREMENT À
 LA PORTE QUI N'EST PAS PASSÉE DANS SON BUDGET.
 
-Tu travailles dans `/Users/anthony/dev/darwinTV` (branche `hil/pi5-bringup`), sur le Mac du banc.
+Tu travailles à la racine du dépôt (branche `hil/pi5-bringup`), sur le Mac du banc.
 Tu me parles en français ; le code, les commits et la documentation du dépôt restent en anglais.
 Commence par la section 1, puis vérifie l'état de départ (section 2) au lieu de le réciter.
 
@@ -41,8 +41,10 @@ Commence par la section 1, puis vérifie l'état de départ (section 2) au lieu 
 
 - Le projet a été fermé et publié le 2026-12-06 (fourche publique `elkir0/darwintv`, demande
   d'intégration `Vincas94/darwintv#13`, à `f6bd7b0`), puis repris le même soir. Ce que tu écris
-  maintenant reste privé : l'arbre local et mon Forgejo (remote `forgejo`). **Ne pousse rien vers
-  `github` ni `origin`** : ce qui est public l'est pour de bon.
+  maintenant va sur mon Forgejo (remote `forgejo`). Le 2026-12-08, je l'ai fait publier une fois,
+  en demande d'intégration séparée sur `Vincas94/darwintv` (ADR 0012, troisième amendement) ;
+  **hors d'une telle demande de ma part, ne pousse rien vers `github` ni `origin`** : ce qui est
+  public l'est pour de bon.
 - Noyau : `xnu-8796.141.3` + `patches/0001`–`0068`, construit sans KDK par
   `scripts/build-xnu.sh`, pages de 16 Kio, un seul CPU. Depuis la troisième session : 0049, 0050
   et 0061 (la carte comme périphérique bloc et comme racine, son contrôleur SDHCI, la mesure du
