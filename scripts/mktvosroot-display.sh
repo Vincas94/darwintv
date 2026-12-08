@@ -18,15 +18,19 @@
 # - Outside the cache: everything, the applications whole (Setup.app, PineBoard.app...), the
 #   frameworks and the private frameworks with their resources, the bundles of the first setup, of
 #   the preferences and of the menu of the system, less what is plainly not the interface:
-#     - the spelling and speech models, the linguistic data, the preinstalled assets, the audio
-#       and photos samples, the assistant, the screen reader, the notification bundles, the fonts
-#       of the languages of Asia, the stand-alone firmware, the tokenizer;
+#     - the spelling and speech models, the preinstalled assets, the audio and photos samples,
+#       the assistant, the screen reader, the notification bundles, the fonts of the languages of
+#       Asia, the stand-alone firmware;
 #     - in the frameworks: the models of machine learning (.weights, .weights_nonane, .mlmodel,
 #       .mlmodelc), the sounds (.m4a, .pcm), the data of the speech synthesis (TTSResources/*.dat);
 #     - the files over MIB MiB (default 8), except in the applications, a Mach-O of any size (a
 #       program or a library the cache does not hold), and what KEEP names: the data of ICU, the
 #       glyphs of SF Symbols, the pipelines of QuartzCore, the configuration of CoreAnalytics,
-#       the fonts of the core (the emoji, the glyphs of Japanese and Korean).
+#       the fonts of the core (the emoji, the glyphs of Japanese and Korean), the language data.
+#   The language data stays, whole: usr/share/langid, usr/share/tokenizer, usr/share/morphun and
+#   System/Library/LinguisticData, about 300 MiB that KEEP spares the threshold, because lockdownd
+#   aborts in _langid_create_with_datapath_internal when usr/share/langid is missing
+#   (docs/facts.md); the 2500 MiB volume still has about 260 MiB free with them.
 #
 # The modes.  A plain user builds the image, and two copies lose bits of the modes of the system
 # volume of the IPSW:
@@ -44,11 +48,20 @@
 # entry, with the rules of this script, and the image is handed over only when nothing differs.
 # -V runs that comparison alone on an image already mounted.
 #
+# The owners.  A plain user builds the image, so every record of its catalog says 501:20, and
+# kernel patch 0046 then reports every file of such a root as root's: `accountsd` could not
+# write /var/mobile/Library/Accounts and died of it (docs/facts.md, "Why `accountsd` dies
+# (Q88)").  With -r, the builder ends, once the image is detached, with one more step:
+# tools/tvosroot/hfsowners.py --apply writes the owners of the system volume of the IPSW (the
+# reference of -r) into the catalog of the unmounted image and prints its summary; without -r,
+# the owners are not written.
+#
 # macOS only.  The image stays outside the repository, like the root it comes from.
 #
 #   SIZE        the volume, as hdiutil takes it (2500m: what the recipe under QEMU holds)
 #   MIB         the threshold of the files left out, outside /Applications and the cache
-#   MOUNTPOINT  -r: the system volume of the IPSW, mounted read-only; -V: the image to check
+#   MOUNTPOINT  -r: the system volume of the IPSW, mounted read-only (the modes, the owners);
+#               -V: the image to check
 
 set -euo pipefail
 
@@ -66,6 +79,8 @@ out=
 cache=System/Library/Caches/com.apple.dyld
 # What the threshold spares, by path from the root of the image.
 keep=(usr/share/icu
+	usr/share/langid usr/share/tokenizer usr/share/morphun
+	System/Library/LinguisticData
 	System/Library/Fonts/Core
 	System/Library/PrivateFrameworks/SFSymbols.framework
 	System/Library/Frameworks/QuartzCore.framework
@@ -78,9 +93,7 @@ left_out=(.fseventsd .Trashes .Spotlight-V100
 	System/Library/CoreServices/VoiceOverTouch.app
 	Library/Audio
 	usr/standalone
-	usr/share/tokenizer usr/share/morphun usr/share/langid
 	System/Library/SpellingKeyboardSpeechModels
-	System/Library/LinguisticData
 	System/Library/PreinstalledAssetsV2
 	System/Library/Audio
 	System/Library/Photos
@@ -136,6 +149,8 @@ else
 	out=$(cd "$(dirname "$out")" && pwd)/$(basename "$out")
 fi
 root=$(cd "$(dirname "$0")/.." && pwd)
+# The Python that runs the tools of the repository, called from its root.
+python=python3
 
 # The rules of the copy, once for rsync and once for the verifier.
 rsync_rules=()
@@ -166,7 +181,7 @@ fi
 verify() {
 	(
 		cd "$root"
-		python3 -m tools.tvosroot.tvosroot_verify "${verify_rules[@]}" "$src" "$1"
+		"$python" -m tools.tvosroot.tvosroot_verify "${verify_rules[@]}" "$src" "$1"
 	)
 }
 
@@ -300,7 +315,7 @@ else
 fi
 (
 	cd "$root"
-	python3 -m tools.tvosroot.tvosroot_display "$mnt" "${mode_trees[@]}"
+	"$python" -m tools.tvosroot.tvosroot_display "$mnt" "${mode_trees[@]}"
 )
 
 # 5. The log of the Mac's fseventsd, on every volume it mounts, goes out as the last change on the
@@ -314,3 +329,14 @@ dev=
 mv "$work/root.dmg" "$out"
 bytes=$(stat -f %z "$out")
 echo "$out: $bytes bytes ($((bytes / 1024 / 1024)) MiB), $(( (used_kib + 1023) / 1024 )) MiB of it used, the modes kept, checked against $src, at $(date +%H:%M:%S)"
+
+# 6. The owners: those of the reference, written into the catalog of the detached image; a
+# failure of the tool fails the script.
+if [ -n "$reference" ]; then
+	(
+		cd "$root"
+		"$python" -m tools.tvosroot.hfsowners --reference "$reference" "$out" --apply
+	)
+else
+	echo "$0: no -r: the owners were not written" >&2
+fi
