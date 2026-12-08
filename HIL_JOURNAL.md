@@ -2012,6 +2012,133 @@ the root images and the logs stay in `notes-t3/s4/claude/` beside the IPSW.
 `make check`, the builder); each reviewed, its tests replayed, and the code of the kernel built and
 booted by the main session.
 
+### 2026-12-08, 01:30 to … — the card with its owners on the board; gate 2 opened
+
+*The owners of the card (the author, about 01:30).* Card in the reader, Anthony ran
+`sudo scripts/tvosroot-card-owners.sh --reference …/mnt-ipsw --apply`: 204,066 records, 203,907
+found in the reference, 204,061 owners changed (the 159 others take the owner of their nearest
+ancestor), `fsck_hfs -fn`: "The volume TVOS appears to be OK", the volume mounted back. The catalog
+said `99:99` everywhere (the owner macOS writes on a volume it ignores the owners of), not `501:20` as
+the script's comment supposed. The card went back into the Pi 5. **The author's decision, in the same
+message: "tu as le feu vert pour aussi faire le G2A et passer au gpu pour ouvrir porte 2"**: the wall
+of FairPlay stays where it is (Q40), and gate 2 opens.
+
+*The board with the owners (01:38 to 01:53; `logs/uart_20261208-013825.log`, netboot
+`notes-t3/s4/claude/netboot-s4c-0068`).* The kernel through 0068 with the identifier, the sampler on
+`Setup`, `lockdownd` and `PineBoard`, 900 s: no panic. `Early boot complete` at +57.7 s,
+`watchdogd` checks in at +74.9 s, `backboardd` opens the display at +83.7 s. The data migration ends
+on the card: **`PineBoard` launches `Setup` (pid 243) between +321 s and +381 s, the first time on the
+board**, and nothing kills it in the 520 s that follow (nine samples from +381 s to +864 s): no watchdog
+of FrontBoard on this CPU, where QEMU's needed `FBDisableWatchdog`. Unlike QEMU, the main thread of
+`Setup` is not held in `lockdown_enable_wireless_pairing`: at every sample it waits in its run loop
+(`UIApplicationMain` → `GSEventRunModal` → `CFRunLoopRunSpecific` → `mach_msg`). A queue of `PineBoard`
+waits in `MCIsDeviceActivated` → `lockdown_copy_brickState` → `recvfrom`, and the main thread of
+`lockdownd` waits at the same addresses as last night, the MIG request of its obfuscated part that
+names FairPlay. `backboardd` swaps (swap 13,748 at +351 s, one layer: surface 3, 1920×1080, `BGRA`),
+and the frame on HDMI is black (`logs/screen_20261208-s4c-0068-setup.jpg` at +460 s, and the capture
+of the end of the run: the maximum of every pixel 0). `mediaserverd` died 87 times (Q61). So the
+board reaches the same wall as QEMU, with `Setup` up and idle; why its scene draws nothing is not
+read.
+
+*Gate 2, the first measures (01:44 to 02:07).* AGY Neon wrote a GPU probe for the test payload
+of the loader (`bootloader/test/gpuprobe.c`; `make testpayload BOARD=pi5 VARIANT=gpu`, read and
+mailbox GET tags only; `VARIANT=gpu-power`, the sequence of Linux to wake the GPU, never a rate),
+with a fake PM block, mailbox, SMS and GPU on the host (`tests/gpuprobe_host.c`, run by
+`tests/test_gpuprobe.py`). Four boots by TFTP:
+
+| Log | Payload | What it read |
+|---|---|---|
+| `uart_20261208-020143.log` | `gpu` | The mailbox answers with no `start4.elf` (firmware `0x6a15b5c5`). `PM_GRAFX` `0x706d` (`POWUP ISPOW ISFUNC`, **`POWOK` clear**), `PM_GRAFX_2712` `0x1040` (`V3DRSTN`). Clock 5 off, 500 MHz (max 1,150, measured about 1,150). The GPU not read: the probe asked for `POWOK`, which Linux never tests (`bcm2835-power.c:227-229`); fixed, the domain is up by `POWUP ISPOW ISFUNC` |
+| `-020324.log` | `gpu-power` | `SET_CLOCK_STATE {5, 1}` accepted and echoed; `GET_CLOCK_STATE` still 0: the probe stopped there |
+| `-020445.log` | `gpu-power` | `FAULT` in the loader before the stub's first line: a variable of the probe in `.bss`, which `stub.S` clears at its link address with the MMU off. Moved to `.data`; `tests/test_gpuprobe.py` now checks that the stub's `.bss` is empty |
+| `-020608.log` | `gpu-power` | After the accepted SET and a measured rate taken as a running clock: SMS `IDLE` at once, then **`V3D_HUB_IDENT1` `0x00081117`: V3D 7.1, one core, MMU, 36-bit addresses**. Q56 closed |
+
+The fake of the host was given the board's state (two scenarios each variant: 145 and 196 checks).
+
+*The GPU driver of the kernel on the board (02:10 to 02:36).* AGY Neon wrote it in a worktree of
+XNU from a brief of Claude (`iokit/Kernel/arm/dtv_v3d_hw.c`, the hardware behind a table of
+operations, tested by `dtvtest/v3d/run.sh` on a fake GPU, 156 checks; `DtvV3D.cpp`, the IOKit
+service and its user client, following the contract `tools/gpu/dtvdrm/dtv_v3d_abi.h` that Claude
+wrote: one GPU address space, synchronous submissions, the framebuffer as a buffer object). It
+starts only with `dtvgpu=1`. Three findings on the way:
+
+- The kernel grew by 80 KiB and its `__LINKEDIT` reached 16 KiB into the place where the kit puts
+  the kexts at the slide `0x2300000` ("Coalesced segment collides with existing mapping"): the
+  kernel is now prelinked at the slide **`0x2400000`**, and boots as before.
+- `uart_20261208-022028.log`: a panic in `bzero` ("Unaligned kernel data abort", ESR `0x96000061`)
+  on the buffer of the mailbox, mapped as device memory (the brief said "uncached"): it is now
+  write-combined, normal memory without the cache, as Linux's coherent buffer is.
+- `-022611.log`: the loader refused the framebuffer ("no record of the log follows the
+  statement"): the line `FB0` of the bootloader was the last record of its log, followed by bytes
+  0. The loader now reads such a statement to the byte 0, the address a multiple of 4 KiB
+  (`bootloader/src/fdt.c`, `tests/test_loader_fdt.py`).
+
+`-023219.log`, the loader rebuilt: `dtv gpu: pm grafx=0x0000706d rst=0x00001040 (already on)`,
+`clock v3d state=0x1 (enabled) rate=500000000 Hz measured=1150011520 Hz`, `sms ready`, `v3d ver
+71`, `mmu pt=0x7930000 scratch=0x78fc000 (4 KiB pages)`, `ready`, and **`fb BO handle=1
+gpu=0x00101000 phys=0x3f400000 1920x1080 stride=7680`**: the framebuffer on HDMI is in the
+address space of the GPU. Then the boot goes on as before (`Early boot complete`, `backboardd`
+opens the display at +72 s).
+
+*Mesa for tvOS (01:50 to 02:36).* AGY Neon built Mesa's gallium `v3d` driver (Mesa
+`bad94c39`, `third_party/mesa/`, ignored) for tvOS arm64 (SDK AppleTVOS 27.2, `-mtvos-version-min=16.0`)
+with three patches of Mesa (`tools/gpu/mesa-patches/`, each with the trailer `Generated-by: LLM`
+that Mesa's own rules ask), over a libdrm of ours that talks to `DtvV3D` through IOKit
+(`tools/gpu/dtvdrm/`, 77 checks on a fake kernel), and the program `dtv-v3d-clear [RRGGBB]`
+(`build/gpu/dtv-v3d-clear`, 4.3 MB: it imports only IOKit, CoreFoundation, libc++ and libSystem,
+whose paths the dyld cache of tvOS 16.6 holds). `tools/tvosroot/addjob.py` puts a job in the job
+cache of a root, and `scripts/tvosroot-card-gpu.sh` puts the program and its job on the card (no
+sudo). The display gets `dtvfb_hold=1`: the swaps are recorded and never copied to the
+framebuffer, which then keeps what the GPU draws.
+
+*The program on the card (06:04).* Card in the reader of the Mac (the author), then
+`scripts/tvosroot-card-gpu.sh`, as the plain user: `/usr/local/bin/dtv-v3d-clear` signed ad hoc
+(sha256 `fa348c0a…` once signed), the job `com.darwintv.v3d-clear` (`RunAtLoad`, root, argument
+`3080ff`, its output on `/dev/console`) added to the job cache, the cache of before kept on the
+card as `launchd.plist.dtv-orig`. The card ejected, back into the Pi 5 (the author).
+
+**Gate G2a is passed (06:07:39, session 1 of the six of gate 2; `logs/uart_20261208-060619.log`,
+netboot `notes-t3/s4/claude/netboot-g2-clear`).** The kernel of 02:25, `dtvgpu=1 dtvfb_hold=1
+launchd_log_serial=1`, the root of the card:
+
+| Boot +s | Line |
+|---|---|
+| 44.45 | the kernel's banner |
+| 44.62 | `dtv fb: dtvfb_hold=1: no frame of a client is copied to the framebuffer` |
+| 44.74 | `dtv gpu: ready`, `fb BO handle=1 gpu=0x00101000 phys=0x3f400000 1920x1080 stride=7680` |
+| 46.88 | `launchd`: `hello` |
+| 74.21 | `dtv-v3d-clear: ABI version 1` (its job, started by `launchd` among the daemons) |
+| 74.32 | `dtv gpu: Q57 core_sts=0x00000001 hub_sts=0x00000000 gicd_ispendr 280=0 281=1 282=0 283=0 284=0` |
+| 74.32 | **`clear+wait: 7837 us`** |
+
+The program creates a screen of Mesa's `v3d` driver on our libdrm, imports the framebuffer of
+HDMI (buffer object 1) as a resource, clears it to `3080ff` and waits on the fence: one submission
+of a bin and a render list through `DtvV3D`, done in 7.8 ms for 1920×1080 (8,294,400 bytes). The
+capture of HDMI at the end of the run (`logs/screen_20261208-060619.jpg`) is one colour: every
+pixel of a 1-in-16 sample is (35, 139, 255), where the program asked (48, 128, 255). Red and blue
+are not swapped (the format `BGRA` holds); the gap of a few steps per channel is the capture's,
+not measured against a reference frame. Without the program the same root leaves the frame black
+(01:38, and every boot of the night).
+
+What the run also answers:
+
+- **Q57, for the core:** the render done (`FRDONE`, bit 0 of `V3D_CTL_INT_STS`), the Distributor
+  has INTID 281 pending, SPI 249, and none of 280, 282, 283, 284: the core's line is where the tree
+  puts it (the second of `interrupts`, which Linux's `v3d_irq.c` takes for `core0`). The hub's line
+  (SPI 250, INTID 282) is not read: no event of the hub (`hub_sts` 0). The driver still polls; it
+  takes no interrupt.
+- **Q58, for the GPU:** the GPU read its control lists and its page table, and wrote the pixels,
+  at the physical addresses the processor gave it (the table at `0x7930000`, the framebuffer at
+  `0x3f400000`), through its own MMU only.
+- The kernel's driver reads the clock of the GPU as running (`state=0x1`) after its
+  `SET_CLOCK_STATE`, where the loader's probe read 0; the rate stays the firmware's (500 MHz
+  asked, about 1,150 MHz measured). No rate was set.
+
+*The bench at 06:11: neutral.* `hil-power off --wait-sd 0`, `hil-deploy --empty`, `hil setup
+--uninstall` (its check fails on what it removed, as expected), the EEPROM untouched. The card
+stays in the Pi 5 with the program and its job: on a boot without `dtvgpu=1`, `DtvV3D` refuses to
+start and the program, finding no service, exits (read in the code, not run).
+
 ## Dead ends (do not retry)
 
 | Idea | Why not |

@@ -181,6 +181,12 @@ Commence par la section 1, puis vérifie l'état de départ (section 2) au lieu 
   nous, au-dessus de Mesa. **Budget, fixé le 2026-12-07 puisque G1a est passée : six sessions pour
   la porte 2 en tout, G2a étant passée avant la fin de la troisième.** Si l'écran n'est pas effacé
   par Mesa à la fin de la troisième session, arrête-toi là, banc neutre et état écrit.
+- **G2a est passée le 2026-12-08 à 06:07, dans la session 1 de la porte 2.** Sur le Pi 5,
+  `dtv-v3d-clear` (lancé par `launchd` depuis la carte) efface l'écran HDMI en `3080ff` par le
+  pilote `v3d` de Mesa, notre libdrm (`tools/gpu/dtvdrm/`) et notre pilote `DtvV3D` (`dtvgpu=1
+  dtvfb_hold=1`) : 7,8 ms. Q56 est close, Q57 à moitié (la ligne du cœur), Q58 répondue pour le GPU
+  (`HIL_JOURNAL.md`, l'entrée de 01:30). Il reste cinq sessions pour G2b. L'auteur laisse le mur
+  de FairPlay en place (Q40, 2026-12-08).
 
 Pour chaque porte : QEMU avant le matériel, et un constat qui n'est pas passé s'écrit aussi
 précisément qu'un constat passé.

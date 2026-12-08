@@ -7,9 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-Branch `hil/pi5-bringup`, 2026-12-06 and 2026-12-07:
+Branch `hil/pi5-bringup`, 2026-12-06 to 2026-12-08:
 
 ### Added
+- **Gate G2a, 2026-12-08: the GPU of the Pi 5 clears the HDMI frame through Mesa.** A probe of the GPU
+  in the test payload of the loader (`bootloader/test/gpuprobe.c`; Q56 closed: the firmware's mailbox
+  answers with no `start4.elf`, V3D 7.1 wakes at the firmware's clock); a driver of the GPU in the
+  kernel, `DtvV3D` (`dtvgpu=1`: one GPU address space, buffer objects, synchronous submissions, the
+  HDMI framebuffer as buffer object 1); `dtvfb_hold=1` for the display; Mesa's gallium `v3d` built
+  for tvOS arm64 over a libdrm of ours that talks to IOKit (`tools/gpu/`, `scripts/build-mesa.sh`);
+  `tools/tvosroot/addjob.py` and `scripts/tvosroot-card-gpu.sh` to put a job of ours on the card.
+  On the board `dtv-v3d-clear` clears 1920×1080 in 7.8 ms. The loader now reads the framebuffer
+  statement when it is the last record of the firmware's log. Delegated to AGY Neon, reviewed.
 - **The night of 2026-12-07: from a black frame to the first setup of tvOS, under QEMU, and the wall of
   FairPlay.** `tools/tvosroot/hfsowners.py` writes the owners of the system volume into the catalog of
   an image (`accountsd` could not write its home); patch 0065 answers a class of data protection asked

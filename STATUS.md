@@ -1,6 +1,6 @@
 # DarwinTV status
 
-**Snapshot:** 2026-12-07 · **Phase:** pre-alpha · **XNU on a Pi 5:** a root shell on the serial
+**Snapshot:** 2026-12-08 · **Phase:** pre-alpha · **XNU on a Pi 5:** a root shell on the serial
 console (2026-12-06, 09:43 Atlantic time). **XNU under QEMU:** Apple's `launchd` of tvOS 16.6 is
 process 1 and starts the daemons of tvOS (gate G1a, 2026-12-06, 23:01 Atlantic time).
 **Apple's tvOS on the Pi 5:** `launchd` and its daemons run (gate G1b, 2026-12-07, 07:59 Atlantic
@@ -9,6 +9,9 @@ time), from a root of 616 MiB that the firmware reads from the SD card behind th
 presents a frame on HDMI (2026-12-07, 21:46 Atlantic time), black. **Under QEMU, PineBoard launches
 the first setup of tvOS** (`Setup`, 2026-12-07, 23:05), which waits on `lockdownd`, which waits on
 FairPlay: the wall of DRM that `AGENTS.md` forbids to circumvent (Q40, the author decides).
+The board reaches the same wall (2026-12-08, 01:38), and the author leaves it standing.
+**The GPU of the Pi 5 clears the HDMI frame through Mesa** (gate G2a, 2026-12-08, 06:07 Atlantic
+time): a program of ours, Mesa's `v3d` driver over our libdrm, and a driver of the GPU in our kernel.
 
 **State of the work:** closed and published on 2026-12-06, then resumed the same evening behind
 two exit gates (ADR 0012 (`docs/decisions/0012-resume-behind-two-gates.md`)). The fork
@@ -26,7 +29,7 @@ root of tvOS pruned to 616 MiB, and `launchd` runs its daemons (`HIL_JOURNAL.md`
 07:59; `docs/facts.md`, "The root of tvOS from the card"). What that boot still lacks: the daemons
 that draw, whose images are not in that root; a driver of the card for a root that keeps the whole
 cache (Q59, closed, says why). **Budget of gate G2b: six sessions, G2a being passed by the
-third** (set on 2026-12-07, G1a having taken one session: gate 2 has no recipe for this GPU, and
+third; G2a passed in session 1**, on 2026-12-08 at 06:07 (`HIL_JOURNAL.md`, the entry of 01:30; the budget set on 2026-12-07, G1a having taken one session: gate 2 has no recipe for this GPU, and
 asks for a driver, a port of Mesa, a Metal device and the drawing of CoreAnimation). **Budget of gate G1c: six
 sessions**, set by the author on 2026-12-07 (ADR 0012, second amendment), `PineBoard` on the
 HDMI output being the goal he names. **The third session (2026-12-07, from 08:30) goes to it.**
