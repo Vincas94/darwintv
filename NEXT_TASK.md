@@ -257,7 +257,8 @@ firmware est de 653 Mio, aucune racine d'interface ne vient par le ramdisk, quel
 carte ; la racine vient par la carte (Q66, clos). Et `mount -P 1` (ancien mur 1) est répondu.
 
 La suite, dans l'ordre : la répétition sous QEMU de la voie 3 ; **une passe de la carte au
-lecteur** (le fichier `systembag.kb` sur `TVOS`, avec son répertoire) ; le boot du banc par TFTP
+lecteur** (le fichier `systembag.kb` sur `TVOS`, avec son répertoire :
+`scripts/tvosroot-keybag.sh`) ; le boot du banc par TFTP
 avec la propriété ; la couche d'écriture, puis le noyau qui va avec sur le banc ; sous QEMU, la fin
 de la migration (Q87, Q88) puis `PineBoard` jusqu'à une image visible ; M4 quand le banc attend.
 Sont faits : `IOSurface` et

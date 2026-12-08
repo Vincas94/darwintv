@@ -15,8 +15,10 @@ Branch `hil/pi5-bringup`, 2026-12-06 and 2026-12-07:
   and asks a reboot into recovery. The author chose the road of ios-sweet (MIT): a system keybag
   of ours on the root, which `keybagd` reads as a plain plist when the tree carries
   `/defaults/no-effaceable-storage`. `tools.payload pack --no-effaceable-storage` puts the
-  property in the tree (`tools/adt/adt.py`). No such file is on the card: it goes there after the
-  rehearsal under QEMU.
+  property in the tree (`tools/adt/adt.py`), and `scripts/tvosroot-keybag.sh` writes the file
+  on a root mounted on the Mac (`--check`, `--remove`), as
+  `scripts/tvosroot-mount-shim.sh` does for the mount program. No such file is on the card: it
+  goes there after the rehearsal under QEMU.
 - **The modes of a root of tvOS given back (2026-12-07, evening, Q89):** two copies lose bits of
   the modes of the system volume of the IPSW: a root copied without its modes loses the write bits
   of the group and of the others, and `ditto` by a plain user drops the set-user-ID, the
