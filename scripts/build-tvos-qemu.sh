@@ -55,9 +55,11 @@ done <"$roots"
 	exit 1
 }
 
-# The kit runs from an empty directory: it writes beside itself.
+# The kit runs from an empty directory: it writes beside itself.  The slide puts the kexts after
+# the kernel: 0x2300000 was too low once the kernel grew past it (2026-12-08, "Coalesced segment
+# collides with existing mapping"); PRELINK_SLIDE overrides it.
 ( cd "$work/kit-run" && python3 "$kit" --kernel "$kernel" --prelinked "$cache" "${args[@]}" \
-	--slide 0x2300000 --output "$out/kernel.macho" ) >"$out/run.log" 2>&1 || true
+	--slide "${PRELINK_SLIDE:-0x2400000}" --output "$out/kernel.macho" ) >"$out/run.log" 2>&1 || true
 grep -E '^Experimental|Error|ValueError|Traceback' "$out/run.log" | cut -c1-220 || true
 [ -f "$out/kernel.macho" ] || {
 	echo "$0: the kit emitted no image ($out/run.log)" >&2
