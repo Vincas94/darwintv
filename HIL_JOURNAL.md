@@ -1991,6 +1991,27 @@ patch 0067. On the board (`logs/uart_20261207-233842.log`): `Early boot complete
 instead of +88.97 s, `backboardd` opens the display at +82.92 s instead of +266.35 s; the first CMD18
 failed its CRC at 25 MHz and the driver went on at 12.5 MHz (Q86).
 
+*The board with the sampler (23:49 to 00:01; `logs/uart_20261207-234940.log`).* The kernel through
+0067 with the identifier: `Setup` is never launched in eleven minutes; `PineBoard` stays in
+`FBSystemShellInitialize` (the migration: the root of the card has not its owners yet), and the
+main thread of `lockdownd` waits at the same addresses as under QEMU, the request to FairPlay. The
+bench was left neutral at 00:01:48 (plug off, TFTP root empty, service `not-found`, EEPROM untouched);
+the card is in the Pi 5, with the keybag and the job cache of 21:38 and nothing else written.
+
+*watchdogd (00:02 to 00:20).* AGY Neon ported ios-sweet 0040 and 0045 (MIT): patch 0068, an
+`IOWatchdog` of ours that arms nothing. Under QEMU `watchdogd` checks in and no longer dies in 600 s
+(about sixty deaths in fifteen minutes before; `ReportCrash` 7 calls instead of 222): Q62 closed.
+`mediaserverd` on the board dies setting a property of an audio device the board has not (Q61).
+The builder of the display keeps the language data and, with `-r`, writes the owners
+(Mistral Large). The RAM files of the QEMU guests of the night (80 GB, regenerable) were deleted;
+the root images and the logs stay in `notes-t3/s4/claude/` beside the IPSW.
+
+*Delegated this night:* AGY Neon five tasks (`nopanic` and the job cache, `hfsowners`,
+`tools/dyldcache`, the CMD18 reads, `IOWatchdog`), Mistral Large five (`tools/qemufb`,
+`--machine-identifier`, `scripts/tvosroot-card-owners.sh` with one fix, the fake controller in
+`make check`, the builder); each reviewed, its tests replayed, and the code of the kernel built and
+booted by the main session.
+
 ## Dead ends (do not retry)
 
 | Idea | Why not |
