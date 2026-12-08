@@ -10,15 +10,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Branch `hil/pi5-bringup`, 2026-12-06 and 2026-12-07:
 
 ### Added
+- **On the Pi 5, every boot task passes and `backboardd` presents (2026-12-07, 21:40):** from the
+  root of the card, with the kernel through 0064 over TFTP, `dtv_cow=1 dtv_root_rw=1
+  launchd_unsecure_cache=1 rd=disk0s2`, the system keybag on `TVOS` and the job cache renamed:
+  `System Keybag loaded`, `Early boot complete` at boot +89.35 s, and `backboardd` presents its
+  first frame on HDMI at +324.57 s. The frame is black while the data migration of tvOS runs
+  (Q76): gate G1c is not passed (`logs/uart_20261207-214048.log`).
+- **The root of the card writable in memory (2026-12-07, patches 0063 and 0064, ours):**
+  `dtv_cow=1` makes the disk of DarwinTV keep what is written in memory, in chunks of 4096 bytes,
+  and never write the medium; `dtv_root_rw=1` mounts that root read-write. `tests/test_dtv_cow.py`
+  builds the layer from the patches on the host, under the sanitizers. With it `tzinit` passes,
+  which a read-only root stopped.
+- **`launchd_unsecure_cache=1` (2026-12-07, night):** `launchd_cache_loader` asks for the service
+  `AppleMobileFileIntegrity`, which our kernel has not, unless that boot argument is given (the
+  road of ios-sweet); `tools/tvosroot/nopanic.py` now renames `_PanicOnCrash` in the job cache
+  `System/Library/xpc/launchd.plist` too, which `launchd` reads in that mode: without it, the third
+  death of `watchdogd` panicked the kernel.
 - **The property of the tree for the keybag of the root (2026-12-07, evening, Q94):** on the
   board, the boot task `keybag` of `launchd` fails for want of `/private/var/keybags/systembag.kb`
   and asks a reboot into recovery. The author chose the road of ios-sweet (MIT): a system keybag
-  of ours on the root, which `keybagd` reads as a plain plist when the tree carries
-  `/defaults/no-effaceable-storage`. `tools.payload pack --no-effaceable-storage` puts the
-  property in the tree (`tools/adt/adt.py`), and `scripts/tvosroot-keybag.sh` writes the file
-  on a root mounted on the Mac (`--check`, `--remove`), as
-  `scripts/tvosroot-mount-shim.sh` does for the mount program. No such file is on the card: it
-  goes there after the rehearsal under QEMU.
+  of ours on the root. **Under QEMU the file alone passes the boot task**, the tree of the guest
+  holding no `/defaults` (`logs/qemu_20261207-s4q-d-disk-keybag.log`); the next wall is `tzinit`,
+  on a read-only root. `scripts/tvosroot-keybag.sh` writes the file on a root mounted on the Mac
+  (`--check`, `--remove`), as `scripts/tvosroot-mount-shim.sh` does for the mount program, and
+  `tools.payload pack --no-effaceable-storage` puts `/defaults/no-effaceable-storage` in the tree
+  (`tools/adt/adt.py`), as the reference carries it: what it changes on the board is not shown.
+  No such file is on the card: it goes there after the rehearsal under QEMU.
 - **The modes of a root of tvOS given back (2026-12-07, evening, Q89):** two copies lose bits of
   the modes of the system volume of the IPSW: a root copied without its modes loses the write bits
   of the group and of the others, and `ditto` by a plain user drops the set-user-ID, the

@@ -43,7 +43,7 @@ Commence par la section 1, puis vérifie l'état de départ (section 2) au lieu 
   d'intégration `Vincas94/darwintv#13`, à `f6bd7b0`), puis repris le même soir. Ce que tu écris
   maintenant reste privé : l'arbre local et mon Forgejo (remote `forgejo`). **Ne pousse rien vers
   `github` ni `origin`** : ce qui est public l'est pour de bon.
-- Noyau : `xnu-8796.141.3` + `patches/0001`–`0062`, construit sans KDK par
+- Noyau : `xnu-8796.141.3` + `patches/0001`–`0064`, construit sans KDK par
   `scripts/build-xnu.sh`, pages de 16 Kio, un seul CPU. Depuis la troisième session : 0049, 0050
   et 0061 (la carte comme périphérique bloc et comme racine, son contrôleur SDHCI, la mesure du
   débit), 0051 à 0060 (l'écran en logiciel, depuis ios-sweet : `IOSurface`,
@@ -119,7 +119,12 @@ Commence par la section 1, puis vérifie l'état de départ (section 2) au lieu 
   dans le lecteur** : TFTP ne porte que 100 Mo ; le noyau seul (37 Mo) peut encore y passer.
   Le lecteur du Mac s'est figé une fois (08:32) : garde chaque appel à la carte d'un délai, et
   s'il ne répond plus, demande-moi de retirer la carte et de la remettre.
-- Banc au départ : laissé neutre le 2026-12-07 à 17:59 (prise coupée, alias et MAC vérifiés ;
+- **Banc au départ : laissé neutre le 2026-12-07 à 21:48:20** par Claude (prise coupée, racine TFTP
+  vide, service désinstallé, EEPROM inchangée), après le boot de 21:40. **La carte DarwinTV est
+  dans le Pi 5 depuis 21:40**, avec sur `TVOS` le trousseau de la voie 3 et la clé de panique
+  renommée dans le cache de tâches (passe de 21:38 ; `configs/pi5/SD_CARD_README.txt`) ; `BOOT`
+  n'a pas changé (son `payload.bin` est toujours le noyau jusqu'à 0062 : le noyau à couche vient
+  par TFTP). Avant cela, il avait été laissé neutre le 2026-12-07 à 17:59 (prise coupée, alias et MAC vérifiés ;
   PiKVM allumé ; service DHCP + TFTP désinstallé ; racine TFTP vide, sans `kernel8.img` ; EEPROM
   inchangée ; la carte n'a reçu aucune écriture par le pilote, qui n'en envoie pas). Depuis que le
   service a été retiré par `hil setup --uninstall`, `hil setup --check` le lit `not-found` quand le
@@ -213,8 +218,17 @@ sur la voie prise (Q65, Q66), et Q82 à Q86 sur le pilote. Les CPU secondaires (
 lente.
 
 **4. L'écran dessiné par le processeur (G1c) — en cours depuis la troisième session (2026-12-07,
-08:30).** *Où en est la quatrième session (2026-12-07, 19:56) : deux sessions de six sont passées,
-la porte n'est pas franchie. Ce qui marche :*
+08:30).** *Où en est la quatrième session (2026-12-07, 21:50 ; reprise par Claude à 21:05) : deux
+sessions de six sont passées, la porte n'est pas franchie. Ce qui marche :*
+- **sur le Pi 5, depuis la racine de la carte, toutes les tâches de démarrage passent et `backboardd`
+  présente sur HDMI** (21:46, `logs/uart_20261207-214048.log` : `System Keybag loaded` à +76,08 s,
+  `Early boot complete` à +89,35 s, première image de `backboardd` à +324,57 s ; aucune panique en
+  422 s). L'image est noire, comme sous QEMU, tant que la migration tourne. Ce qui l'a permis :
+  la couche d'écriture en RAM (patches 0063 et 0064, `dtv_cow=1 dtv_root_rw=1` : rien n'est écrit
+  sur la carte), le trousseau de la voie 3 et la clé de panique renommée dans le cache de tâches
+  sur `TVOS` (passe de 21:38), et `launchd_unsecure_cache=1` (sans lui `launchd_cache_loader`
+  réclame un service AMFI d'Apple que notre noyau n'a pas : `docs/facts.md`, "The root of the card
+  writable in memory") ;
 - **le pilote de la carte lit la racine complète sur le Pi 5** (13:46, `logs/uart_20261207-134637.log` :
   `hello` à +53,02 s ; 4,01 Mio/s ; cinq boots de lecture sans erreur, puis un bloc refusé en CRC
   à 25 MHz où le pilote est revenu seul à 12,5 MHz, Q86 ; pareil aux boots du soir, sans conséquence) ;
@@ -231,36 +245,29 @@ la porte n'est pas franchie. Ce qui marche :*
   sont redevenus ceux du volume d'Apple sur la carte (Q89).
 
 *Ce qui bloque :*
-- **le mur, sur la carte : la tâche de démarrage `keybag` (Q94).** `keybagd --init` veut
-  `/private/var/keybags/systembag.kb` ; sans ce fichier il demande un redémarrage en mode
-  récupération et le noyau panique (`Halt/Restart Timed Out`). **Ta décision du 2026-12-07 : la
-  voie 3**, le trousseau fabriqué comme ios-sweet (MIT) le fait : une propriété de notre arbre,
-  `/defaults/no-effaceable-storage` (**faite** : `tools.payload pack --no-effaceable-storage`), et
-  sur la racine un fichier `systembag.kb`, lu alors comme un plist simple. **Rien n'est sur la
-  carte** : le fichier y va après la répétition sous QEMU, et **il faudra une passe de la carte au
-  lecteur**. Les deux autres voies (rester en environnement de restauration par `rd=md0` ; un
-  programme de nous en place de `keybagd`) restent écrites dans Q94 ;
-- **ce qui vient après `keybag`**, lu chez ios-sweet : `tzinit`, `prng_seedctl`, puis
-  `launchd_cache_loader`, qui s'arrête sur `Unable to find AMFI` : autant de murs possibles, qu'une
-  répétition sous QEMU dit avant le banc ;
-- **la racine de la carte est en lecture seule** : une couche d'écriture en RAM est en répétition
-  (patches 0063 et 0064, à venir dans le dépôt), pour que tvOS écrive sa racine sans écrire la
-  carte ;
-- **sous QEMU, l'image est noire : la migration de tvOS (mur 2).** Tu as choisi de suivre la
-  chaîne sans écrire `LastSystemVersion`. Ses maillons : le magasin de clés est porté (0062) ;
-  `tccd` mourait à cause des droits de `/private/var/tmp`, rendus (Q89) ; restent `accountsd`
-  (Q88) et le migrateur du trousseau (Q87), en lecture. L'identifiant de machine reste une valeur
-  à nous, ta décision aussi.
+- **un seul mur avant une image d'Apple : la migration de données de tvOS (Q76).** Sous QEMU sur
+  la route de la carte (`logs/qemu_20261207-s4c-i-cache-renamed.log`, 15 min sans panique) comme
+  sur le Pi 5, `backboardd` présente une image noire pendant que `PineBoard` attend la fin de la
+  migration. Ses maillons, dans l'ordre où ils se lisent : `accountsd` meurt sur un abort (103 fois
+  en 15 min, Q88) ; le migrateur du trousseau répond NON (Q87) ; `mobileactivationd` (SIGTRAP),
+  `installcoordinationd` (`Failed to create data directory … Code=45`) et `cloudd` meurent en
+  boucle (Q91). Ta décision tient : la chaîne se suit maillon par maillon, sans écrire
+  `LastSystemVersion` ni aucun état de tvOS ; **rien d'activation ne s'écrit sans ton accord (Q40)** ;
+- `watchdogd` meurt en boucle faute d'`IOWatchdog` (Q62) : sans conséquence depuis que la clé est
+  renommée dans le cache, mais il occupe la console ; `wdt_test=no_user_checkin` ne l'arrête pas ;
+- sur le Pi 5, quelle pièce passe `keybag` (le fichier ou la propriété de l'arbre) n'est pas
+  séparé : les deux y étaient (Q94, répondue) ;
+- `mediaserverd` meurt en boucle sur le Pi 5 (signal 11, Q61), comme sous QEMU.
 
 *Ce qui n'est plus un mur :* la taille de `BOOT` (ancien mur 3) : la fenêtre du ramdisk du
 firmware est de 653 Mio, aucune racine d'interface ne vient par le ramdisk, quelle que soit la
 carte ; la racine vient par la carte (Q66, clos). Et `mount -P 1` (ancien mur 1) est répondu.
 
-La suite, dans l'ordre : la répétition sous QEMU de la voie 3 ; **une passe de la carte au
-lecteur** (le fichier `systembag.kb` sur `TVOS`, avec son répertoire :
-`scripts/tvosroot-keybag.sh`) ; le boot du banc par TFTP
-avec la propriété ; la couche d'écriture, puis le noyau qui va avec sur le banc ; sous QEMU, la fin
-de la migration (Q87, Q88) puis `PineBoard` jusqu'à une image visible ; M4 quand le banc attend.
+La suite, dans l'ordre : sous QEMU sur la route de la carte (`notes-t3/s4/claude/` à côté de
+l'IPSW : `root-cache.img`, `payload-s4c-g.bin`, `qemu-display-prop.sh`), lire la mort de
+`accountsd` (Q88) et la réponse du migrateur du trousseau (Q87), un maillon à la fois, jusqu'à la
+fin de la migration ; puis `PineBoard` jusqu'à une image visible ; puis le même boot sur le banc
+par TFTP (`notes-t3/s4/claude/netboot-s4c-cow`, la carte est prête). M4 quand le banc attend.
 Sont faits : `IOSurface` et
 `IOMobileFramebuffer` en rendu logiciel (ios-sweet 0046, MIT), l'échelle de l'écran dans l'ADT
 (`/chosen/display-scale`, Q74), la recopie dans le framebuffer du chargeur (il est vivant sur HDMI,

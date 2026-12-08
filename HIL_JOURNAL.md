@@ -1776,6 +1776,160 @@ twice in six boots, both with the patches of the display (Q86). The bench was le
 
 The session ended there, at about 18:05: one of the six of gate G1c, and the gate is not passed.
 
+### 2026-12-07, 18:22 to … — the fourth session of task 3: the root of the interface by the card
+
+**The start (18:22).** Gate G1c is not passed, one of its six sessions spent. The author answered
+the questions of the third session: the migration of tvOS is followed link by link and no state of
+tvOS is written; the boot tasks of `launchd` on a root of the card are answered by a file of ours
+on that root, the way of the OnePlus port; and the pass of the card is left to the main session,
+he having put the DarwinTV card in the reader of the Mac. The tree was clean at `e2ed39b`.
+
+*Wall 3 of the prompt was wrong (at the start of the session).* The report of the third session said the root of
+the interface could not come by the ramdisk because `BOOT` is 1 GiB, and proposed a repartition.
+The limit is elsewhere: a ramdisk loaded at `ramfsaddr=0x06000000` must end under the device tree
+of the firmware, at `0x2efec200`, which leaves 653 MiB, and `0x40000000` is refused
+(`docs/facts.md`, "The root of the interface by the card"). The root of the interface is 1,935 MiB,
+2.5 GiB in a payload: it can never come by the ramdisk, whatever the card. Q66 is closed without a
+boot and nothing is repartitioned; the root comes by the card, read by its driver, and a layer
+that keeps the writes in RAM is to make it writable (a sub-agent, in a second checkout).
+
+*tvOS has no shell (18:37).* `ls /Volumes/TVOS/bin` on the card in the reader: `df` and `ps`
+alone; no `sh` anywhere. The two scripts of the OnePlus port cannot run. A static program of ours
+answers instead, in the idiom of `tools/init`: `tools/init/shim_mount.c` (`make -C tools/init
+shim`), installed as `/sbin/mount` by `scripts/tvosroot-mount-shim.sh`, Apple's `mount` renamed
+`mount.real`. It answers 0 to `-P` alone and prints its arguments; every other call goes to
+`/sbin/mount.real`. A second program for `fsck` was built, then dropped: under QEMU Apple's `fsck`
+passes by itself (`fsck: not booting main or diagnostic OS. Skipping fsck on OS container`).
+
+*The rehearsal under QEMU (a sub-agent, 18:40 to 19:23; `logs/qemu_20261207-s4q-*.log`).* On the
+image of the display taken as a disk (`rd=disk0 dtvdisk=ramdisk`): without `dtvdisk=ramdisk` the
+mock host serves nothing (a0); with the image unmodified, `/sbin/mount -P 1` exits 66 and the
+kernel panics, as on the board (b); with the program signed by the linker, `launchd` stops the
+machine 55 ms after `hello`: `userspace panic: code signing identity mismatch for a boot-task
+(fsck, /sbin/fsck) observed=dtv-shim-fsck expected=com.apple.fsck` (a2). `launchd` reads the
+identifier of the signature of each boot task and compares it to `com.apple.<name>`: the build
+now signs the program ad hoc as `com.apple.mount` (`codesign -f -s - -i`). With it, the boot goes
+through ten boot tasks to `keybag` (a3b): `mount-phase-1` and `mount-phase-2` answered, `fips: all
+tests PASSED`, then `keybagd --init`: `MKB_INIT: Can't load the keybag. tears in rain... Time to
+die`, `FATAL KEYBAG ERROR: kb_load`, `REBOOTING INTO RECOVERY MODE.` and the panic `Halt/Restart
+Timed Out`. One boot under QEMU of five (a3) died earlier, a kernel data abort in `IODTGetCellCounts+0x28`
+on a NULL parent (Q95).
+
+*The modes of the root (a sub-agent, Q89, its report at 19:24).* Two copies lose bits of the modes of
+the system volume of the IPSW: a root copied with `cp -R` loses the write bits of the group and of
+the others, and `ditto` run by a plain user drops the set-user-ID, the set-group-ID and the
+sticky bit. The builder of the display, `scripts/mktvosroot-display.sh`, now ends with a pass of
+`tools/tvosroot/tvosroot_display.py`: `tvos-root-display-d3.img` differs from Apple's volume on 0
+of 102,769 shared entries. The card had lost them too: `tccd` died for that under QEMU.
+
+*The card (19:25 to 19:31).* With the card in the reader: `kernel8.img` is the loader
+`pi5-s4-0x80000` (39,092 bytes), `payload.bin` the kernel through 0062 without a root (37,137,152
+bytes, `rd=disk0s2 allow_static_exec dtvfb_pattern=1 dtvcrash=1`), the payload of G1b kept in
+`payloads/`; on `TVOS`, `/sbin/mount` is the program of DarwinTV and Apple's is `mount.real`, and
+5,999 entries took again the mode of the system volume (`/private/var/tmp` in `1777`), 0 of
+203,718 differing after. Ejected at 19:31. Commits `796d68b` at 19:04 (the program), `b809f37`
+at 19:35 (the modes, the card), `configs/pi5/SD_CARD_README.txt` rewritten.
+
+*On the board (19:38 to 19:39).* The author put the card back in the Pi 5. One boot over TFTP
+(`netboot-s4a-mount`: the same loader and the same command line, no root in the payload, the
+service giving the kernel alone): `logs/uart_20261207-193858.log`,
+`logs/screen_20261207-193858.jpg`. `TVOS` mounted at boot +50.71 s, `hello` at +61.24 s, `(fsck)
+Doing boot task` at +61.44 s, then `(mount-phase-1)`: `dtv shim: mount -P answers 0; 2 arguments:
+-P 1` at +64.25 s, and `-P 2` at +72.77 s; `fips: all tests PASSED (200 ms)` at +75.31 s. **The
+boot task of `mount` is answered on the real Pi 5: Q70 is taken.** Then the wall: `(keybag) Doing
+boot task` at +75.51 s, the store of 0062 answering on the board, `MKB_INIT: Could not open
+/private/var/keybags/systembag.kb: No such file or directory`, `FATAL KEYBAG ERROR: kb_load`,
+`REBOOTING INTO RECOVERY MODE.`, `MACH Reboot` at +76.51 s, and at +100.36 s
+`panic(cpu 0 caller 0xfffffff00789413c): Halt/Restart Timed Out @IOPlatformExpert.cpp:902`: the
+machine does not restart. As under QEMU, line for line (Q94). HDMI: the four bands. The bench was
+left neutral at 19:42:00: plug off, service `not-found`, TFTP root empty, EEPROM untouched.
+Commit `80d7de1` at 19:43.
+
+*The decision of the author on that wall (about 19:50).* The question was put to him with three
+roads: stay in the restore environment of `launchd` (`rd=md0` first and `rd=disk0s2` last: the
+kernel roots the last `rd=`, `launchd` looks for the first; rehearsed under QEMU on a disk, c2:
+fifteen minutes without a panic, the boot tasks skipped), with my recommendation; a program of
+ours in place of `keybagd`; or a system keybag of ours on the root, as ios-sweet does, "a state
+of security written into the root: not done without your explicit go, and not recommended". He
+chose the third: « Voie 3 ».
+
+*The property of the tree and the installer of the file (19:52 to 20:01).* ios-sweet (MIT) met the
+same wall in its boot 0038w and passed the task with a property of the tree,
+`/defaults/no-effaceable-storage`, and on the root `/private/var/keybags/systembag.kb` (0600, in
+a directory 0700): `keybagd` then reads the file as a plain plist. `tools.payload pack
+--no-effaceable-storage` carries the property in the ADT built here; `scripts/tvosroot-keybag.sh`
+writes the file on a root mounted on the Mac. Commits `183f067` at 19:58 and `40b598b` at 20:01,
+`make check` green (327 tests, then the nine of the installer). Nothing of it is on the card.
+
+*Claude takes over (21:05).* The author asked Claude (Opus 5.5, in Claude Code) to take the
+session over from ZCode, with the same bench. Read at the start: the plug off (alias and MAC
+verified), the service `not-found`, the TFTP root empty: the bench as ZCode left it at 19:42.
+`make check` green (336 tests) on ZCode's last edits, uncommitted: the keybag passed under QEMU
+with the file alone. They stay uncommitted until the author asks for a commit; nothing is pushed.
+The fleet of workers stands in for the sub-agents of the prompt (AGY Neon first, Mistral Large
+when it fits, no GLM), the bench and the trees of XNU staying with the main session.
+
+*The layer in the repository (21:25).* Patches 0063 (`dtv_cow=1`: the disk of DarwinTV keeps
+what is written in memory) and 0064 (`dtv_root_rw=1` mounts that root read-write) were in the
+tree of XNU of the second checkout only: exported with `git format-patch` (identical to the copies
+in `notes-t3/s4/cow/`), applied by `scripts/apply-patches.sh`, and their host test is
+`tests/test_dtv_cow.py` (the layer built from the patches, under the sanitizers). `make check`:
+337 tests. The data abort of `qemu_20261207-s4k-a.log` was the first build of 0063 (a count of
+bytes read as a count of blocks), fixed before `s4k-b`; but `s4k-b` booted with `rd=md0`, which
+skips the boot tasks: the layer had not met them.
+
+*Boot f under QEMU (21:22; `logs/qemu_20261207-s4c-f-cow-keybag.log`).* The root of a disk with
+the keybag and the mount program (`root-keybag.img`), the kernel through 0064, `dtv_cow=1
+dtv_root_rw=1 rd=disk0`, the property in the guest tree: the payload is byte for byte the one
+ZCode had packed and not booted (`payload-s4q-e.bin`). `keybag` passes, and `tzinit`, which a
+read-only root stopped, resets its links and goes on; `finish-restore`, `sysstatuscheck` and
+`prng_seedctl` pass. Then `launchd_cache_loader`: `abort: Unable to find AMFI`, and the kernel
+panics. The program asks for the service `AppleMobileFileIntegrity`, which our kernel has not (its
+AMFI is a policy), unless the boot arguments carry `launchd_unsecure_cache=`: read in its strings,
+and the road of ios-sweet (its boot 0039u). That is a boot argument, no state written; and our
+root needs it anyway, since `nopanic.py` rewrote the job plists that the signed cache describes.
+
+*Boot g (21:26; `-s4c-g-unsecure-cache.log`).* With `launchd_unsecure_cache=1`: `Cache sent to
+launchd successfully`, `Early boot complete`, the daemons start and `backboardd` opens the display;
+then `watchdogd` dies three times for want of `IOWatchdog` (Q62) and the third death panics the
+kernel. *Boot h* (21:28, `-s4c-h-wdt-test.log`): `wdt_test=no_user_checkin` changes nothing,
+`watchdogd` looks for its service first. The cause: `launchd`, with the unsecure cache, reads the
+job cache `System/Library/xpc/launchd.plist`, where 7 jobs keep `_PanicOnCrash`; `nopanic.py`
+renamed it in the job plists alone. The card is the same (`tvos-root-full.img`, read).
+
+*Boot i (21:31; `-s4c-i-cache-renamed.log`).* The cache renamed on a copy of the image
+(`root-cache.img`): `watchdogd` dies in a loop and the kernel does not panic; `backboardd`
+presents (`dtv fb: swap`), the frame black, the data migration running: the wall of Q76, Q87 and
+Q88, met before on a RAM root, is now met on the route of the board. `tools/tvosroot/nopanic.py`
+renames the key in the job cache too (AGY Neon, reviewed: 9 tests; on a fresh copy of the image it
+renames 7 jobs of 317, does nothing the second time, and gives the cache of boot i byte for byte).
+`make check`: 342 tests.
+
+*The card (21:36 to 21:39).* The author put the card in the reader (`disk9`: `BOOT` in FAT,
+`TVOS` in HFS+, journaled, read-write). A script with every call bounded in time (the reader froze
+once at 08:32) checked that it was our card, then wrote: `scripts/tvosroot-keybag.sh` (the system
+keybag of ours, 0600 in a directory 0700; `plutil -p`: `KeyBagKeys`, `DarwinTV`), and
+`tools.tvosroot.nopanic` (0 of 313 job plists, already renamed; 7 of 317 jobs of the job cache).
+After: four entries of `TVOS` newer than the pass (`private/var`, the directory and the file of
+the keybag, the cache), and the cache is the one of boot i, byte for byte. On `BOOT`: `README.txt`
+from `configs/pi5/SD_CARD_README.txt`, the two `._` files of macOS removed; `payload.bin`
+unchanged. Ejected at 21:39.
+
+*On the board (21:40 to 21:48).* The author put the card back in the Pi 5. `hil setup`, then
+`hil-deploy` of `netboot-s4c-cow` (the loader, `config.txt` and tree of 19:38; the payload the
+kernel through 0064, `dtv_cow=1 dtv_root_rw=1 launchd_unsecure_cache=1 rd=disk0s2`, the property
+in the tree), and `hil run --timeout 420`: `logs/uart_20261207-214048.log`. `TVOS` mounted
+read-write over the layer at boot +50.98 s, `hello` at +61.35 s, `mount -P` answered, `MKB_INIT:
+System Keybag loaded` at +76.08 s, `tzinit` at +84.20 s, `Cache sent to launchd successfully` and
+`Early boot complete` at +89.35 s. **`backboardd` opens the display at +275.91 s and presents its
+first frame at +324.57 s: on the real Pi 5, a program of Apple's draws to HDMI through our
+display service, on the root of the card.** The frame is black, as under QEMU while the data
+migration runs: the HDMI snapshots show the four bands at +150 s and +250 s of the capture, black
+at +350 s and at the end. No panic in 422 s. The layer held 100,830 KiB at +410.91 s, 0 writes
+refused; the card received no write. Gate G1c is not passed: the frame is not Apple's interface.
+The bench was left neutral at 21:48:20 (plug off, TFTP root empty, service `not-found`, EEPROM
+untouched).
+
 ## Dead ends (do not retry)
 
 | Idea | Why not |
