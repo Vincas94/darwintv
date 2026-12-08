@@ -8,7 +8,9 @@
  *
  * With `make testpayload VARIANT=probe` the build adds a read-only probe of
  * the GIC and, on the Pi 5, of the other blocks the firmware leaves behind
- * (probe.c); it runs after the checks, before the last line.
+ * (probe.c); with `VARIANT=gpu` or `VARIANT=gpu-power` on the Pi 5 it adds the
+ * V3D 7.1 GPU probe (gpuprobe.c). Each runs after the checks, before the last
+ * line.
  */
 
 #include "adt.h"
@@ -17,6 +19,9 @@
 #include "pl011.h"
 #ifdef PROBE
 #include "probe.h"
+#endif
+#ifdef PROBE_GPU
+#include "gpuprobe.h"
 #endif
 
 #include <stdint.h>
@@ -141,6 +146,10 @@ void stub_main(const struct entry_state *state)
 #ifdef PROBE
 	/* Read-only: the state in which the firmware left the next drivers' blocks. */
 	probe_run();
+#endif
+#ifdef PROBE_GPU
+	/* GPU (V3D 7.1) power, mailbox clock and identification probe (Q56). */
+	gpuprobe_run();
 #endif
 
 	pl011_puts(PL011_BASE, "payload done\n");

@@ -10,7 +10,14 @@ set -euo pipefail
 #
 # The argument `probe` (make testpayload VARIANT=probe) adds the read-only
 # probe of bootloader/test/probe.c to the stub and writes
-# build/test-payload-<board>-probe.bin. Without it nothing changes.
+# build/test-payload-<board>-probe.bin.
+#
+# For BOARD=pi5 only, `gpu` (make testpayload BOARD=pi5 VARIANT=gpu) adds the
+# read-only GPU probe of bootloader/test/gpuprobe.c (-DPROBE_GPU ->
+# build/test-payload-pi5-gpu.bin), and `gpu-power` adds the same probe with the
+# power/clock/SMS bring-up sequence (-DPROBE_GPU -DPROBE_GPU_POWER ->
+# build/test-payload-pi5-gpu-power.bin). Both are refused for qemu-virt-dtb.
+# Without a variant nothing changes.
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 CROSS_COMPILE="${CROSS_COMPILE:-aarch64-linux-gnu-}"
@@ -25,8 +32,16 @@ probe)
 	SUFFIX="-probe"
 	PROBE_FLAGS=(-DPROBE)
 	;;
+gpu)
+	SUFFIX="-gpu"
+	PROBE_FLAGS=(-DPROBE_GPU)
+	;;
+gpu-power)
+	SUFFIX="-gpu-power"
+	PROBE_FLAGS=(-DPROBE_GPU -DPROBE_GPU_POWER)
+	;;
 *)
-	echo "error: unknown VARIANT '$VARIANT' (probe, or nothing)" >&2
+	echo "error: unknown VARIANT '$VARIANT' (probe, gpu, gpu-power, or nothing)" >&2
 	exit 1
 	;;
 esac
@@ -56,6 +71,12 @@ pi5)
 	exit 1
 	;;
 esac
+if [ "$VARIANT" = "gpu" ] || [ "$VARIANT" = "gpu-power" ]; then
+	if [ "$BOARD" != "pi5" ]; then
+		echo "error: VARIANT '$VARIANT' is only supported for BOARD=pi5 (QEMU virt has no V3D)" >&2
+		exit 1
+	fi
+fi
 OUT="$ROOT/build/testpayload/$BOARD$SUFFIX"
 PAYLOAD="$ROOT/build/test-payload-$BOARD$SUFFIX.bin"
 
@@ -74,6 +95,9 @@ mkdir -p "$OUT"
 if [ "$VARIANT" = "probe" ]; then
 	"${CROSS_COMPILE}gcc" "${CFLAGS[@]}" -c "$ROOT/bootloader/test/probe.c" -o "$OUT/probe.o"
 	OBJS+=("$OUT/probe.o")
+elif [ "$VARIANT" = "gpu" ] || [ "$VARIANT" = "gpu-power" ]; then
+	"${CROSS_COMPILE}gcc" "${CFLAGS[@]}" -c "$ROOT/bootloader/test/gpuprobe.c" -o "$OUT/gpuprobe.o"
+	OBJS+=("$OUT/gpuprobe.o")
 fi
 "${CROSS_COMPILE}gcc" -T "$ROOT/bootloader/test/linker.ld" -nostdlib -nostartfiles \
 	-Wl,--build-id=none -Wl,--defsym=VIRT_BASE="$VIRT_BASE" "${OBJS[@]}" -o "$OUT/stub.elf"
