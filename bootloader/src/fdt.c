@@ -1234,6 +1234,28 @@ static int scan_record(struct fdt_scan *s, const uint8_t *statement, const uint8
 		}
 	}
 	if (p == limit) {
+		/*
+		 * No record follows. When the line ends at a byte 0 that the log
+		 * holds, within the bytes a statement may take, that byte ends the
+		 * text: the statement was the last record the bootloader wrote
+		 * (the board, 2026-12-08, logs/uart_20261208-022611.log). It is read
+		 * there, and the address must then be a multiple of 4 KiB, which a
+		 * digit run on from the bytes after it would not keep unless it is
+		 * a 0 (and the address 16 times too high is refused where the
+		 * framebuffer is placed). A line that ends at the end of the log,
+		 * at a newline, or past those bytes is still refused.
+		 */
+		if (s->end <= s->p + FDT_FB_STATEMENT_MAX && s->end < log_end && *s->end == 0u) {
+			struct fdt_scan rest = *s;
+
+			if (scan_statement(&rest, fb) > 0 && (fb->base & 0xFFFu) == 0u) {
+				*s = rest;
+				*next = s->end;
+				return 1;
+			}
+			fb->base = 0;
+			fb->width = fb->height = fb->stride = fb->depth = 0;
+		}
 		fb->refusal = "no record of the log follows the statement";
 		*next = limit; /* what was searched is left for the report */
 		return -1;

@@ -2196,9 +2196,10 @@ def test_the_first_statement_of_the_log_is_the_one_read(driver: Driver) -> None:
 
 def test_a_statement_needs_the_record_that_follows(driver: Driver) -> None:
     """The text of a record ends where the next record's header begins. With
-    no record after the statement, one cut short, one whose time goes back or
-    one whose flags are out of shape, nothing tells where the address ends:
-    refused, and the refusal shows the bytes that followed."""
+    no record after the statement and the end of the log after it, one cut
+    short, one whose flags are out of shape, or no byte 0 within the bytes a
+    statement may take, nothing tells where the address ends: refused, and the
+    refusal shows the bytes that followed."""
     stated = "FB0 " + NETWORK_STATEMENT
     statement = log_record(0x00F71F7D, stated.encode())
     later = log_record(0x016FB587, b"after it", 0x00480000)
@@ -2208,7 +2209,6 @@ def test_a_statement_needs_the_record_that_follows(driver: Driver) -> None:
     cases = [
         (bootloader_log(statement), stated),
         (bootloader_log(statement, later[:4]), stated + time),
-        (bootloader_log(statement, log_record(0x00F00000, b"after it", 0x00480000)), stated),
         (
             bootloader_log(statement, log_record(0x016FB587, b"after it", 0x00450100)),
             stated + time,  # the byte 0 of its flags ends the line
@@ -2220,6 +2220,30 @@ def test_a_statement_needs_the_record_that_follows(driver: Driver) -> None:
         got, line = framebuffer_of_log(driver, log)
         assert got == -1, line
         assert_refused(line, unreadable, shown)
+
+
+def test_a_last_statement_ends_at_the_byte_0_after_it(driver: Driver) -> None:
+    """When the statement is the last record the bootloader wrote (the board,
+    2026-12-08, logs/uart_20261208-022611.log), no header follows it, but a
+    byte 0 of the log ends its line: the statement is read to there, and its
+    address must be a multiple of 4 KiB."""
+    stated = "FB0 " + NETWORK_STATEMENT
+    statement = log_record(0x00F71F7D, stated.encode())
+    accepted = [
+        bootloader_log(statement, bytes(64)),  # the log not written past it
+        # A header of an earlier boot, whose time goes back and opens with 0.
+        bootloader_log(statement, log_record(0x00F00000, b"after it", 0x00480000)),
+    ]
+    for log in accepted:
+        assert framebuffer_of_log(driver, log) == (1, NETWORK_FB_LINE)
+    # A digit run on from the bytes after the address: off the 4 KiB, refused.
+    got, line = framebuffer_of_log(driver, bootloader_log(statement, b"8" + bytes(8)))
+    assert got == -1, line
+    assert_refused(line, "no record of the log follows the statement", stated + "8")
+    # Words after the address before the byte 0: refused.
+    got, line = framebuffer_of_log(driver, bootloader_log(statement, b" on HDMI1" + bytes(8)))
+    assert got == -1, line
+    assert_refused(line, "no record of the log follows the statement", stated + " on HDMI1")
 
 
 def test_only_a_record_that_starts_with_it_states_a_framebuffer(driver: Driver) -> None:
