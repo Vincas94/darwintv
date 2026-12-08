@@ -350,10 +350,10 @@ def test_tree_carries_an_empty_product_node(build: Callable[[], bytes]) -> None:
 def test_tree_names_no_effaceable_storage_only_when_asked() -> None:
     """/defaults/no-effaceable-storage: only when a boot asks for it.
 
-    With it, keybagd reads the system keybag of the root as a plain plist; without it, the
-    boot task `keybag` of launchd ends with "Can't load the keybag" (docs/facts.md, "The wall
-    after `mount`"). The property is Apple's; the author decided on 2026-12-07 to carry it
-    (docs/open-questions.md, Q94).
+    ios-sweet carries it with its system keybag of the root. The property is Apple's; the
+    author decided on 2026-12-07 to carry it (docs/open-questions.md, Q94). Under QEMU the
+    file alone passed the boot task `keybag` (docs/facts.md, "The root of the interface by
+    the card").
     """
     assert read_prop(pi5_adt(), "/defaults", "no-effaceable-storage") is None
 

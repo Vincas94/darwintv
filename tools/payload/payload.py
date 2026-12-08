@@ -280,8 +280,8 @@ def build_payload(
     is the bank of ``phys_base``, as before.
 
     ``no_effaceable_storage`` asks the ADT built here for
-    ``/defaults/no-effaceable-storage``: keybagd then reads the system keybag
-    of the root as a plain plist. Without it, the tree is as before.
+    ``/defaults/no-effaceable-storage``, the property ios-sweet carries with a
+    system keybag of ours on the root. Without it, the tree is as before.
     """
     macho = parse_macho(kernel)
     if virt_base is None:
@@ -484,7 +484,7 @@ def info_text(data: bytes) -> str:
     ]
     lines.append(reserved_ranges_text(adt))
     if has_no_effaceable_storage(adt):
-        lines.append("defaults:   no-effaceable-storage (keybagd reads a plain system keybag)")
+        lines.append("defaults:   no-effaceable-storage (ios-sweet: a plain system keybag)")
     header_va = macho_header_vmaddr(data, segments)
     if header_va is not None:
         below = sum(seg.vmaddr < header_va for seg in segments)
@@ -559,8 +559,8 @@ def main(argv: list[str] | None = None) -> int:
         "--no-effaceable-storage",
         action="store_true",
         help=(
-            "carry /defaults/no-effaceable-storage in the ADT: keybagd reads the system "
-            "keybag of the root as a plain plist"
+            "carry /defaults/no-effaceable-storage in the ADT, as ios-sweet does with a system "
+            "keybag of ours on the root"
         ),
     )
 

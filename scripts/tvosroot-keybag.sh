@@ -5,10 +5,11 @@
 #
 # On a root that is a block device, launchd runs `/usr/libexec/keybagd --init` as a boot task.
 # keybagd opens /private/var/keybags/systembag.kb; without the file it asks a reboot into
-# recovery and the kernel panics (docs/facts.md, "The wall of `keybag` on the board").  When the
-# device tree carries /defaults/no-effaceable-storage (`tools.payload pack --no-effaceable-storage`),
-# keybagd reads that file as a plain plist, not as a file encrypted with the key of an effaceable
-# storage.  This writes it:
+# recovery and the kernel panics (docs/facts.md, "The wall of `keybag` on the board").  Under
+# QEMU the file alone passes that boot task, the tree of the guest holding no /defaults
+# (docs/facts.md, "The root of the interface by the card"); ios-sweet carries also the property
+# /defaults/no-effaceable-storage of the tree (`tools.payload pack --no-effaceable-storage`),
+# which the boot of the board will tell apart.  This writes the file:
 #
 #   private/var/keybags/systembag.kb   an XML plist: one key, `KeyBagKeys`, a data of ours
 #

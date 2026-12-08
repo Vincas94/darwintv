@@ -109,14 +109,17 @@ DISPLAY_WIDTH = 1920
 DISPLAY_HEIGHT = 1080
 
 # /defaults/no-effaceable-storage: the device has no effaceable storage, where the boot
-# loader of a device of Apple's keeps the key that wraps the system keybag.  keybagd then
-# reads /private/var/keybags/systembag.kb as a plain plist instead of decrypting it, and
-# without the property it ends the boot task `keybag` with "Can't load the keybag"
-# (logs/qemu_20261207-s4q-a3b-disk-shimids.log, on the root of a disk: docs/facts.md, "The
-# wall after `mount`").  The property is Apple's, for its devices without effaceable storage;
-# the way of reading it is ios-sweet's (NOTES.md, boot 0038w, MIT).  The author decided on
-# 2026-12-07 to carry it, with a system keybag of ours on the root (docs/open-questions.md,
-# Q94): so the tree carries the node only when asked.
+# loader of a device of Apple's keeps the key that wraps the system keybag.  ios-sweet reads
+# the boot task `keybag` as needing that property for keybagd to take
+# /private/var/keybags/systembag.kb as a plain plist (NOTES.md, boot 0038w, MIT).  What was
+# seen here is less: on a root of a disk that holds the file, the boot task passes under
+# QEMU with the FILE ALONE, the tree of the guest holding no /defaults
+# (logs/qemu_20261207-s4q-d-disk-keybag.log, lines 176-187); without the file it fails
+# (logs/qemu_20261207-s4q-a3b-disk-shimids.log: docs/facts.md, "The root of the interface
+# by the card").  The property is Apple's, for its devices without effaceable storage; the
+# author decided on 2026-12-07 to carry it with a system keybag of ours on the root
+# (docs/open-questions.md, Q94): so the tree carries the node only when asked, and the boot
+# of the board will say whether it changes anything.
 NO_EFFACEABLE_STORAGE = 1
 
 
@@ -378,8 +381,7 @@ def reserved_ranges_text(adt: bytes) -> str:
 
 
 def has_no_effaceable_storage(adt: bytes) -> bool:
-    """Whether the tree carries ``/defaults/no-effaceable-storage``: keybagd then
-    reads the system keybag of the root as a plain plist (NO_EFFACEABLE_STORAGE)."""
+    """Whether the tree carries ``/defaults/no-effaceable-storage`` (NO_EFFACEABLE_STORAGE)."""
     return read_prop(adt, "/defaults", "no-effaceable-storage") is not None
 
 
@@ -401,8 +403,8 @@ def build_adt(
     ``reserved_ranges`` adds ``/chosen/reserved-ranges``, empty: the bootloader
     fills it (see RESERVED_RANGES_MAX). The tree is as before without it.
 
-    ``no_effaceable_storage`` adds ``/defaults/no-effaceable-storage``: keybagd
-    then reads the system keybag as a plain plist (NO_EFFACEABLE_STORAGE). The
+    ``no_effaceable_storage`` adds ``/defaults/no-effaceable-storage``, the property
+    ios-sweet carries with a system keybag of ours on the root (NO_EFFACEABLE_STORAGE). The
     tree is as before without it.
 
     ``/chosen`` carries the properties of ``CHOSEN_OF_APPLE_KEXTS``, for both boards,
