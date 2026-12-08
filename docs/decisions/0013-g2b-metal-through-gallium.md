@@ -1,8 +1,9 @@
 # ADR 0013 — Gate G2b: a Metal device of ours through Gallium, on HakiOS's first generation
 
-- **Status:** proposed
+- **Status:** accepted (2026-12-08, 07:20: the author's "Enchaîne" to step 2, with this record
+  named as accepted by it)
 - **Date:** 2026-12-08
-- **Deciders:** Anthony (to accept or change); written by the agent that took gate 2
+- **Deciders:** Anthony; written by the agent that took gate 2
 
 ## Context
 

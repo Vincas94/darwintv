@@ -2183,6 +2183,77 @@ nothing yet: step 2 is a triangle through the front end of AIR and `softpipe`.
 overrides it). `qemu-display-hvf.sh` of the notes cannot run this machine: "HVF does not
 support GICv2 emulation"; the runner of TCG (`qemuroute/qemu-display-prop.sh`) does.
 
+### 2026-12-08, 06:50 to 08:05 — the black frame of `Setup` (G1c), under QEMU: CoreAnimation draws, the scaler is missing
+
+The session started by the one of G2b, under QEMU only; the study is
+`docs/research/2026-12-08-setup-black-frame.md`. The kernel was built from a worktree of the clone
+(`../darwintv-xnu-setup`, branch `setup-frame` from `a37007f`), never from `third_party/xnu`;
+nothing is committed.
+
+*Where `Setup` waits under QEMU.* The sampler of boot `s4c-z` had the main thread of `Setup` in
+every sample, but its line, longer than the others, is joined to the next on the serial line and
+`tools.dyldcache place` drops it. Placed by hand: ten times out of ten `recvfrom` under
+`lockdown_enable_wireless_pairing`, from the launch of the scene; on the board it was in its run
+loop.
+
+*What `backboardd` draws (boot `sf-a`, `logs/qemu_20261208-sf-a-stats.log`).* Diagnostics of the
+display, off by default: `dtvsurf_stats=N` counts the words of a surface at an unlock for writing,
+`dtvfb_stats=N` those of the surface a present copies, and the swaps begun, ended and cancelled are
+counted. Surfaces 2 and 4 of `backboardd` hold a whole frame at every unlock (`2073600 nonzero,
+2073600 with alpha, or 0xffffffff and 0xff000000`); surface 3, the one the swaps name, `0 nonzero`
+at every present; `swaps begun 14000, ended 12, cancelled 13987`. The copy of the display is right:
+it copies a surface nobody wrote.
+
+*The frame (boot `sf-b`).* With `dtvfb_rendered=1` the display copies the surface `backboardd`
+last wrote: the framebuffer shows the Apple logo and the progress bar of the data migration, the bar
+moving. CoreAnimation renders with the processor.
+
+*Why it never reaches the display.* Read in the QuartzCore of tvOS 16.6 (the dylibs taken out of
+the dyld cache by Xcode's `dsc_extractor`, beside the IPSW): `IOMFBDisplay::finish_update` renders
+into a surface and moves it into the page with `copy_surface` → `copy_iosurface` →
+`IOSurfaceAcceleratorTransformSurface`; the accelerator is `IOServiceMatching("AppleM2ScalerCSCDriver")`;
+without it the move fails, there is no copy by the processor on that path, and the swap is not ended.
+
+*The fix (boot `sf-c`, `logs/qemu_20261208-sf-c-scaler.log`).* AGY Neon wrote, from a brief that
+carried the ABI read in `IOSurfaceAccelerator.framework`, a scaler of ours: `DtvScaler.cpp`
+registers `AppleM2ScalerCSCDriver` on `IOResources` and copies by the processor
+(`dtv_scaler_copy.c`, tested on the host: `dtvtest/scaler/run.sh`, 70 checks); read, built and
+booted by Claude. `dtv scaler: backboardd opened the scaler`, `transform 1: src 2 (1920x1080) …
+-> dst 3 (1920x1080) … cb=yes -> 0x0`, the pages 3 and 5 in turn, each present holding the frame,
+`swaps begun 15000, ended 14999, cancelled 0`, no panic in 1,261 s. **The framebuffer of QEMU shows
+the boot screen of tvOS through the display path of the kernel**: the logo and the bar for six
+minutes, then, at the launch of `Setup`, the logo alone to the end.
+
+*Where it stops.* The main thread of `Setup` is still in `lockdown_enable_wireless_pairing` (nine
+samples of nine), so its first scene is never drawn: under QEMU the screen of the first setup is
+behind `lockdownd` and FairPlay, outside this work. Read on the way: the request of `lockdownd`
+recorded as "id 0x1513" has `msgh_bits` 0x1513; its `msgh_id` is 1203.
+
+*Left:* the boot of the board with the scaler (the bench is G2b's; `Setup` idles there), and the
+author's decision on the two patches (the scaler, the diagnostics). The diffs are beside the IPSW,
+`notes-t3/s4/setup/scaler.diff` and `display-diagnostics.diff`.
+
+*Step 2: a triangle through the Metal of tvOS (07:30 to 08:35).* Two tasks of AGY Neon, from briefs
+of Claude, in parallel: `libdtv-air` (`tools/gpu/air/`, HakiOS's front end from AIR to NIR and its
+`air_metal.c`, MIT, on our Mesa with patches 0004 to 0006: two changes for Mesa 27, the screen of
+`v3d` through `dtvdrm` in place of freedreno's, `softpipe` with `dtvmetal_software=1`); built for
+the Mac too, where HakiOS's `air_metal_test` passes all it can run on `softpipe` (surfaces,
+argument buffers, blending, pixel formats, depth and stencil, indexed draws, compute: 0 failures).
+And the whole Metal device (`tools/gpu/metal/DtvMetalDevice.m`, HakiOS's `metal_driver.m` and
+`drawable.m`, APSL-2.0, 11,166 lines), its memory from the library only, with `dtv-metal-triangle`
+and a shader compiled for tvOS 16 (`triangle.metal`). Under QEMU, `root-lang.img` cloned with the
+library, the bundle, the shader and the program:
+
+| Log | Arguments | What happened |
+|---|---|---|
+| `qemu_20261208-g2b-d-triangle.log` | `dtvmetal=1 dtvmetal_software=1` | While the program had named the bundle, `backboardd` and `mediaserverd` took the device too (no `dtvmetal_procs=`: every program). `backboardd` aborts with "Metal failed to build render pipeline", 164 times; the program, starved on the one emulated CPU, prints nothing more |
+| `-g2b-e-triangle-procs.log` | `+ dtvmetal_procs=dtv-metal-triangle` | No death of `backboardd`. The device on `softpipe`, the pipeline compiled in 4.7 s, the command buffer committed, the bundle unnamed; the program's lines after the device was made are lost (its stdout on the console, busy) |
+| `-g2b-f-triangle.log` | the same, the program writing its lines whole to the console | **`dtv-metal-triangle: device class=DtvMetalDevice name="softpipe"`, `center(32,32) BGRA=(0,128,255,255) expected=(0,128,255,255)`, the four corners black, `ok`** |
+
+**Step 2 of ADR 0013 is passed under QEMU:** a program draws a triangle through the Metal of tvOS
+16.6, our device, the front end of AIR and `softpipe`. The author accepted ADR 0013 with "Enchaîne"
+(07:20). Step 3 starts from the first log: QuartzCore's own pipelines do not build on this device yet.
+
 ## Dead ends (do not retry)
 
 | Idea | Why not |

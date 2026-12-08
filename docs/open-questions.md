@@ -125,6 +125,22 @@ Road B keeps its reserve questions above; two readings of 2026-12-06 sharpen the
 the cache has a path of its own for `rd=mdX` ("boot from ramdisk"), so Road B may not need a block
 driver under QEMU (`docs/facts.md`, the rows of the two readings).
 
+## P2 — the frame of tvOS and the scaler (2026-12-08, G1c, under QEMU)
+
+From the study `docs/research/2026-12-08-setup-black-frame.md`. **Q77 ("Why is the frame black?")
+is answered there, under QEMU:** CoreAnimation draws every frame with the processor, and QuartzCore
+moves it to the page of the display through the scaler `AppleM2ScalerCSCDriver`, which our kernel
+did not have; with a scaler of ours the boot screen of tvOS is on the framebuffer of QEMU
+(`docs/facts.md`, "The frame of tvOS under QEMU"). The numbers below follow Q95; another session
+may number at the same time.
+
+| ID | Question | Why it matters | How to answer |
+|---|---|---|---|
+| Q96 | Does `Setup` draw its first screen on the board once its frames reach HDMI? | On the board `Setup` idles in its run loop (2026-12-08, 01:38), where under QEMU its main thread waits on `lockdownd`; the black of the board has the cause measured under QEMU, the kernel being the same. If it draws, G1c is passed on the board | A boot of the board (the bench of G2b, the author decides) with the kernel through 0068 and the scaler, the card with its owners, `dtvfb_hold` off: the lines `dtv scaler: backboardd opened the scaler` and `transform …`, the swaps on surfaces 3 and 5, and the capture of HDMI |
+| Q97 | Why does `Setup` wait in `lockdown_enable_wireless_pairing` under QEMU and not on the board? | It decides whether QEMU can show the screen of the first setup at all. The wait itself is on `lockdownd` and FairPlay, outside this work (Q40); what differs before the call is not | The samples of `Setup` on the board read again with the offsets of QEMU; the path of `Setup` (`+0x4c40c`, from `TVServices`) to the call, read without touching `lockdownd` |
+| Q98 | What makes the IOMFB display of tvOS render into a surface of its own and move it, where iOS 16.7 renders into the page? | The scaler copies 8 MiB a frame by the processor; on the board that is time taken from everything else. `framebuffer_needs_intermediate()` answers false for equal sizes, so the reason is elsewhere (a property of the display our service gives or lacks, the detached layers, the HDR path) | `IOMFBDisplay::finish_update` and the creation of its surfaces (`allocate_surface`, the 10 and 11 keys of the surfaces, logged as a dictionary by the IOSurface of the kernel) |
+| Q99 | Are the rectangles of a transform read right? | The scaler of ours takes the source rectangle in 16.16 at 0x28 and the destination at 0x58 of the request; QuartzCore sent zeros (whole surfaces) in every transform of boot `sf-c`, so a non-zero rectangle has not been seen | A boot where the display scales (another size of the framebuffer) or a detached layer; the first eight transforms are logged |
+
 ## Answered questions
 
 Move answered items here with a one-line answer and a link to the fact row. Do not delete the
