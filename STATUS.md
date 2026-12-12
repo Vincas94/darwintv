@@ -1,6 +1,10 @@
 # DarwinTV status
 
-**Snapshot:** 2026-11-08 · **Phase:** pre-alpha · **XNU on a Pi 5:** not yet.
+**Snapshot:** 2026-12-12 · **Phase:** pre-alpha · **XNU on a Pi 5 in upstream `main`:** not yet.
+
+**Downstream HIL lab:** [`elkir0/darwintv`](https://github.com/elkir0/darwintv) has real Pi 5 boots and evidence;
+PRs [#13](https://github.com/Vincas94/darwintv/pull/13)/[#14](https://github.com/Vincas94/darwintv/pull/14) are open. See the
+[review plan](https://github.com/Vincas94/darwintv/blob/main/docs/reviews/2026-12-12-hil-prs.md) and ADR 0010.
 
 **Test target:** Raspberry Pi 5 Model B, 8 GB, board revision `d04171` (rev 1.1, Sony UK),
 Raspberry Pi Debug Probe on `/dev/ttyACM0`, first boot from **TFTP** via host `192.168.9.103`.
@@ -17,7 +21,8 @@ from what is assumed, and lists what is blocked on hardware.
 | IPSW listing/extraction | works on local ZIPs | `tools/ipsw/extract.py`, tests |
 | M1 loader | builds | `make loader BOARD=pi5`, `qemu-raspi4b`, `qemu-virt`; ~9.1 KB raw image (vectors + payload validator) |
 | M1 loader on QEMU | **verified** | `raspi4b` (local QEMU 11) and `virt` (CI) boot the banner; payload validator prints a synthetic payload |
-| M1 loader on hardware | **not run** | no Pi 5 boot yet |
+| M1 loader on hardware in upstream | **not run** | no upstream Pi 5 boot yet; the HIL lab has hardware evidence |
+| Downstream HIL bring-up | lab-reported | XNU to a shell, Apple `launchd`, SD root, tvOS boot screen on a 4 GB `c04171`; evidence in the lab's `UART`/HDMI release, 8 GB `d04171` pending |
 | Payload packer/validator | works | `tools/payload`, 6 tests; `payload.bin` round-trips |
 | XNU patches | none yet | `patches/` is empty; `docs/patches.md` is the plan |
 | XNU build | not attempted | needs macOS/Xcode; `docs/building-xnu.md` |
@@ -27,6 +32,7 @@ from what is assumed, and lists what is blocked on hardware.
 | TFTP DTB | fetched and verified | `make fetch-dtb`; blob `30c8179…`; published with `make netboot` |
 | Hardware facts | catalogued with confidence | `docs/facts.md` — read the confidence column |
 | Open research | listed | `docs/open-questions.md` |
+| Governance | written | `GOVERNANCE.md`, `MAINTAINERS.md`, ADR 0010 |
 | Prior-art/plan review | recorded | BCM2837 support and the newer BCM2712 branch in `docs/facts.md`, ADR 0009, and the [review addendum](https://github.com/Vincas94/darwintv/blob/main/docs/research/2026-11-08-review-addendum.md) |
 
 ## What is not done
@@ -52,6 +58,8 @@ from what is assumed, and lists what is blocked on hardware.
 
 ## Immediate task queue
 
+0. **HIL PR review:** run CI on #13/#14, fix the #14 test failures and split it; require an 8 GB
+   `d04171` run or board-agnostic memory discovery. See the review plan.
 1. **M1 on hardware:** TFTP-boot `loader8.img`, capture the banner at 115200, record the DTB
    pointer and `CNTFRQ_EL0`.
 2. **Fact pass:** replace every `C` confidence row in `docs/facts.md` that the board can answer.
@@ -77,3 +85,5 @@ Used in `docs/facts.md` and `docs/open-questions.md`:
 3. `docs/ai-handoff.md` — how to continue without guessing.
 4. `docs/patches.md` — the kernel patch plan.
 5. `docs/hardware/test-rig.md` — fill in your actual hardware.
+6. `GOVERNANCE.md` and `MAINTAINERS.md` — who owns what.
+7. `docs/reviews/2026-12-12-hil-prs.md` — the HIL PR review and split plan.

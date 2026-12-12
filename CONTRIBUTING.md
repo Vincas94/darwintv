@@ -61,6 +61,18 @@ We do **not** keep a 175 MB XNU fork in this repository.
 
 Patches derived from XNU are APSL-2.0. Keep Apple's copyright notices.
 
+## HIL lab and security stand-ins
+
+- The downstream HIL lab (`elkir0/darwintv`) may carry experimental patches, including stand-ins
+  for a trust cache, AMFI or the sandbox that the Pi 5 does not have.
+- Those stand-ins do **not** go into upstream `main` by default. They need a named development
+  branch/HIL PR, an ADR, and owner sign-off; they must be development-only and off by default in
+  anything presented as usable.
+- Nothing anywhere may bypass FairPlay, activation or another DRM, contact Apple's servers, or
+  make an Apple device accept a request.
+- A 4 GB board result is not an 8 GB result. Say which board revision and RAM size a hardware
+  claim was measured on.
+
 ## AI-assisted contributions
 
 AI assistance is welcome. By opening a PR you assert that:
@@ -72,9 +84,11 @@ AI assistance is welcome. By opening a PR you assert that:
 
 ## Pull request checklist
 
-- [ ] `make check` passes.
+- [ ] `make check` passes on Linux (and macOS if the change is kernel/Mesa related).
 - [ ] `make loader` builds for `BOARD=pi5` and `BOARD=qemu-raspi4b`.
 - [ ] New hardware facts cite a source in `docs/hardware/pi5.md` or an ADR.
+- [ ] Hardware claims state the board revision (4 GB vs 8 GB) and include a serial log.
+- [ ] No AMFI/sandbox/trust-cache stand-in is added to `main` without an ADR and owner sign-off.
 - [ ] `CHANGELOG.md` updated.
 - [ ] No Apple binaries, IPSWs, keys or generated images are committed.
 - [ ] PR description says how the change was tested (QEMU version, board revision, firmware).

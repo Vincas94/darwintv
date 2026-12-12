@@ -1,7 +1,8 @@
-# Replace @Vincas94 with your GitHub handle before enabling branch protection.
+# Upstream owner + HIL maintainer (see MAINTAINERS.md).
 * @Vincas94
 
-/bootloader/ @Vincas94
-/docs/ @Vincas94
-/patches/ @Vincas94
-/tools/ @Vincas94
+/bootloader/ @Vincas94 @elkir0
+/docs/ @Vincas94 @elkir0
+/patches/ @Vincas94 @elkir0
+/tools/ @Vincas94 @elkir0
+/hil_tools/ @Vincas94 @elkir0

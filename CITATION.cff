@@ -6,6 +6,8 @@ abstract: >-
   Raspberry Pi 5, with the tvOS userland as the long-term target.
 authors:
   - name: "Vincas94"
+  - name: "Anthony Dhaene"
+    alias: "elkir0"
 type: software
 license: MIT
 repository-code: "https://github.com/Vincas94/darwintv"
