@@ -29,8 +29,9 @@ with the same name would confuse users and split the community.
 2. **`elkir0/darwintv` is the HIL lab**, clearly labelled as a downstream lab, and is credited as
    such. It may be ahead while a bring-up is unvalidated.
 3. **`elkir0` is invited as an upstream maintainer**, responsible for the HIL/hardware tracks.
-   The invitation grants **Write** (the API could not grant Maintain directly); it is upgraded to
-   **Maintain** after #13 is green. The owner keeps administration and the final security/legal say.
+   The invitation grants **Write**, the highest role GitHub offers an outside collaborator on a
+   user-owned repository (Maintain/Triage are org-only). `CODEOWNERS` and branch protection carry
+   the merge rights; the owner keeps administration and the final security/legal say.
 4. **Merge #13 in stages after its gates**: upstream CI green, a clean XNU build from the tag,
    licensing/provenance review, and a run on the 8 GB `d04171` board or a board-agnostic memory
    discovery path. A 4 GB-only result is not an 8 GB claim.
@@ -62,5 +63,5 @@ with the same name would confuse users and split the community.
   in stages.
 - **Merge #14 as-is.** Rejected: 127k additions, no upstream CI, four Linux test failures, 4 GB
   only, and the security stand-ins.
-- **Add `elkir0` as Admin.** Rejected: Maintain is enough for the hardware tracks; administration
-  stays with the owner.
+- **Add `elkir0` as Admin.** Rejected: Write plus `CODEOWNERS` is enough for the hardware tracks;
+  administration stays with the owner.

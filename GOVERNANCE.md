@@ -23,11 +23,13 @@ advice.
 |---|---|---|
 | Owner | [@Vincas94](https://github.com/Vincas94) | final decision, repository administration, security policy, releases |
 | Upstream maintainer | [@Vincas94](https://github.com/Vincas94) | review, `main`, docs, tools, loader, releases |
-| HIL maintainer | [@elkir0](https://github.com/elkir0) (invited 2026-12-12) | hardware bench, BCM2712 patches, SDHCI/display/GPU tracks, HIL PR review. Starts with **Write** (the API would not grant Maintain to the invitation); upgrade to **Maintain** once #13 is green. |
+| HIL maintainer | [@elkir0](https://github.com/elkir0) (invited 2026-12-12) | hardware bench, BCM2712 patches, SDHCI/display/GPU tracks, HIL PR review. Has **Write**, the highest role GitHub offers an outside collaborator on a user-owned repository; admin stays with the owner. |
 | Contributors | anyone | patches, drivers, docs, evidence, reviews |
 
-A maintainer is added with the **Maintain** role, not Admin. Maintainers review and merge in
-their area; the owner keeps repository administration and the final say on security and legal
+A maintainer is added with **Write**, not Admin. On a user-owned repository GitHub does not offer
+the org-only Maintain/Triage roles to outside collaborators, so Write is the maximum. Merge rights
+are enforced with `CODEOWNERS` and branch protection, not with the repository role. Maintainers
+review in their area; the owner keeps administration and the final say on security and legal
 boundaries.
 
 ## How decisions are made
