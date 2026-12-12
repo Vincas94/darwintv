@@ -20,8 +20,14 @@ address, saves the firmware DTB pointer, prints `CNTFRQ_EL0`, installs exception
 sets `VPIDR_EL2`/`VMPIDR_EL2`, and validates/prints `payload.bin`. It does not parse `/memory`,
 copy the segments, build `boot_args`, or jump to XNU yet. Apple's tag ships a BCM2837 port; the
 newer `xnu-on-pi` branch is a BCM2712 backport reference (ADR 0009).
-No XNU patch, build, or Pi 5 run exists yet. The immediate milestone is M2: payload format +
-loader handoff + XNU board config/platform expert.
+No XNU patch, build, or Pi 5 run exists in upstream `main` yet. The immediate milestone is M2:
+payload format + loader handoff + XNU board config/platform expert.
+
+A downstream **HIL lab** (`elkir0/darwintv`) has real Pi 5 evidence (XNU to a shell, `launchd`,
+SD root, display, V3D) offered as PRs #13/#14. It is not merged: #13 needs CI green (currently
+`bootloader/src/adt.c:25`) and the 8 GB or board-agnostic gate; #14 is a draft to be split. Read
+`GOVERNANCE.md`, `MAINTAINERS.md`, ADR 0010 and `docs/reviews/2026-12-12-hil-prs.md` before
+touching that work.
 
 ## Hard rules (short version)
 
@@ -38,6 +44,10 @@ loader handoff + XNU board config/platform expert.
   `git format-patch`.
 - **Do not change the XNU pin** (`xnu-8796.141.3`) without an ADR.
 - **Do not add a dependency** without updating `pyproject.toml`, `scripts/bootstrap.sh`, and CI.
+- **`make check` is not the loader build.** Run `make loader BOARD=pi5`, `BOARD=qemu-raspi4b` and
+  `BOARD=qemu-virt` before calling a bootloader change green; CI is the cross-compiler gate.
+- **No AMFI/sandbox/trust-cache stand-ins in upstream `main`** without an ADR and owner sign-off.
+  A 4 GB board result is not an 8 GB result; state the board revision and RAM size.
 
 ## Definition of done
 
