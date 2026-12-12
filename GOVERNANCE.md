@@ -23,7 +23,7 @@ advice.
 |---|---|---|
 | Owner | [@Vincas94](https://github.com/Vincas94) | final decision, repository administration, security policy, releases |
 | Upstream maintainer | [@Vincas94](https://github.com/Vincas94) | review, `main`, docs, tools, loader, releases |
-| HIL maintainer | [@elkir0](https://github.com/elkir0) (invited 2026-12-12) | hardware bench, BCM2712 patches, SDHCI/display/GPU tracks, HIL PR review |
+| HIL maintainer | [@elkir0](https://github.com/elkir0) (invited 2026-12-12) | hardware bench, BCM2712 patches, SDHCI/display/GPU tracks, HIL PR review. Starts with **Write** (the API would not grant Maintain to the invitation); upgrade to **Maintain** once #13 is green. |
 | Contributors | anyone | patches, drivers, docs, evidence, reviews |
 
 A maintainer is added with the **Maintain** role, not Admin. Maintainers review and merge in

@@ -3,7 +3,7 @@
 | Area | Maintainer | Notes |
 |---|---|---|
 | Upstream repository, docs, loader, tools, releases | [@Vincas94](https://github.com/Vincas94) | owner; final decision on security/legal boundaries |
-| HIL bench, BCM2712 kernel patches, SDHCI, display, GPU/Mesa/Metal | [@elkir0](https://github.com/elkir0) (Anthony Dhaene) | invited 2026-12-12 with the **Maintain** role; HIL lab at `elkir0/darwintv` |
+| HIL bench, BCM2712 kernel patches, SDHCI, display, GPU/Mesa/Metal | [@elkir0](https://github.com/elkir0) (Anthony Dhaene) | invited 2026-12-12 with **Write**; upgrade to **Maintain** after #13 is green. HIL lab at `elkir0/darwintv` |
 
 ## Review areas
 
