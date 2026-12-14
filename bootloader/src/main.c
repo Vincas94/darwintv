@@ -154,6 +154,9 @@ void loader_main(uint64_t dtb)
 
 	if (payload_validate(payload, PAYLOAD_MAX_SIZE, &info)) {
 		payload_print(&info);
+		/* The words the smoke job of the CI reads: the payload is checked,
+		 * and the loader of the upstream stops here. */
+		pl011_puts(PL011_BASE, "payload valid\n");
 		boot_handoff(fdt_ok ? &fdt : 0, dtb, &info);
 	} else {
 		pl011_puts(PL011_BASE, "no valid payload at ");
