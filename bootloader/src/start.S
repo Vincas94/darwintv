@@ -42,10 +42,32 @@ _start:
     ldr x0, =__stack_top
     mov sp, x0
 
-    /* Park every core except CPU 0 (MPIDR_EL1.Aff0). */
+    /*
+     * Park every core except CPU 0. The core number is MPIDR_EL1.Aff1, bits
+     * [15:8], on the BCM2712, where the /cpus nodes of the firmware tree say
+     * <0x0>, <0x100>, <0x200>, <0x300> and Aff0 is 0 on every core: a test on
+     * Aff0 alone lets them all through. QEMU numbers its cores in Aff0, so a
+     * core is the boot CPU only when both fields are 0.
+     */
     mrs x0, mpidr_el1
-    and x0, x0, #0xff
-    cbz x0, .Lboot_cpu
+    and x1, x0, #0xff /* Aff0 */
+    ubfx x2, x0, #8, #8 /* Aff1 */
+    orr x3, x1, x2 /* the core number, on either scheme */
+    cbz x3, .Lboot_cpu
+
+    /*
+     * A secondary that got this far leaves a trace for the banner of the boot
+     * CPU: it counts itself in secondary_entries, at its core number, 0 for a
+     * number that is none of 1 to 3. The counters are in .data: the boot CPU
+     * zeroes .bss once it has told the cores apart, which could erase a trace
+     * left there.
+     */
+    cmp x3, #3
+    csel x3, x3, xzr, ls /* another number */
+    adr x1, secondary_entries
+    ldrb w2, [x1, x3]
+    add w2, w2, #1
+    strb w2, [x1, x3]
 
 .Lpark:
     wfe
@@ -173,3 +195,14 @@ fault_handler:
 .section .rodata
 wrong_load:
     .asciz "DarwinTV: wrong load address; update EEPROM\r\n"
+
+/*
+ * One counter per core of the entries of the secondary cores into the loader:
+ * cores 1, 2 and 3 by number, a core of another number in the first. The boot
+ * CPU (core 0) never counts. loader_main prints the total in the banner.
+ */
+.section .data
+.global secondary_entries
+.align 3
+secondary_entries:
+    .byte 0, 0, 0, 0

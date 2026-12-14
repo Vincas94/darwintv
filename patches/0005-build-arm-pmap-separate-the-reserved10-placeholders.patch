@@ -1,0 +1,33 @@
+From f1e48c60b0a3843d1b70cb9d4f1656c4ded01fd7 Mon Sep 17 00:00:00 2001
+From: elkir0 <anthony.dhaene@gmail.com>
+Date: Sat, 5 Dec 2026 18:00:50 -0400
+Subject: [PATCH 05/13] arm/pmap: give the two reserved10 placeholders
+ different names
+
+struct pmap keeps one byte for CONFIG_ROSETTA's is_rosetta and one for HAS_APPLE_PAC's
+disable_jop, and both are called reserved10 when the feature is off. A board with
+neither, BCM2837 among them, got the same member twice and every file that includes
+pmap.h failed with "duplicate member 'reserved10'": the configuration does not compile
+as published. The second placeholder is renamed; the layout does not change.
+
+Signed-off-by: elkir0 <anthony.dhaene@gmail.com>
+---
+ osfmk/arm/pmap/pmap.h | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/osfmk/arm/pmap/pmap.h b/osfmk/arm/pmap/pmap.h
+index df672c6..184f82b 100644
+--- a/osfmk/arm/pmap/pmap.h
++++ b/osfmk/arm/pmap/pmap.h
+@@ -442,7 +442,7 @@ struct pmap {
+ #if HAS_APPLE_PAC
+ 	bool disable_jop;
+ #else
+-	bool reserved10;
++	bool reserved10_no_pac;
+ #endif /* HAS_APPLE_PAC */
+ 
+ 	bool reserved11;
+-- 
+2.52.0
+

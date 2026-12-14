@@ -1,0 +1,53 @@
+From 9e973a36d04692809e1473ae3a008d405b9bde11 Mon Sep 17 00:00:00 2001
+From: elkir0 <anthony.dhaene@gmail.com>
+Date: Sat, 5 Dec 2026 18:00:50 -0400
+Subject: [PATCH 06/13] iokit/DriverKit: add the kernelContent field of IORPC
+ that iig now fills
+
+Xcode 27's iig (DriverKit-440) generates, in the kernel half of every .iig file,
+`IORPC rpc = { ..., .kernelContent = &buf.msg.content.__hdr }` and reads rpc.kernelContent
+back at the top of every Dispatch. struct IORPC of this tree has no such member, so the
+17 kernel halves it generates for iokit/DriverKit failed with "field designator
+'kernelContent' does not refer to any field in type 'IORPC'".
+
+The field is added at the end of the struct, in both copies of the header. That makes
+the tree compile; it does not make it consistent with the generated code: no source of
+this tree names the member, and IOUserServer.cpp builds the IORPCs it dispatches from
+rpc.message alone, so a Dispatch of a message that came from a driver extension reads
+NULL where the generated code takes rpc.kernelContent. xnu-12377 sets the member where
+it builds them (IOUserServer.cpp: .kernelContent = message, rpc.kernelContent = message);
+that is not backported here.
+
+Signed-off-by: elkir0 <anthony.dhaene@gmail.com>
+---
+ iokit/DriverKit/IORPC.h | 1 +
+ iokit/IOKit/IORPC.h     | 1 +
+ 2 files changed, 2 insertions(+)
+
+diff --git a/iokit/DriverKit/IORPC.h b/iokit/DriverKit/IORPC.h
+index 3ded78c..e027b2f 100644
+--- a/iokit/DriverKit/IORPC.h
++++ b/iokit/DriverKit/IORPC.h
+@@ -224,6 +224,7 @@ struct IORPC {
+ 	IORPCMessageMach * reply;
+ 	uint32_t           sendSize;
+ 	uint32_t           replySize;
++	IORPCMessage     * kernelContent;
+ };
+ typedef struct IORPC IORPC;
+ 
+diff --git a/iokit/IOKit/IORPC.h b/iokit/IOKit/IORPC.h
+index 3ded78c..e027b2f 100644
+--- a/iokit/IOKit/IORPC.h
++++ b/iokit/IOKit/IORPC.h
+@@ -224,6 +224,7 @@ struct IORPC {
+ 	IORPCMessageMach * reply;
+ 	uint32_t           sendSize;
+ 	uint32_t           replySize;
++	IORPCMessage     * kernelContent;
+ };
+ typedef struct IORPC IORPC;
+ 
+-- 
+2.52.0
+

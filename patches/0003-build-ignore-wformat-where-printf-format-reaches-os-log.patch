@@ -1,0 +1,121 @@
+From 6e338dd523acb108583c3fe1ee827470ad0fb298 Mon Sep 17 00:00:00 2001
+From: elkir0 <anthony.dhaene@gmail.com>
+Date: Sat, 5 Dec 2026 18:00:50 -0400
+Subject: [PATCH 03/13] build: ignore -Wformat where a printf format reaches
+ os_log
+
+clang 21 checks the kind of a format string that is passed on: a parameter known to be
+a printf format (the enclosing function is __printflike) handed to os_log_with_args()
+draws "passing 'printf' format string where 'os_log' format string is expected", and
+libkern/os/log.c draws the reverse. No flag of clang 21 turns that check off alone
+(-Wformat-string-mismatch and -Wno-format-non-iso do not); these call sites already
+carried a pragma for -Wformat-nonliteral, so -Wformat is ignored under the same pragma,
+as xnu-12377 does at the same call sites.
+
+os_log_with_args() takes printf-style strings by design: the console formatters
+(kprintf, printf, IOLog, panic logs) forward their caller's format to it.
+
+Signed-off-by: elkir0 <anthony.dhaene@gmail.com>
+---
+ iokit/Kernel/IOLib.cpp   | 1 +
+ libkern/os/log.c         | 1 +
+ osfmk/kern/debug.c       | 5 +++++
+ osfmk/kern/printf.c      | 1 +
+ pexpert/arm/pe_kprintf.c | 1 +
+ 5 files changed, 9 insertions(+)
+
+diff --git a/iokit/Kernel/IOLib.cpp b/iokit/Kernel/IOLib.cpp
+index 7addbb3..1e02d0d 100644
+--- a/iokit/Kernel/IOLib.cpp
++++ b/iokit/Kernel/IOLib.cpp
+@@ -1578,6 +1578,7 @@ _IOLogv(const char *format, va_list ap, void *caller)
+ 
+ #pragma clang diagnostic push
+ #pragma clang diagnostic ignored "-Wformat-nonliteral"
++#pragma clang diagnostic ignored "-Wformat"
+ 	os_log_with_args(OS_LOG_DEFAULT, OS_LOG_TYPE_DEFAULT, format, ap, caller);
+ #pragma clang diagnostic pop
+ 
+diff --git a/libkern/os/log.c b/libkern/os/log.c
+index 74d54c8..70b17cb 100644
+--- a/libkern/os/log.c
++++ b/libkern/os/log.c
+@@ -531,6 +531,7 @@ _os_log_to_msgbuf_internal(const char *format, va_list args, uint64_t timestamp,
+ 
+ #pragma clang diagnostic push
+ #pragma clang diagnostic ignored "-Wformat-nonliteral"
++#pragma clang diagnostic ignored "-Wformat"
+ 	va_copy(args_copy, args);
+ 	newlogline = vprintf_log_locked(format, args_copy, addcr);
+ 	va_end(args_copy);
+diff --git a/osfmk/kern/debug.c b/osfmk/kern/debug.c
+index 0a00656..06b04fa 100644
+--- a/osfmk/kern/debug.c
++++ b/osfmk/kern/debug.c
+@@ -734,6 +734,7 @@ check_and_handle_nested_panic(uint64_t panic_options_mask, unsigned long panic_c
+ 			printf("Nested panic string:\n");
+ #pragma clang diagnostic push
+ #pragma clang diagnostic ignored "-Wformat-nonliteral"
++#pragma clang diagnostic ignored "-Wformat"
+ 			_doprnt(db_panic_str, db_panic_args, PE_kputc, 0);
+ #pragma clang diagnostic pop
+ 			printf("\n<end nested panic string>\n");
+@@ -1185,6 +1186,7 @@ panic_debugger_log(const char *string, ...)
+ 	va_start(panic_debugger_log_args, string);
+ #pragma clang diagnostic push
+ #pragma clang diagnostic ignored "-Wformat-nonliteral"
++#pragma clang diagnostic ignored "-Wformat"
+ 	_doprnt(string, &panic_debugger_log_args, consdebug_putc, 16);
+ #pragma clang diagnostic pop
+ 	va_end(panic_debugger_log_args);
+@@ -1275,6 +1277,7 @@ debugger_collect_diagnostics(unsigned int exception, unsigned int code, unsigned
+ 		if (debugger_panic_str) {
+ #pragma clang diagnostic push
+ #pragma clang diagnostic ignored "-Wformat-nonliteral"
++#pragma clang diagnostic ignored "-Wformat"
+ 			_doprnt(debugger_panic_str, debugger_panic_args, consdebug_putc, 0);
+ #pragma clang diagnostic pop
+ 		}
+@@ -1431,6 +1434,7 @@ debugger_collect_diagnostics(unsigned int exception, unsigned int code, unsigned
+ 			panic_debugger_log("panic(cpu %u caller 0x%lx): ", (unsigned) cpu_number(), debugger_panic_caller);
+ #pragma clang diagnostic push
+ #pragma clang diagnostic ignored "-Wformat-nonliteral"
++#pragma clang diagnostic ignored "-Wformat"
+ 			_doprnt(debugger_panic_str, debugger_panic_args, consdebug_putc, 0);
+ #pragma clang diagnostic pop
+ 			panic_debugger_log("\n");
+@@ -1611,6 +1615,7 @@ log(__unused int level, char *fmt, ...)
+ 
+ #pragma clang diagnostic push
+ #pragma clang diagnostic ignored "-Wformat-nonliteral"
++#pragma clang diagnostic ignored "-Wformat"
+ 	os_log_with_args(OS_LOG_DEFAULT, OS_LOG_TYPE_DEFAULT, fmt, listp2, caller);
+ #pragma clang diagnostic pop
+ 	va_end(listp2);
+diff --git a/osfmk/kern/printf.c b/osfmk/kern/printf.c
+index e44008f..912c6d6 100644
+--- a/osfmk/kern/printf.c
++++ b/osfmk/kern/printf.c
+@@ -881,6 +881,7 @@ vprintf_internal(const char *fmt, va_list ap_in, void *caller)
+ 
+ #pragma clang diagnostic push
+ #pragma clang diagnostic ignored "-Wformat-nonliteral"
++#pragma clang diagnostic ignored "-Wformat"
+ 		os_log_with_args(OS_LOG_DEFAULT, OS_LOG_TYPE_DEFAULT, fmt, ap_in, caller);
+ #pragma clang diagnostic pop
+ 	}
+diff --git a/pexpert/arm/pe_kprintf.c b/pexpert/arm/pe_kprintf.c
+index 65144c7..42857ba 100644
+--- a/pexpert/arm/pe_kprintf.c
++++ b/pexpert/arm/pe_kprintf.c
+@@ -143,6 +143,7 @@ kprintf(const char *fmt, ...)
+ 
+ #pragma clang diagnostic push
+ #pragma clang diagnostic ignored "-Wformat-nonliteral"
++#pragma clang diagnostic ignored "-Wformat"
+ 		os_log_with_args(OS_LOG_DEFAULT, OS_LOG_TYPE_DEFAULT, fmt, listp2, caller);
+ 		va_end(listp2);
+ 	} else {
+-- 
+2.52.0
+

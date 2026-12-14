@@ -34,7 +34,7 @@ BCM2712 boot ROM
                   └─ DarwinTV bootloader
                       ├─ parks secondary cores
                       ├─ parses the firmware FDT (/memory)
-                      ├─ copies the XNU Mach-O to 0x02000000 + 0x4000
+                      ├─ copies the XNU Mach-O to 0x03000000 + 0x4000
                       ├─ writes the ADT and boot_args behind the kernel
                       └─ EL2 → EL1, x0 = boot_args, jump
                           └─ XNU → platform expert → bsd_init
@@ -44,11 +44,12 @@ BCM2712 boot ROM
 
 | Region | Address | Notes |
 |---|---|---|
-| Loader | `0x00200000` | Pi 5 `kernel_address`; must end before `0x02000000` |
-| XNU Mach-O | `0x02004000` | 16K header offset (`kernelHeaderOffset = 0x4000`) |
+| Loader | `0x00200000` | Pi 5 `kernel_address`; must end before `0x03000000` |
+| XNU base | `0x03000000` | the page below the image; XNU maps its image in 32 MiB blocks, so it must sit in a block the way the kernel's link base does (`0xfffffff007000000`) |
+| XNU Mach-O header | `0x03004000` | the first bytes of `__TEXT`, 16 KiB above the base |
 | ADT | after the kernel | page-aligned |
 | `boot_args` | after the ADT | `topOfKernelData` = end |
-| RAM window | `0x02000000` … min(RAM, 4 GB) | cap below the BCM2712 peripheral hole |
+| RAM window | `0x03000000` … min(RAM, 4 GB) | cap below the BCM2712 peripheral hole |
 | Debug UART | `0x107d001000` | PL011, not RP1 |
 | GIC-400 | `0x107fff9000` / `0x107fffa000` | GICD / GICC |
 | microSD | `0x1000fff000` | SDHCI `sdio1` |

@@ -19,8 +19,8 @@ https://updates.cdn-apple.com/2023SummerFCS/fullrestores/042-18272/3CE91CB7-2332
 ```
 
 The XNU generation is **`xnu-8796.141.3`** (Darwin 22.6.0). Do not assume the current
-`tansanrao/xnu` `xnu-on-pi` branch uses that tag: it diverges from `rel/xnu-8796` (merge base
-`xnu-8796.101.5`) and carries a separate BCM2712 port. See
+`tansanrao/xnu` `xnu-on-pi` branch uses that tag: its port commits sit on `xnu-12377.121.6`,
+a later generation, and it carries a separate BCM2712 port. See
 [`docs/decisions/0009-bcm2712-backport.md`](decisions/0009-bcm2712-backport.md).
 
 ## What is in the IPSW

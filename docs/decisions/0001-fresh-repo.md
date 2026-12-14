@@ -3,6 +3,8 @@
 - **Status:** accepted
 - **Date:** 2026-11-08
 - **Deciders:** DarwinTV maintainers
+- **Amended:** 2026-12-06, point 4 is superseded by [ADR 0010](0010-port-from-the-ecosystem.md):
+  the patches of `ios-sweet` are ported, with their licence, instead of being derived again.
 
 ## Context
 

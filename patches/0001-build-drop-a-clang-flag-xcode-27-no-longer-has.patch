@@ -1,0 +1,35 @@
+From 0a292a599c550460a0cb61873b8bfa0d3fc20161 Mon Sep 17 00:00:00 2001
+From: elkir0 <anthony.dhaene@gmail.com>
+Date: Sat, 5 Dec 2026 17:43:46 -0400
+Subject: [PATCH 01/13] build: drop a clang flag Xcode 27 no longer has
+
+CFLAGS_GEN passes -enable-trivial-auto-var-init-zero-knowing-it-will-be-removed-from-clang,
+the acknowledgement Apple's clang of 2023 required before it accepted
+-ftrivial-auto-var-init=zero. The clang of Xcode 27 (clang-2100.4.1.1) rejects the
+acknowledgement as an unknown argument, so every compile of the kernel failed with
+"clang: error: unknown argument".
+
+Nothing changes in the code generated: that clang zero-initializes automatic variables
+by default, with or without -ftrivial-auto-var-init=zero (the same "auto-init" store in
+the IR of a test function either way).
+
+Signed-off-by: elkir0 <anthony.dhaene@gmail.com>
+---
+ makedefs/MakeInc.def | 1 -
+ 1 file changed, 1 deletion(-)
+
+diff --git a/makedefs/MakeInc.def b/makedefs/MakeInc.def
+index 5bd6f23..8460893 100644
+--- a/makedefs/MakeInc.def
++++ b/makedefs/MakeInc.def
+@@ -306,7 +306,6 @@ CFLAGS_GEN = $(DEBUG_CFLAGS) -nostdinc \
+ 	-fno-builtin \
+ 	-fno-common \
+ 	-ftrivial-auto-var-init=zero \
+-	-enable-trivial-auto-var-init-zero-knowing-it-will-be-removed-from-clang \
+ 	-fsigned-bitfields \
+ 	-fmerge-all-constants \
+ 	-fno-c++-static-destructors \
+-- 
+2.52.0
+

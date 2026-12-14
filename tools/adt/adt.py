@@ -22,22 +22,125 @@ from pathlib import Path
 
 MAX_NAME = 32
 PAGE = 0x4000
-SOC_BASE = 0x107C000000
-UART_OFFSET = 0x001001000
-UART_SIZE = 0x200
-GIC_REGS = (
-    0x003FF9000,
-    0x1000,
-    0x003FFA000,
-    0x2000,
-    0x003FFC000,
-    0x2000,
-    0x003FFE000,
-    0x2000,
+
+# /chosen/reserved-ranges: the RAM the kernel withholds, as pairs of little-endian
+# u64 (start, length), at most RESERVED_RANGES_MAX, the unused pairs zero. The
+# packer asks for the property empty (tools.payload --upper-bank); the bootloader
+# then widens the kernel's window to the top of the highest /memory bank of the
+# firmware's tree and fills the property with what it withholds, which the kernel
+# never releases (patches/0039). Without the property, nothing changes.
+RESERVED_RANGES_MAX = 8
+RESERVED_RANGES_PAIR = 2 * 8
+
+# Properties of /chosen that the kexts of tvOS read at boot and that the device
+# tree of the IPSW carries (DeviceTree.j42dap of AppleTV5,3_16.6_20M73_Restore,
+# the node /chosen, read with ``read_prop``).  A property enters this table only
+# with its source there or in Apple's code, and only once a boot has shown a kext
+# stop without it.
+CHOSEN_OF_APPLE_KEXTS: tuple[tuple[str, bytes | str | int], ...] = (
+    # com.apple.security.AppleImage4, with no use-ddi-secure-boot in /chosen, reads
+    # crypto-hash-method and panics "failed to get crypto algorithm: 2" without it
+    # (docs/patches.md, "Under QEMU (gate B1)"): the digest of Image4, "sha1" or
+    # "sha2-384".  The tree of the IPSW has "sha1".
+    ("crypto-hash-method", "sha1"),
+    # The same kext, starting its "pmap cs" runtime, reads mix-n-match-prevention-status
+    # and panics "failed to get mix-n-match policy: 2" without it.  The kext takes the
+    # policy as permitted when the first word is zero (read in its code).  The tree of
+    # the IPSW has four zero bytes.
+    ("mix-n-match-prevention-status", bytes(4)),
 )
-# Example only: the Pi 5 DTS does not give the ARM generic timer frequency.
-# The loader reads CNTFRQ_EL0; pass its value here when packing a real payload.
-TIMEBASE_HZ = 54_000_000
+
+# The node /chosen/manifest-properties, as the device tree of the IPSW carries it: 50
+# properties named Unused<kind>Property<n>, their value zero.  com.apple.security.
+# AppleImage4, starting its "pmap cs" runtime, looks the node up through
+# SecureDTLookupEntry() and panics "failed to get manifest properties" without it.
+# Each row is a kind, how many properties of that kind, and the length of their value.
+# AAPL,phandle (3 in the tree of the IPSW) is left out: no node of the trees built
+# here carries one.  The order is the one written here, not the one of the IPSW.
+MANIFEST_PROPERTY_SLOTS: tuple[tuple[str, int, int], ...] = (
+    ("Integer", 20, 8),
+    ("Boolean", 20, 4),
+    ("String", 10, 64),
+)
+
+
+@dataclass(frozen=True)
+class Board:
+    """A machine with a PL011 console and a GIC, described the way XNU reads it.
+
+    XNU takes the parent address of the ``/arm-io`` window (the second 64-bit
+    word of its ``ranges``) as the base of the SoC and adds each node's ``reg``
+    offset to it (``pexpert/arm/pe_identify_machine.c``,
+    ``pe_arm_get_soc_base_phys``).  ``uart_reg`` and ``gic_reg`` are therefore
+    offsets into ``soc_base``, not absolute addresses; a ``soc_base`` of 0
+    would mean "no SoC" to XNU, which then finds no console.
+
+    ``timebase_hz`` is a placeholder in the tree: the bootloader replaces
+    ``timebase-frequency`` with ``CNTFRQ_EL0`` before starting the kernel.
+
+    ``uart_spi`` is the shared peripheral interrupt of the console, as the
+    device tree of the machine numbers it: the controller takes it as 32 plus
+    that number (``pexpert/arm/pe_gicv2.c``, patch 0041).  With it the console
+    reads the UART by interrupt; without it the kernel polls.
+    """
+
+    compatible: str
+    model: str
+    soc_base: int
+    soc_size: int
+    uart_reg: tuple[int, int]
+    gic_reg: tuple[tuple[int, int], ...]
+    gic_compatible: str
+    timebase_hz: int
+    uart_spi: int
+
+
+# Raspberry Pi 5 (BCM2712); addresses: docs/hardware/pi5.md.
+PI5 = Board(
+    compatible="brcm,bcm2712",
+    model="Raspberry Pi 5 Model B",
+    soc_base=0x107C000000,
+    soc_size=0x04000000,
+    uart_reg=(0x001001000, 0x200),
+    gic_reg=(
+        (0x003FF9000, 0x1000),
+        (0x003FFA000, 0x2000),
+        (0x003FFC000, 0x2000),
+        (0x003FFE000, 0x2000),
+    ),
+    gic_compatible="arm,gic-400",
+    # Example only: the Pi 5 DTS does not give the ARM generic timer frequency.
+    timebase_hz=54_000_000,
+    # Not what the trees say.  The firmware's tree and Linux's give `uart10:
+    # serial@7d001000` the SPI 121 (`interrupts = <0 0x79 4>`), and on the board of
+    # the bench the line of the console answers at 120: taken there when characters
+    # arrive, its pending state gone when the UART masks its interrupt, and nothing
+    # at 121 (docs/facts.md, "The interrupt of the console UART on the board").
+    uart_spi=120,
+)
+
+# QEMU ``-M virt,gic-version=2`` (scripts/run-qemu.sh, BOARD=qemu-virt-dtb), from
+# the device tree QEMU hands out: PL011 at 0x09000000 (0x1000), GIC distributor at
+# 0x08000000 and CPU interface at 0x08010000 (0x10000 each).  The window starts at
+# the lowest of those addresses so that its base is not zero.
+QEMU_VIRT = Board(
+    compatible="linux,dummy-virt",
+    model="QEMU virt machine",
+    soc_base=0x08000000,
+    soc_size=0x02000000,
+    uart_reg=(0x01000000, 0x1000),
+    gic_reg=((0x00000000, 0x10000), (0x00010000, 0x10000)),
+    gic_compatible="arm,cortex-a15-gic",
+    timebase_hz=62_500_000,
+    # QEMU's tree: `pl011@9000000` with `interrupts = <0x00 0x01 0x04>`.
+    uart_spi=1,
+)
+
+BOARDS = {"pi5": PI5, "virt": QEMU_VIRT}
+
+# Timer PPIs in the device tree of both machines: the virtual timer is PPI 11,
+# GIC INTID 27.
+TIMER_VIRTUAL_PPI = 11
 
 
 def u32(value: int) -> bytes:
@@ -107,28 +210,133 @@ def _serialize(node: Node) -> bytes:
     return bytes(out)
 
 
-def pi5_adt(
-    dram_base: int = 0x02000000,
+def _node(adt: bytes, offset: int) -> tuple[list[tuple[str, bytes]], list[int], int]:
+    """The properties, the offsets of the children and the offset right after
+    the node at ``offset`` and its subtree. Raises IndexError on a truncated
+    tree."""
+    nprops, nchildren = struct.unpack_from("<II", adt, offset)
+    pos = offset + 8
+    props: list[tuple[str, bytes]] = []
+    for _ in range(nprops):
+        if len(adt) < pos + MAX_NAME + 4:
+            raise IndexError(pos)
+        prop_name = adt[pos : pos + MAX_NAME].split(b"\0", 1)[0].decode()
+        length = struct.unpack_from("<I", adt, pos + MAX_NAME)[0] & 0x7FFFFFFF
+        pos += MAX_NAME + 4
+        if len(adt) < pos + length:
+            raise IndexError(pos)
+        props.append((prop_name, adt[pos : pos + length]))
+        pos += length + (-length & 3)
+    children: list[int] = []
+    for _ in range(nchildren):
+        children.append(pos)
+        pos = _node(adt, pos)[2]
+    return props, children, pos
+
+
+def _find_node(adt: bytes, names: list[str], offset: int = 0) -> int | None:
+    """The offset of the node at ``names`` under the node at ``offset``, or
+    ``None``. The name of a node is the value of its ``name`` property."""
+    props, children, _ = _node(adt, offset)
+    if not names:
+        return offset
+    for child in children:
+        child_props, _, _ = _node(adt, child)
+        if dict(child_props).get("name") == names[0].encode() + b"\0":
+            return _find_node(adt, names[1:], child)
+    return None
+
+
+def read_prop(adt: bytes, path: str, name: str) -> bytes | None:
+    """The value of the property ``name`` of the node at ``path`` (``"/chosen"``,
+    ``"/cpus/cpu0"``), or ``None`` when the tree lacks the node or the property,
+    or ends inside them."""
+    try:
+        node = _find_node(adt, [part for part in path.split("/") if part])
+        if node is None:
+            return None
+        return dict(_node(adt, node)[0]).get(name)
+    except (IndexError, struct.error, UnicodeDecodeError):
+        return None
+
+
+def reserved_ranges(adt: bytes) -> list[tuple[int, int]] | None:
+    """The pairs of ``/chosen/reserved-ranges`` as the kernel reads them
+    (``pmap_reserved_ranges_init``, patches/0039): ``None`` without the
+    property; else at most RESERVED_RANGES_MAX pairs, up to the first that is
+    all zero."""
+    value = read_prop(adt, "/chosen", "reserved-ranges")
+    if value is None:
+        return None
+    pairs = []
+    count = min(len(value) // RESERVED_RANGES_PAIR, RESERVED_RANGES_MAX)
+    for index in range(count):
+        pair = struct.unpack_from("<QQ", value, index * RESERVED_RANGES_PAIR)
+        if pair == (0, 0):
+            break
+        pairs.append(pair)
+    return pairs
+
+
+def reserved_ranges_text(adt: bytes) -> str:
+    """What ``tools.payload info`` prints of ``/chosen/reserved-ranges``: the
+    pairs the kernel reads and their pages of 16 KiB, or that it is absent."""
+    pairs = reserved_ranges(adt)
+    if pairs is None:
+        return "reserved-ranges: absent"
+    lines = [""]
+    pages = 0
+    for index, (start, length) in enumerate(pairs):
+        # What the bootloader rounds a range to: whole pages.
+        count = -(-(start + length) // PAGE) - start // PAGE
+        pages += count
+        lines.append(f"  [{index}] 0x{start:016x}+0x{length:016x}  {count} pages")
+    what = "empty: nothing withheld" if not pairs else f"{pages} pages"
+    lines[0] = f"reserved-ranges: {len(pairs)} of {RESERVED_RANGES_MAX} pairs, {what}"
+    return "\n".join(lines)
+
+
+def build_adt(
+    board: Board,
+    dram_base: int = 0x03000000,
     dram_size: int = 0x0FE000000,
     cmdline: str = "debug=0xc serial=1 cpus=1 keepsyms=1 -noprogress",
-    timebase: int = TIMEBASE_HZ,
+    timebase: int | None = None,
     ramdisk: tuple[int, int] | None = None,
+    reserved_ranges: bool = False,
 ) -> bytes:
-    """Build the reference ADT for the Raspberry Pi 5.
+    """Build the device tree of a ``board`` for XNU.
 
-    ``dram_base``/``dram_size`` describe the kernel window, not the whole RAM.
+    ``dram-base``/``dram-size`` describe the kernel window, not the whole RAM.
     The bootloader replaces these with values parsed from the firmware FDT.
+
+    ``reserved_ranges`` adds ``/chosen/reserved-ranges``, empty: the bootloader
+    fills it (see RESERVED_RANGES_MAX). The tree is as before without it.
+
+    ``/chosen`` carries the properties of ``CHOSEN_OF_APPLE_KEXTS`` and the node
+    ``manifest-properties`` of ``MANIFEST_PROPERTY_SLOTS``, for both boards.
     """
+    if timebase is None:
+        timebase = board.timebase_hz
+
     root = Node("device-tree")
-    root.prop("compatible", "brcm,bcm2712")
-    root.prop("model", "Raspberry Pi 5 Model B")
+    root.prop("compatible", board.compatible)
+    root.prop("model", board.model)
 
     chosen = root.child("chosen")
     chosen.prop("dram-base", u64(dram_base))
     chosen.prop("dram-size", u64(dram_size))
     chosen.prop("boot-args", cmdline)
+    for name, value in CHOSEN_OF_APPLE_KEXTS:
+        chosen.prop(name, value)
+    manifest = chosen.child("manifest-properties")
+    for kind, count, size in MANIFEST_PROPERTY_SLOTS:
+        for index in range(count):
+            manifest.prop(f"Unused{kind}Property{index}", bytes(size))
     # XNU's early random wants a non-zero seed; the bootloader replaces this.
     chosen.prop("random-seed", bytes([0xA5]) * 256)
+    if reserved_ranges:
+        chosen.prop("reserved-ranges", bytes(RESERVED_RANGES_MAX * RESERVED_RANGES_PAIR))
     memory_map = chosen.child("memory-map")
     if ramdisk is not None:
         base, size = ramdisk
@@ -147,26 +355,30 @@ def pi5_adt(
 
     arm_io = root.child("arm-io")
     arm_io.prop("device_type", "soc")
-    arm_io.prop("ranges", u64(0) + u64(SOC_BASE) + u64(0x04000000))
+    arm_io.prop("ranges", u64(0) + u64(board.soc_base) + u64(board.soc_size))
 
     uart = arm_io.child("uart0")
     uart.prop("compatible", "arm,pl011")
     uart.prop("AAPL,phandle", u32(1))
-    uart.prop("reg", u64(UART_OFFSET) + u64(UART_SIZE))
+    uart.prop("reg", u64(board.uart_reg[0]) + u64(board.uart_reg[1]))
+    # The cells of the trees of both machines: a shared interrupt, active at
+    # the high level.  The parent is the phandle of "gic", below.
+    uart.prop("interrupt-parent", u32(2))
+    uart.prop("interrupts", u32(0) + u32(board.uart_spi) + u32(4))
 
     gic = arm_io.child("gic")
     gic.prop("device_type", "interrupt-controller")
-    gic.prop("compatible", "arm,gic-400")
+    gic.prop("compatible", board.gic_compatible)
     gic.prop("interrupt-controller", "master")
     gic.prop("#interrupt-cells", u32(3))
     gic.prop("AAPL,phandle", u32(2))
-    gic.prop("reg", b"".join(u64(value) for value in GIC_REGS))
+    gic.prop("reg", b"".join(u64(value) for reg in board.gic_reg for value in reg))
 
     timer = arm_io.child("timer")
     timer.prop("device_type", "timer")
     timer.prop("compatible", "arm,armv8-timer")
     timer.prop("interrupt-parent", u32(2))
-    timer.prop("interrupts", u32(1) + u32(11) + u32(0xF08))
+    timer.prop("interrupts", u32(1) + u32(TIMER_VIRTUAL_PPI) + u32(0xF08))
 
     defaults = root.child("defaults")
     defaults.prop("serial-device", u32(1))
@@ -174,14 +386,58 @@ def pi5_adt(
     return root.build()
 
 
+def pi5_adt(
+    dram_base: int = 0x03000000,
+    dram_size: int = 0x0FE000000,
+    cmdline: str = "debug=0xc serial=1 cpus=1 keepsyms=1 -noprogress",
+    timebase: int = PI5.timebase_hz,
+    ramdisk: tuple[int, int] | None = None,
+) -> bytes:
+    """Build the reference ADT for the Raspberry Pi 5."""
+    return build_adt(
+        PI5,
+        dram_base=dram_base,
+        dram_size=dram_size,
+        cmdline=cmdline,
+        timebase=timebase,
+        ramdisk=ramdisk,
+    )
+
+
+def virt_adt(
+    dram_base: int = 0x43000000,
+    dram_size: int = 0x7D000000,
+    cmdline: str = "debug=0xc serial=1 cpus=1 keepsyms=1 -noprogress",
+    timebase: int = QEMU_VIRT.timebase_hz,
+    ramdisk: tuple[int, int] | None = None,
+) -> bytes:
+    """Build the ADT for the QEMU ``virt`` machine.
+
+    The defaults describe the run of ``scripts/run-qemu.sh``: 2 GiB of RAM at
+    ``0x40000000``, the kernel at the ``--phys-base 0x43000000`` the packer
+    needs on this machine.  The bootloader replaces them from the device tree
+    QEMU hands out.
+    """
+    return build_adt(
+        QEMU_VIRT,
+        dram_base=dram_base,
+        dram_size=dram_size,
+        cmdline=cmdline,
+        timebase=timebase,
+        ramdisk=ramdisk,
+    )
+
+
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Build a Raspberry Pi 5 ADT blob")
-    parser.add_argument("--out", type=Path, default=Path("build/pi5.adt"))
+    parser = argparse.ArgumentParser(description="Build an Apple-format device tree for XNU")
+    parser.add_argument("--board", choices=sorted(BOARDS), default="pi5", help="machine")
+    parser.add_argument("--out", type=Path, help="default: build/<board>.adt")
     parser.add_argument("--cmdline", default="debug=0xc serial=1 cpus=1 keepsyms=1 -noprogress")
-    parser.add_argument("--dram-base", type=lambda x: int(x, 0), default=0x02000000)
+    parser.add_argument("--dram-base", type=lambda x: int(x, 0), default=0x03000000)
     parser.add_argument("--dram-size", type=lambda x: int(x, 0), default=0x0FE000000)
     parser.add_argument("--ramdisk-base", type=lambda x: int(x, 0), default=None)
     parser.add_argument("--ramdisk-size", type=lambda x: int(x, 0), default=None)
+    parser.add_argument("--timebase", type=lambda x: int(x, 0), default=None)
     args = parser.parse_args(argv)
 
     ramdisk = None
@@ -190,15 +446,18 @@ def main(argv: list[str] | None = None) -> int:
     elif args.ramdisk_base is not None or args.ramdisk_size is not None:
         parser.error("--ramdisk-base and --ramdisk-size must be given together")
 
-    blob = pi5_adt(
+    blob = build_adt(
+        BOARDS[args.board],
         dram_base=args.dram_base,
         dram_size=args.dram_size,
         cmdline=args.cmdline,
+        timebase=args.timebase,
         ramdisk=ramdisk,
     )
-    args.out.parent.mkdir(parents=True, exist_ok=True)
-    args.out.write_bytes(blob)
-    print(f"wrote {args.out} ({len(blob)} bytes)")
+    out = args.out if args.out is not None else Path(f"build/{args.board}.adt")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_bytes(blob)
+    print(f"wrote {out} ({len(blob)} bytes)")
     return 0
 
 

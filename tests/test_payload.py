@@ -1,13 +1,16 @@
 import struct
+from pathlib import Path
 
 import pytest
 
 from tools.payload.payload import (
     HEADER_SIZE,
     MAGIC,
+    RAMDISK_ROOT,
     VERSION,
     build_payload,
     info_text,
+    main,
     parse_macho,
     parse_payload,
 )
@@ -67,9 +70,11 @@ def test_parse_macho_finds_segment_and_entry() -> None:
 
 def test_pack_and_parse_roundtrip() -> None:
     image, vmaddr, entry = make_macho()
+    # An explicit base the loader takes: the page below it sits where phys_base does in a
+    # 32 MiB block (both at the start of one).
     blob, header = build_payload(
         image,
-        virt_base=0xFFFFFFF006000000,
+        virt_base=0xFFFFFFF006004000,
         phys_base=0x02000000,
         mem_size=0x0FE000000,
         cmdline="debug=0xc serial=1",
@@ -80,7 +85,7 @@ def test_pack_and_parse_roundtrip() -> None:
     assert header.nsegs == 1
     assert header.entry_va == entry
     assert header.phys_base == 0x02000000
-    assert header.virt_base == 0xFFFFFFF006000000
+    assert header.virt_base == 0xFFFFFFF006004000
     assert len(blob) == header.total_size
 
     parsed, segments, adt, cmdline = parse_payload(blob)
@@ -110,7 +115,89 @@ def test_ramdisk_property_reaches_the_adt() -> None:
     image, _, _ = make_macho()
     blob, _ = build_payload(image, ramdisk=(0x100000000, 0x100000))
     _, _, adt, _ = parse_payload(blob)
-    assert b"RAMDisk" in adt
+    assert ramdisk_of(adt) == (0x100000000, 0x100000)
+
+
+def test_ramdisk_image_is_loaded_behind_the_kernel_and_named_in_the_adt() -> None:
+    image, vmaddr, _ = make_macho()
+    ramdisk = bytes(range(256)) * 3  # 768 bytes, zero-padded to one 16 KiB page
+    cmdline = f"serial=1 {RAMDISK_ROOT}"
+    blob, header = build_payload(image, board="virt", ramdisk_image=ramdisk, cmdline=cmdline)
+
+    assert header.nsegs == 2
+    _, segments, adt, packed_cmdline = parse_payload(blob)
+    kernel, disk = segments
+    assert kernel.vmaddr == vmaddr
+    # The first 16 KiB page above the kernel's own segment, which ends at +0x1000.
+    assert disk.vmaddr == vmaddr + 0x4000
+    assert disk.vmsize == disk.file_size == 0x4000
+    assert blob[disk.file_offset : disk.file_offset + 0x300] == ramdisk
+    assert blob[disk.file_offset + 0x300 : disk.file_offset + 0x4000] == bytes(0x3D00)
+
+    # Where the bootloader copies a segment at that address (boot.c).
+    physical = header.phys_base + 0x4000 + (disk.vmaddr - header.virt_base)
+    assert ramdisk_of(adt) == (physical, 0x4000)
+    assert b"linux,dummy-virt" in adt
+    assert packed_cmdline == cmdline.encode()
+
+
+def test_ramdisk_image_needs_its_boot_arg_in_the_command_line() -> None:
+    image, _, _ = make_macho()
+    with pytest.raises(ValueError, match=RAMDISK_ROOT):
+        build_payload(image, ramdisk_image=b"dtv-init")
+
+
+def test_ramdisk_image_needs_the_adt_built_here() -> None:
+    image, _, _ = make_macho()
+    with pytest.raises(ValueError, match="ADT"):
+        build_payload(
+            image,
+            ramdisk_image=b"dtv-init",
+            cmdline=RAMDISK_ROOT,
+            adt=bytes(4096),
+        )
+
+
+def test_pack_command_places_the_ramdisk(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    image, vmaddr, _ = make_macho()
+    kernel = tmp_path / "kernel"
+    kernel.write_bytes(image)
+    ramdisk = tmp_path / "ramdisk"
+    ramdisk.write_bytes(b"dtv-init" * 32)
+    out = tmp_path / "payload.bin"
+    common = [
+        "pack",
+        "--kernel",
+        str(kernel),
+        "--out",
+        str(out),
+        "--board",
+        "virt",
+        "--ramdisk",
+        str(ramdisk),
+    ]
+
+    assert main([*common, "--cmdline", "serial=1"]) == 1
+    assert RAMDISK_ROOT in capsys.readouterr().err
+    assert not out.exists()
+
+    assert main([*common, "--cmdline", f"serial=1 {RAMDISK_ROOT}"]) == 0
+    _, segments, adt, _ = parse_payload(out.read_bytes())
+    assert len(segments) == 2
+    assert ramdisk_of(adt) == (0x03000000 + 0x4000 + (segments[1].vmaddr - vmaddr), 0x4000)
+
+
+def ramdisk_of(adt: bytes) -> tuple[int, int]:
+    """The ``<base, size>`` pair of ``/chosen/memory-map/RAMDisk``, as XNU reads
+    it (``IOFindBSDRoot``: two native ``uintptr_t``).
+
+    A property is its name padded to 32 bytes, a 32-bit length, then the value
+    (``tools.adt.adt._serialize``)."""
+    property_header = b"RAMDisk".ljust(32, b"\0") + struct.pack("<I", 16)
+    index = adt.index(property_header) + len(property_header)
+    return struct.unpack_from("<QQ", adt, index)
 
 
 def test_info_text_mentions_segments() -> None:
@@ -118,4 +205,159 @@ def test_info_text_mentions_segments() -> None:
     blob, _ = build_payload(image)
     text = info_text(blob)
     assert "segments:   1" in text
-    assert "phys_base:  0x0000000002000000" in text
+    # The header's own link address, and a base 16 MiB into a 32 MiB block like it.
+    assert "virt_base:  0xfffffff007004000" in text
+    assert "phys_base:  0x0000000003000000" in text
+    assert "header:     0xfffffff007004000, in the lowest segment" in text
+
+
+def make_prelinked_macho() -> tuple[bytes, int, int, int]:
+    """A kernel whose kext segment lies below its Mach-O header, as a prelinker emits one
+    with a negative slide: ``__TEXT`` (the header) at its link address, ``__PRELINK_TEXT``
+    40 MiB under it, ``__PRELINK_INFO`` above.
+
+    The bytes are built here: three one-page segments, each with a marker word.
+    Returns the image, the header's address, the lowest segment's address and the entry.
+    """
+    header_va = 0xFFFFFFF007004000
+    prelink_va = header_va - 0x2800000
+    info_va = header_va + 0x10000
+    entry = header_va + 0x100
+
+    def segment(name: bytes, vmaddr: int, fileoff: int) -> bytes:
+        return struct.pack(
+            "<II16s4QIIII",
+            0x19,  # LC_SEGMENT_64
+            72,
+            name.ljust(16, b"\0"),
+            vmaddr,
+            0x1000,
+            fileoff,
+            0x1000,
+            7,
+            5,
+            0,
+            0,
+        )
+
+    unix_thread = bytearray(288)
+    struct.pack_into("<II", unix_thread, 0, 0x5, 288)  # LC_UNIXTHREAD
+    struct.pack_into("<II", unix_thread, 8, 6, 68)  # ARM_THREAD_STATE64
+    struct.pack_into("<Q", unix_thread, 272, entry)
+
+    # The order a prelinker leaves: the placeholders stay where the kernel had them.
+    commands = (
+        segment(b"__TEXT", header_va, 0)
+        + segment(b"__PRELINK_TEXT", prelink_va, 0x1000)
+        + segment(b"__PRELINK_INFO", info_va, 0x2000)
+        + bytes(unix_thread)
+    )
+    macho_header = struct.pack(
+        "<IiiIIIII",
+        0xFEEDFACF,
+        0x0100000C,
+        0,
+        2,  # MH_EXECUTE
+        4,
+        len(commands),
+        0,
+        0,
+    )
+    image = bytearray(0x3000)
+    image[:32] = macho_header
+    image[32 : 32 + len(commands)] = commands
+    image[0x800:0x808] = b"DTVKRNL!"
+    image[0x1800:0x1808] = b"DTVKEXT!"
+    image[0x2800:0x2808] = b"DTVINFO!"
+    return bytes(image), header_va, prelink_va, entry
+
+
+# A base the loader takes for that kernel: the page below its image is 0xfffffff004800000,
+# 8 MiB into a 32 MiB block, as 0x42800000 is in physical memory.
+PHYS_BASE_PRELINKED = 0x42800000
+
+
+def test_parse_macho_names_the_segment_of_the_header_when_kexts_precede_it() -> None:
+    image, header_va, prelink_va, entry = make_prelinked_macho()
+    macho = parse_macho(image)
+    assert macho.header_vmaddr == header_va
+    assert macho.entry == entry
+    assert [(seg.name, seg.vmaddr, seg.source_offset) for seg in macho.segments] == [
+        ("__TEXT", header_va, 0),
+        ("__PRELINK_TEXT", prelink_va, 0x1000),
+        ("__PRELINK_INFO", header_va + 0x10000, 0x2000),
+    ]
+
+
+def test_pack_takes_the_lowest_segment_as_the_base_when_kexts_precede_the_header() -> None:
+    image, header_va, prelink_va, entry = make_prelinked_macho()
+    blob, header = build_payload(image, phys_base=PHYS_BASE_PRELINKED, board="virt")
+    # The base is the lowest segment: the page the loader puts at phys_base + 16 KiB.
+    assert header.virt_base == prelink_va
+    assert header.entry_va == entry
+    assert header.nsegs == 3
+    _, segments, _, _ = parse_payload(blob)
+    assert [seg.vmaddr for seg in segments] == [header_va, prelink_va, header_va + 0x10000]
+    # The header is still the first byte of __TEXT's data, which the loader copies to
+    # phys_base + 16 KiB + (vmaddr - virt_base) (bootloader/src/boot.c): 40 MiB above the base.
+    assert blob[segments[0].file_offset : segments[0].file_offset + 4] == bytes.fromhex("cffaedfe")
+    where_the_loader_puts_the_header = header.phys_base + 0x4000 + (header_va - header.virt_base)
+    assert where_the_loader_puts_the_header == PHYS_BASE_PRELINKED + 0x4000 + 0x2800000
+    assert blob[segments[1].file_offset + 0x800 : segments[1].file_offset + 0x808] == b"DTVKEXT!"
+    assert blob[segments[2].file_offset + 0x800 : segments[2].file_offset + 0x808] == b"DTVINFO!"
+
+
+def test_pack_refuses_a_base_the_loader_refuses() -> None:
+    image, _, _, _ = make_prelinked_macho()
+    # The base of the QEMU runs suits a kernel whose page below the image is 16 MiB into a
+    # 32 MiB block. This kernel's is at the start of one: the loader would stop on it.
+    with pytest.raises(ValueError, match="kernel base is not aligned like its link address"):
+        build_payload(image, phys_base=0x43000000, board="virt")
+
+
+def test_pack_refuses_the_header_as_the_base_when_kexts_precede_it() -> None:
+    image, header_va, prelink_va, _ = make_prelinked_macho()
+    with pytest.raises(ValueError, match=f"below virt_base 0x{header_va:x}") as excinfo:
+        build_payload(image, virt_base=header_va, phys_base=0x43000000, board="virt")
+    # No segment may sit below the base: the lowest address is the one to give.
+    assert f"the address of the lowest segment, 0x{prelink_va:x} here" in str(excinfo.value)
+
+
+def test_ramdisk_goes_behind_the_last_segment_of_a_prelinked_kernel() -> None:
+    image, header_va, _, _ = make_prelinked_macho()
+    blob, _ = build_payload(
+        image,
+        board="virt",
+        phys_base=PHYS_BASE_PRELINKED,
+        ramdisk_image=b"dtv-init",
+        cmdline=RAMDISK_ROOT,
+    )
+    _, segments, _, _ = parse_payload(blob)
+    # __PRELINK_INFO ends at header + 0x11000: the next 16 KiB page.
+    assert segments[-1].vmaddr == header_va + 0x14000
+
+
+def test_info_text_says_where_the_header_is() -> None:
+    image, header_va, prelink_va, _ = make_prelinked_macho()
+    blob, _ = build_payload(image, phys_base=PHYS_BASE_PRELINKED, board="virt")
+    text = info_text(blob)
+    assert "segments:   3" in text
+    assert f"virt_base:  0x{prelink_va:016x}" in text
+    assert f"header:     0x{header_va:016x}, 1 segment below it" in text
+
+
+def test_pack_command_names_the_rule_the_loader_applies(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    image, header_va, _, _ = make_prelinked_macho()
+    kernel = tmp_path / "kernel"
+    kernel.write_bytes(image)
+    out = tmp_path / "payload.bin"
+    common = ["pack", "--kernel", str(kernel), "--out", str(out), "--board", "virt", "--phys-base"]
+
+    assert main([*common, "0x43000000"]) == 1
+    assert "kernel base is not aligned like its link address" in capsys.readouterr().err
+    assert not out.exists()
+
+    assert main([*common, hex(PHYS_BASE_PRELINKED)]) == 0
+    assert f"header:     0x{header_va:016x}, 1 segment below it" in info_text(out.read_bytes())

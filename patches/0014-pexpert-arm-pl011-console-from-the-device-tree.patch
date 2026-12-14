@@ -1,0 +1,250 @@
+From b175cd45a0d6efb5656d1d7f67621aed33857da0 Mon Sep 17 00:00:00 2001
+From: elkir0 <anthony.dhaene@gmail.com>
+Date: Sat, 5 Dec 2026 19:16:49 -0400
+Subject: [PATCH 14/18] pexpert/arm: a polled PL011 console that takes its
+ address from the device tree
+
+The PL011 code of this release is the VMAPPLE driver: it looks for a node
+named uart0 and programs the baud divisor for 38400 baud on the clock of the
+virtual machine.  A board whose firmware has already set the line up, such as
+the BCM2712 (115200 8N1 on the Raspberry Pi 5), cannot use it: the divisor is
+a function of a reference clock this release has no driver to read, and
+rewriting it for a guessed clock would silence the console.
+
+This adds a second driver, compiled when a board header defines PL011_UART:
+
+  - the register block is the node whose "compatible" is "arm,pl011"; its
+    "reg" is an offset into the SoC (the base of /arm-io) and a size, so the
+    same kernel follows whatever the device tree of the board says;
+  - init masks and clears the interrupts, sets 8N1 with the FIFOs and enables
+    the UART; ibrd and fbrd are never written, the firmware's divisor is
+    inherited;
+  - transmit and receive are polled; the driver takes no interrupt.
+
+pexpert/pexpert/arm/pl011.h carries the register map (ARM DDI 0183).
+
+Signed-off-by: elkir0 <anthony.dhaene@gmail.com>
+---
+ pexpert/arm/pe_serial.c      | 80 ++++++++++++++++++++++++++++++++++++
+ pexpert/pexpert/arm/Makefile |  3 +-
+ pexpert/pexpert/arm/pl011.h  | 76 ++++++++++++++++++++++++++++++++++
+ pexpert/pexpert/arm/protos.h |  1 +
+ 4 files changed, 159 insertions(+), 1 deletion(-)
+ create mode 100644 pexpert/pexpert/arm/pl011.h
+
+diff --git a/pexpert/arm/pe_serial.c b/pexpert/arm/pe_serial.c
+index 997a4ab..83da577 100644
+--- a/pexpert/arm/pe_serial.c
++++ b/pexpert/arm/pe_serial.c
+@@ -24,6 +24,7 @@
+ #include <pexpert/protos.h>
+ #include <pexpert/device_tree.h>
+ #include <pexpert/arm/consistent_debug.h>
++#include <pexpert/arm/pl011.h>
+ #include <pexpert/arm64/board_config.h>
+ #include <arm64/proc_reg.h>
+ #include <pexpert/arm/protos.h>
+@@ -681,6 +682,72 @@ SECURITY_READ_ONLY_LATE(static struct pe_serial_functions) vmapple_uart_serial_f
+ 
+ /*****************************************************************************/
+ 
++#ifdef PL011_UART
++
++/*
++ * The PL011 of a board whose firmware has already set the line up: the
++ * BCM2712 (Raspberry Pi 5), 115200 8N1 from the firmware.  The register block
++ * is found in the device tree by serial_init(), so the same code serves the
++ * board and the QEMU model of a board with a PL011.
++ *
++ * The baud rate divisor is inherited.  The kernel does not know the UART's
++ * reference clock, and reprogramming IBRD/FBRD for a guessed clock would only
++ * silence the console.
++ */
++static pl011_registers_t *pl011_registers = NULL;
++
++static unsigned int
++pl011_uart_transmit_ready(void)
++{
++	return (unsigned int)((pl011_registers->fr & PL011_FR_TXFF) == 0);
++}
++
++static void
++pl011_uart_transmit_data(uint8_t c)
++{
++	pl011_registers->dr = (uint32_t)c;
++}
++
++static unsigned int
++pl011_uart_receive_ready(void)
++{
++	return (unsigned int)((pl011_registers->fr & PL011_FR_RXFE) == 0);
++}
++
++static uint8_t
++pl011_uart_receive_data(void)
++{
++	return (uint8_t)(pl011_registers->dr & 0xff);
++}
++
++static void
++pl011_uart_init(void)
++{
++	/* Line control is written only while the UART is disabled. */
++	pl011_registers->cr = PL011_CR_TX_ENABLE | PL011_CR_RX_ENABLE;
++
++	pl011_registers->imsc = 0;
++	pl011_registers->icr = PL011_INT_ALL;
++
++	pl011_registers->lcr_h = PL011_LCR_8N1;
++
++	pl011_registers->cr = PL011_CR_UART_ENABLE | PL011_CR_TX_ENABLE | PL011_CR_RX_ENABLE;
++}
++
++SECURITY_READ_ONLY_LATE(static struct pe_serial_functions) pl011_uart_serial_functions =
++{
++	.init = pl011_uart_init,
++	.transmit_ready = pl011_uart_transmit_ready,
++	.transmit_data = pl011_uart_transmit_data,
++	.receive_ready = pl011_uart_receive_ready,
++	.receive_data = pl011_uart_receive_data,
++	.device = SERIAL_PL011_UART
++};
++
++#endif /* PL011_UART */
++
++/*****************************************************************************/
++
+ /**
+  * Output @str onto every registered serial interface by polling.
+  *
+@@ -802,6 +869,19 @@ serial_init(void)
+ 	}
+ #endif /* VMAPPLE_UART */
+ 
++#ifdef PL011_UART
++	/* The node is named by what it is, not by where it sits: the first PL011 of
++	 * the tree is the console.  Its "reg" is an offset into the SoC and a size. */
++	if (SecureDTFindEntry("compatible", "arm,pl011", &entryP) == kSuccess) {
++		SecureDTGetProperty(entryP, "reg", (void const **)&reg_prop, &prop_size);
++		pl011_registers = (pl011_registers_t *)ml_io_map(soc_base + *reg_prop, *(reg_prop + 1));
++	}
++
++	if (pl011_registers != NULL) {
++		register_serial_functions(&pl011_uart_serial_functions);
++	}
++#endif /* PL011_UART */
++
+ #ifdef DOCKCHANNEL_UART
+ 	uint32_t no_dockchannel_uart = 0;
+ 	if (SecureDTFindEntry("name", "dockchannel-uart", &entryP) == kSuccess) {
+diff --git a/pexpert/pexpert/arm/Makefile b/pexpert/pexpert/arm/Makefile
+index d1d82e0..945a5de 100644
+--- a/pexpert/pexpert/arm/Makefile
++++ b/pexpert/pexpert/arm/Makefile
+@@ -16,7 +16,8 @@ PRIVATE_KERNELFILES = \
+ 	dockchannel.h \
+ 	PL192_VIC.h \
+ 	protos.h \
+-	apple_uart_regs.h
++	apple_uart_regs.h \
++	pl011.h
+ 
+ # Headers installed into System.framework/PrivateHeaders (userspace internal SDK only).
+ INSTALL_SF_MD_LCL_LIST = $(PRIVATE_DATAFILES)
+diff --git a/pexpert/pexpert/arm/pl011.h b/pexpert/pexpert/arm/pl011.h
+new file mode 100644
+index 0000000..2409c0c
+--- /dev/null
++++ b/pexpert/pexpert/arm/pl011.h
+@@ -0,0 +1,76 @@
++/*
++ * PL011, the ARM PrimeCell UART (ARM DDI 0183).  The console of the BCM2712.
++ *
++ * The register block is 4 KiB wide; only the registers the console needs are
++ * named.  The baud rate divisor (ibrd, fbrd) is deliberately never written by
++ * the kernel: it is a function of the UART's reference clock, which this
++ * release has no clock driver to read, and the firmware has already programmed
++ * it (115200 8N1 on the Raspberry Pi 5).
++ */
++
++#ifndef _PEXPERT_ARM_PL011_H
++#define _PEXPERT_ARM_PL011_H
++
++#include <stdint.h>
++
++typedef struct pl011_registers {
++	/* 0x00 */ volatile uint32_t       dr;             /* Data */
++	/* 0x04 */ volatile uint32_t       ecr;            /* Error clear (RSR on read) */
++	/* 0x08 */ uint32_t                reserved0[4];
++	/* 0x18 */ volatile uint32_t       fr;             /* Flag */
++	/* 0x1C */ uint32_t                reserved1;
++	/* 0x20 */ volatile uint32_t       ilpr;           /* IrDA low-power counter */
++	/* 0x24 */ volatile uint32_t       ibrd;           /* Integer baud rate divisor */
++	/* 0x28 */ volatile uint32_t       fbrd;           /* Fractional baud rate divisor */
++	/* 0x2C */ volatile uint32_t       lcr_h;          /* Line control */
++	/* 0x30 */ volatile uint32_t       cr;             /* Control */
++	/* 0x34 */ volatile uint32_t       ifls;           /* Interrupt FIFO level select */
++	/* 0x38 */ volatile uint32_t       imsc;           /* Interrupt mask set/clear */
++	/* 0x3C */ volatile uint32_t       ris;            /* Raw interrupt status */
++	/* 0x40 */ volatile uint32_t       mis;            /* Masked interrupt status */
++	/* 0x44 */ volatile uint32_t       icr;            /* Interrupt clear */
++} pl011_registers_t;
++
++/* Flag register (fr) */
++#define PL011_FR_TXFE           0x80u   /* Transmit FIFO empty */
++#define PL011_FR_RXFF           0x40u   /* Receive FIFO full */
++#define PL011_FR_TXFF           0x20u   /* Transmit FIFO full */
++#define PL011_FR_RXFE           0x10u   /* Receive FIFO empty */
++#define PL011_FR_BUSY           0x08u   /* UART busy transmitting */
++
++/* Line control register (lcr_h) */
++#define PL011_LCR_BREAK         0x01u   /* Send break */
++#define PL011_LCR_PARITY_ENABLE 0x02u
++#define PL011_LCR_EVEN_PARITY   0x04u
++#define PL011_LCR_TWO_STOP_BITS 0x08u
++#define PL011_LCR_FIFO_ENABLE   0x10u
++#define PL011_LCR_WLEN_5        0x00u
++#define PL011_LCR_WLEN_6        0x20u
++#define PL011_LCR_WLEN_7        0x40u
++#define PL011_LCR_WLEN_8        0x60u
++
++#define PL011_LCR_8N1           (PL011_LCR_WLEN_8 | PL011_LCR_FIFO_ENABLE)
++
++/* Control register (cr) */
++#define PL011_CR_UART_ENABLE    0x001u
++#define PL011_CR_SIR_ENABLE     0x002u
++#define PL011_CR_SIR_LOWPWR     0x004u
++#define PL011_CR_LOOPBACK       0x080u
++#define PL011_CR_TX_ENABLE      0x100u
++#define PL011_CR_RX_ENABLE      0x200u
++
++/* Interrupt mask (imsc) and interrupt clear (icr) share these bits */
++#define PL011_INT_RI            0x001u
++#define PL011_INT_CTS           0x002u
++#define PL011_INT_DCD           0x004u
++#define PL011_INT_DSR           0x008u
++#define PL011_INT_RX            0x010u   /* Receive interrupt */
++#define PL011_INT_TX            0x020u   /* Transmit interrupt */
++#define PL011_INT_RT            0x040u   /* Receive timeout */
++#define PL011_INT_FE            0x080u   /* Framing error */
++#define PL011_INT_PE            0x100u   /* Parity error */
++#define PL011_INT_BE            0x200u   /* Break error */
++#define PL011_INT_OE            0x400u   /* Overrun error */
++#define PL011_INT_ALL           0x7ffu
++
++#endif /* ! _PEXPERT_ARM_PL011_H */
+diff --git a/pexpert/pexpert/arm/protos.h b/pexpert/pexpert/arm/protos.h
+index 404b50b..bf0d9b7 100644
+--- a/pexpert/pexpert/arm/protos.h
++++ b/pexpert/pexpert/arm/protos.h
+@@ -47,6 +47,7 @@ typedef enum serial_device {
+ 	SERIAL_DOCKCHANNEL=0x2,
+ 	SERIAL_PI3_UART=0x4,
+ 	SERIAL_VMAPPLE_UART=0x8,
++	SERIAL_PL011_UART=0x20,
+ 	SERIAL_DCC_UART=0x10
+ } serial_device_t;
+ 
+-- 
+2.52.0
+

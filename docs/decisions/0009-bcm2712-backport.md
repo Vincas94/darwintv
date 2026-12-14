@@ -24,6 +24,13 @@ BCM2712 port (`MASTER.arm64.bcm2712`, `BCM2712.h`, `BCM2712PlatformExpert.cpp`,
 (`xnu-8796.101.5`), 33 commits ahead and 2 behind `rel/xnu-8796`. It is not descended from
 `xnu-8796.141.3`.
 
+> **Correction, 2026-12-05.** The paragraph above is true of ancestry only. The fork's history
+> is a chain of single-parent release snapshots, and the port's 23 commits sit on the last of
+> them, `xnu-12377.121.6`; the other 10 of the 33 are the snapshots between that and
+> `aca3bea`. The backport therefore carries every hunk across one kernel generation, not
+> across 33 commits. The decision is unchanged; its cost is higher than it looked. See
+> `docs/facts.md` ("`xnu-on-pi` base") and `docs/research/2026-12-05-xnu-on-pi-reference.md`.
+
 That branch also:
 
 - uses a **4 KiB** granule and explicitly says not to define `__ARM_16K_PG__`;
@@ -68,3 +75,19 @@ The older `xnu-on-pi5` branch is still the RPI4 port (`RPI4.h`, `pe_gicv2.c`,
   different userland or a page-size translation layer.
 - **IOKit GIC first:** deferred; more complete but a larger first step than the timer/console
   path. Revisit when SDHCI/display IRQs land.
+
+> **Note, 2026-12-05.** The pexpert GICv2 path of point 4 exists: `patches/0021`
+> (`pexpert/arm/pe_gicv2.c`) brings the timer's interrupt to `rtclock_intr()` for the boot CPU, and
+> nothing else is enabled. It takes that interrupt as an **IRQ**, not as a FIQ: the timer stays in
+> Group 0 with `FIQEn` 0, or is Group 1 in a Non-secure view, so it goes through `fleh_irq` and the
+> handler of `ml_install_interrupt_handler()`, and nothing changes in osfmk. A FIQ would need the
+> acknowledge and the end of interrupt written inside `sleh_fiq()`. The IOKit controller remains the
+> path for drivers: it attaches where patch 0021 does and publishes the SPIs. The decision is
+> unchanged.
+
+> **Note, 2026-12-06.** The pexpert path carries more than the timer since `patches/0041`: the
+> entry of the IRQ gives every shared peripheral interrupt to the handler installed for its ID,
+> and `patches/0042` makes the receive interrupt of the console the first client (taken on the
+> board at 18:46). A driver built into the kernel takes its own through `pe_gicv2_configure()`,
+> `pe_gicv2_install()` and `pe_gicv2_enable()`. The IOKit controller stays planned (0043 in
+> `docs/patches.md`): the decision is unchanged, and the SPIs work before it.

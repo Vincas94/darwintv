@@ -18,8 +18,9 @@ struct boot_video {
  * XNU arm64 boot_args, Revision 2 / Version 2.
  * Source: pexpert/pexpert/arm64/boot.h in xnu-8796.141.3.
  *
- * The M1 loader does not fill this yet. It is here so the next patch has one
- * definition shared by the loader, the ADT writer and the tests.
+ * One definition shared by the loader, the ADT writer and the tests. Video is
+ * the framebuffer of the bootloader when its log states one (fdt_framebuffer);
+ * its address is physical, bit 0 set, as XNU's initialize_screen reads it.
  */
 struct boot_args {
 	uint16_t Revision;

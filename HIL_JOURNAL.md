@@ -1,0 +1,1117 @@
+# HIL journal — DarwinTV on a real Raspberry Pi 5
+
+Running log of the hardware-in-the-loop bring-up. Newest experiment last.
+Every entry is: commit → symptom (UART) → diagnosis → result. Facts promoted to
+`docs/facts.md` are marked **A** and cite their serial log.
+
+**Latest milestone reached:** a root shell on the serial console of the Pi 5 (2026-12-06,
+09:43 Atlantic time): XNU, a FAT RAM disk as root, `launchd`, four test programs and the
+prompt `dtv# ` (the entry of 09:20 below); the kernel starts since 10:41 without the loader's
+enable of FP/SIMD (patch 0035), and the loader reads the firmware's tree (the entry of 10:58).
+Since 11:11 the HDMI capture has a frame: four bands painted in the bootloader's framebuffer by
+the test stub (the entry of 11:07). Since 12:50 the kernel has the whole memory of the board:
+255,606 free pages, the hole between the banks withheld (the entry of 12:50); a program has
+written and read 2.5 GiB of it (13:44). Since 14:07 the console of the kernel is on HDMI, in
+the framebuffer of the bootloader that the loader describes (the entry of 13:43). Since 18:46
+the kernel takes a shared peripheral interrupt of the BCM2712 on the board, the receive
+interrupt of its console, on SPI 120 (the entry of 16:26). Before it, the same night and morning: XNU on the
+board for the first time (2026-12-06 04:46, after the EEPROM change and the network boot of
+2026-12-05 23:20), and the DarwinTV card booting by itself (08:10).
+
+**Bench:** see `docs/hardware/test-rig.md`; tools in `hil_tools/` (`README.md`).
+The PiKVM keeps UTC: its file times and logs are four hours ahead of the Atlantic times of
+this journal.
+
+**End of the work:** closed for its author on 2026-12-06, evening, and published (`NEXT_TASK.md`).
+The board has been off since 18:47:29, the TFTP root empty, the DHCP and TFTP service
+uninstalled, the EEPROM untouched.
+
+## State of the DUT
+
+| Item | Value | Since |
+|---|---|---|
+| EEPROM bootloader | `086b83e3`, 2026/05/26 16:01:25, `BUILD_TIMESTAMP=1779807685`; never to be updated (`rpi-eeprom-update` would flash a newer release) | factory/previous owner |
+| EEPROM config | `BOOT_UART=1`, `POWER_OFF_ON_HALT=0`, `BOOT_ORDER=0xf12` (upper slot; the lower one keeps `0xf461`): network first, then the SD card | 2026-12-05 23:33, the one EEPROM write |
+| SD card | the DarwinTV card (16 GB: FAT32 `BOOT` with the loader at `0x80000` and a known-good payload, empty HFS+ `TVOS`), put in the board by Anthony on 2026-12-06; the NAS card (NasPi) is out of the board | 2026-12-06 |
+| Power | off since 18:47:29, by the plug, `hil-power off --wait-sd 0` | 2026-12-06 |
+
+## Experiments
+
+### 2026-12-05 — Phase 0: harness bring-up (upstream `625d968`, branch `hil/pi5-bringup`)
+
+**PiKVM identity.** `~/.ssh/known_hosts` (Anthony's global file) holds three
+keys for the PiKVM's own address (lines 177–179) that no longer match the
+host. Not touched. Identity established independently: an ARP MAC with the
+Raspberry Pi OUI, the documented eth0 MAC + 1 of the same Pi 4 (the address
+is kept out of the tree), PiKVM API `/api/info` answering
+`pikvm`, `kvmd 4.213-1`, kernel `6.12.105-1-rpi`. Host key pinned
+(`SHA256:/1Dl2SnNgNBHfZfi+ciCXkeFsCTH9fSq2Eq2cQBP5Jw`) in the bench-private
+`~/.ssh/darwintv_hil_known_hosts`; the tools use `-F none` so the global SSH
+config is never consulted.
+
+**PiKVM provisioning** (`hil setup`): `eth0` static `192.168.77.1/24`
+(`ConfigureWithoutCarrier=yes`, no gateway, no DNS), `darwintv-netboot.service`
+(dnsmasq 2.93: DHCP `192.168.77.10–50` + TFTP `/srv/tftp`, `port=0`, bound to
+`eth0` only), TFTP root on the read-only root filesystem. Result: **PASS**, and
+**PASS again after a full PiKVM reboot** (key, address, service and `ro` root
+all survived). The original `eth0.network` is kept as
+`eth0.network.darwintv.orig`; it differed slightly from the notes
+(`DNSSEC=no`, `ClientIdentifier=mac`, `RouteMetric=10` under `[DHCP]`).
+
+**Host reference.** `./scripts/bootstrap.sh`, `make check`, `make loader` for
+`pi5` / `qemu-raspi4b` / `qemu-virt`, `make qemu` (raspi4b banner): all pass on
+the Mac. No `aarch64-linux-gnu-gcc` on macOS: `hil_tools/cross/bin/` wraps the
+Android NDK clang 19 + lld 19 (`--target=aarch64-none-elf`). lld rejects the
+GNU-only `--no-warn-rwx-segments` of the upstream Makefile and clang refuses a
+link-only `--ld-path` under `-Werror -c`: both are handled in the wrapper, the
+Makefile is unchanged. `make fetch-dtb` fails: the upstream blob pin
+(`30c8179…`) no longer matches `raspberrypi/firmware` master (`8a2e69fd…`).
+
+**E1 — 16:24, "SD boot reference"** (expecting `NasPi login:` at +27 s).
+`hil run --timeout 80`: capture ready, cycle (3 s off), power-on 16:24:22.
+UART: `RPi: BOOTSYS` at boot +3.14 s, `RPi: BOOTLOADER` at +6.27 s, then
+`Boot mode: SD (01) order f4` → `Failed to open device: 'sdcard' (cmd 371a0010
+status 1fff0001)` → `Boot mode: USB-MSD (04) order f` → `USB MSD stopped.
+Timeout: 25 seconds` → `RESTART`, looping. HDMI: bootloader diagnostic screen.
+Diagnosis: first read as "card detected (`SD_OC: 0`) but silent". **Wrong.**
+Anthony: the NasPi SD card had been removed between the bench notes and this
+run. The diagnostic screen says it plainly: `SD: card not detected`.
+
+**E2 — 16:29, same cycle after 74 s off** (the board had been off ≥ 15 min
+before E1 as well). Identical failure, same timings (+3.19 s, +6.32 s).
+Result: the "too short power cut" hypothesis is dead; no hardware fault.
+Useful by-products, now facts A: the full boot log with no boot medium
+(`logs/uart_20261205-162854.log`, `logs/screen_20261205-162854.jpg`).
+
+**Tool bugs found by E1/E2, fixed in `hil_tools/`:**
+log lines written without newline; remote `READY` taken for an ssh diagnostic;
+relative log paths from `hil run`; `hil-uart` killed with SIGTERM left its
+remote `pyserial` process holding the port (now: 0.5 s abort polling + a 2 s
+heartbeat on the remote side, so a closed session is noticed even with a silent
+UART); `hil setup --reboot` gave up on the first slow SSH after boot.
+
+### 2026-12-05, 16:35–21:30 — host work while the DUT is off
+
+The Pi 5 was powered off at 16:32:01 and stays off until Anthony says the
+NasPi card is back in place. Nothing below touched the plug.
+
+**E3 — QEMU, "loader → handoff → stub".** Command (the NDK wrappers are
+needed on a Mac for the loader build inside it):
+
+    CROSS_COMPILE="$PWD/hil_tools/cross/bin/aarch64-linux-gnu-" \
+    make qemu BOARD=qemu-virt-dtb \
+        QEMU_EXTRA="-initrd build/test-payload-qemu-virt-dtb.bin"
+
+The `virt` machine boots a raw image the way the Pi firmware does (image at
+a fixed address, device tree in `x0`). Loader: `fdt: model linux,dummy-virt`,
+`fdt: memory 0x40000000+0x80000000`, `kernel: 0x4020000`, `entry:
+0x40204000`, `mem: 0x7fe00000`, `ram end: 0xc0000000`, `adt: 0x40208000`,
+`args: 0x4020c000`. Stub: `el: 1`, `x0: 0x4020c000`, `x1`–`x3: 0`,
+`sctlr: 0x30d00800`, `dramBase 0x4020000`, `dramSize 0x7fe00000`,
+`timebase 0x3b9aca0` (62.5 MHz, the QEMU counter). Result: **PASS**. This
+is a toolchain and logic check, not a hardware fact.
+
+**E4 — QEMU, same chain, loader of `71ec6ec` against a stub that checks
+XNU's own rule.** Read from `osfmk/arm64/start.s` (xnu-8796.141.3), not
+guessed: XNU moves `virtBase` and `physBase` to the address its Mach-O
+header really is at, then maps its image with `VA = virtBase + (PA -
+physBase)` using whole L2 blocks (32 MiB at 16 KiB pages), the block index
+taken from the virtual address and the physical side masked to the block.
+Two consequences the first stub could not see, because it runs wherever it
+is put:
+
+- `boot_args.virtBase` has to name the page below the image. The loader
+  gave the header's address: the stub, now checking `virtBase + (entryPA -
+  physBase)` against its link address, says `xnu layout: WRONG by 0x4000`
+  on the loader of `71ec6ec`.
+- The kernel cannot be loaded at `0x02000000`. XNU's link base
+  (`0xfffffff007000000`) is 16 MiB into a 32 MiB block, so the physical
+  base must be as well: `0x03000000`. xnu-on-pi gets away with
+  `0x02000000` only because it runs 4 KiB pages (2 MiB blocks).
+
+After the fix (stub linked at XNU's `ARM64_LINK_ADDR`, base `0x43000000`
+under QEMU): `virtBase: 0xfffffff007000000`, `physBase: 0x43000000`,
+`mapped` = `linked` = `0xfffffff007004000`, **`xnu layout: ok`**. The
+loader now refuses a base that does not sit in its block like the link
+address, and the packer takes `virt_base` from the kernel's own header.
+Result: **PASS** (logic), still to be confirmed with a real kernel.
+
+**E5 — host, "xnu-8796.141.3 + `patches/` → kernel", with Xcode and no
+KDK.** Command:
+
+    scripts/build-xnu.sh -j10
+
+Result: `third_party/xnu/BUILD/obj/RELEASE_ARM64_BCM2837/mach.release.bcm2837`,
+9,605,976 bytes, **0 undefined symbol**, 5813 defined, `LC_BUILD_VERSION`
+platform iOS, sdk 27.2, ld 27106.1. Header at `0xfffffff007004000` (the link
+address `start.s` expects), entry `0xfffffff00715d488`. 91.8 s for the full
+build on an M4, with Xcode 27.2 (clang 21.0.0). Packed for a later QEMU run:
+`build/xnu-probe/payload.bin`, 9,608,808 bytes, 10 segments, `phys_base
+0x03000000`, command line `debug=0xc serial=1 cpus=1 keepsyms=1 -noprogress`.
+Result: **BUILT**. It is Apple's `BCM2837` configuration, the Pi 3's SoC: a
+toolchain proof, not a Pi 5 kernel, and nothing has booted it.
+
+**E6 — QEMU, "loader → handoff → BCM2712 kernel".** The kernel of
+`patches/0014`–`0018`, built with `scripts/build-xnu.sh -j10
+MACHINE_CONFIGS=BCM2712` (10,131,136 bytes, **0 undefined symbol**,
+1 min 24), packed for the `virt` machine (10,133,936 bytes) and booted
+with the command of E3, the payload in place of the stub:
+
+    CROSS_COMPILE="$PWD/hil_tools/cross/bin/aarch64-linux-gnu-" \
+    make qemu BOARD=qemu-virt-dtb QEMU_EXTRA="-initrd build/xnu-virt/payload.bin"
+
+    Darwin Kernel Version 22.6.0: Sat Dec  5 21:14:24 AST 2026; ...RELEASE_ARM64_BCM2712
+    pmap_startup() init/release time: 7890 microsec
+    vm_page_bootstrap: 126838 free pages, 1162 wired pages, (up to 0 of which are delayed free)
+    panic(cpu 0 caller 0xfffffff0077bc200): Unable to find driver for this
+    platform: "linux,dummy-virt". @IOPlatformExpert.cpp:2319
+
+Result: **BANNER**, twice: once by the sub-agent that wrote the patches,
+once by me with a kernel rebuilt from them. The panic is the next step,
+not a fault of this one: a kernel without kexts has no platform driver,
+and the name it complains about was read from the ADT. The 18 patches
+apply in order on a clean checkout of the tag and reproduce the working
+tree exactly. Not a hardware result: the Pi 5 is still off. Log:
+`build/e6/xnu.log`.
+
+**E7 — QEMU, "loader → BCM2712 kernel → platform, timer, `bsd_init`".**
+The kernel of `patches/0014`–`0021`, built with
+`scripts/build-xnu.sh -j10 MACHINE_CONFIGS=BCM2712` (10,133,008 bytes,
+**0 undefined symbol**), booted with the command of E6 plus
+`-d int -D build/e7/int.log` (QEMU's own exception trace). Result:
+
+    BCM2712: GICv2 distributor 0x8000000, CPU interface 0x8010000: up to
+    288 interrupts, 4 CPU interfaces, security extensions 0; timer interrupt
+    27 on the IRQ line
+    Darwin Kernel Version 22.6.0: Sat Dec  5 22:51:44 AST 2026; ...
+    MAC Framework successfully initialized
+    mcache: 1 CPU(s), 64 bytes CPU cache line size
+    mbinit: done [64 MB total pool size, (42/21) split]
+    panic(cpu 0 caller 0xfffffff007591130): pthread kernel extension not
+    loaded (function table is NULL). @pthread_shims.c:318
+
+and, in QEMU's trace, `Taking exception 5 [IRQ] on CPU 0` from
+`0xfffffff0072f07a0` to the vector at `+0x80`, then the exception return.
+Result: **BSD_INIT under QEMU**. Measured by me: an IRQ is taken before the
+panic. Measured by the step-2 sub-agent through the debugger, and read
+again by me in its logs (`/tmp/dtv-ref/bcm2712/step2/run/11-*`): that IRQ
+is the timer (`timer_irqs=1`, XNU's `timer_cnt 1`), and deadlines
+programmed at 10 and 20 ms fire 10.02 and 20.02 ms later through
+`rtclock_intr`. The panic is the next step, not a fault of this one: a
+kernel without kexts has no pthread component. Not a hardware result.
+
+**Findings of the afternoon:**
+
+- `make qemu BOARD=qemu-virt-dtb` ran the `raspi4b` machine: the runner
+  takes its board as an argument and the Makefile did not pass it. The
+  command above is what works since `45f0eb2`; the loader commit `71ec6ec`
+  describes an older form of it.
+- The bench unit is a **4 GB** Pi 5 rev 1.1 (`c04171`; `total-size:
+  32Gbit`). The 8 GB / `d04171` recorded upstream is another unit.
+- `xnu-on-pi` is 23 commits on top of `xnu-12377.121.6`. "33 ahead of our
+  pin" counts the 10 release snapshots in between. Corrected in
+  `docs/facts.md`, noted under ADR 0009.
+- `make fetch-dtb` was broken by a stale blob pin. It now fetches from a
+  pinned `raspberrypi/firmware` commit (`f0657da`). The firmware DTB has a
+  640 MiB `memory@0` placeholder and no `/chosen`: only the running
+  firmware can answer Q4.
+- The pre-commit `check-yaml` hook rejected `mkdocs.yml` on an upstream
+  line (mkdocs-material's `!!python/name:` tag). It now checks syntax only;
+  a broken YAML file is still rejected (`7955598`).
+- `xcrun`, without `SDKROOT`, names a CommandLineTools SDK that is not
+  installed on this Mac. Every XNU build command passes `SDKROOT=macosx`.
+- **The KDK is not needed to build the kernel.** `availability.pl` is
+  published (apple-oss-distributions/AvailabilityVersions),
+  `libfirehose_kernel.a` compiles from the published libdispatch against the
+  tree's exported headers, `libcc_kext.a` is Xcode's own
+  `libclang_rt.cc_kext.a`, and the private headers of `Kernel.framework` can
+  be an empty directory (`scripts/xnu/deps.sh`).
+- Xcode 27 does not ship `ctfconvert` or `ctfmerge`: the kernel is built
+  with `DO_CTFMERGE=0` and carries no CTF.
+- XNU's default target `all` needs `env python` and `kextsymboltool`. Only
+  `build` works here: the kernel links, the kext symbol sets are not made.
+- `PLATFORM=MacOSX` breaks the `BCM2837` configuration. The board
+  configurations compile for the embedded platform only, and the kernel is
+  then named `mach.<config>.<machine>`; the script adds `kernel.*` as a link.
+- clang 21 targets `apple-m1` for `-arch arm64 -mkernel` when no `-mcpu` is
+  given, and `MACHINE_FLAGS_ARM64_BCM2837` gives none. A BCM2712
+  configuration has to say `-mcpu=cortex-a76` itself.
+- 13 patches (`0001`–`0013`) are needed to compile and link the published
+  tree. Two of them are behaviour, not build: `IORPC.kernelContent` is added
+  for the `iig` of DriverKit 440 but `IOUserServer.cpp` does not set it
+  (0006), and 35 exports of `config/Private.arm64.exports` are defined by
+  nothing in the tree and are removed (0013). `docs/patches.md` has the list.
+- The pre-commit whitespace hooks rewrote the 13 `.patch` files in place: a
+  blank context line of a unified diff is one space long. Restored from git;
+  `trailing-whitespace` and `end-of-file-fixer` now skip `patches/`.
+- **`deviceTreeP` is a kernel address, not a physical one.** My own fact
+  said the opposite (`docs/facts.md`, `docs/boot-flow.md`: corrected). XNU
+  keeps the pointer as it is given and reads the tree after `arm_vm_init`
+  has dropped the identity map. The first real kernel was silent until the
+  loader handed the tree over at `virtBase + (ADT - physBase)` (`b864bd2`).
+  The stub could not see it: it runs with the MMU off.
+- A stock RELEASE kernel prints nothing of its own: `no_printf_str` turns
+  `printf()` into `_consume_printf_args()`, and `kprintf()` is silent in
+  RELEASE as well. The `BCM2712` configuration keeps the printf strings
+  (0015).
+- Three defects of the published tree, one panic each on the way to the
+  banner: a kalloc zone count written past its array (0016), a null crypto
+  table because nothing registers the crypto module (0017), and the trust
+  cache runtime without image4 (0018).
+- `MACHINE_CONFIGS=BCM2712` on the command line of the build script reached
+  make and nothing else: the summary and the firehose library kept the
+  `BCM2837` defaults. Fixed in `7afee93`.
+- QEMU's `cortex-a76` answers `CTR_EL0 = 0x8444c004`: 64-byte lines, as the
+  kernel assumes for `BCM2712`.
+- **Step 2 (0019–0021).** A platform expert has to live in the kernel
+  (Apple's are kexts), one class for `brcm,bcm2712` and `linux,dummy-virt`;
+  it has to call `ml_set_max_cpus()`, or the boot sleeps for good in
+  `kperf_init_early()` after "keepsyms boot arg specified".
+- `read_random()` called a NULL table as soon as the platform expert
+  started the power domain: nothing in the published tree installs a PRNG.
+  The early DRBG is the generator for good now (0020), seeded by the
+  loader's counter-mixed xorshift: a bring-up kernel's randomness, not a
+  product's.
+- The timer's interrupt is taken as an **IRQ**, through the handler
+  `ml_install_interrupt_handler` stores (0021); nothing changes in osfmk.
+  Only the boot CPU, only the timer.
+- With a `reg`-less timer node, `pe_arm_map_interrupt_controller` mapped
+  the Distributor twice (my brief to the sub-agent said "garbage": wrong,
+  `SecureDTGetProperty` leaves its outputs alone).
+- `printf()` in the IRQ handler panics: "Console I/O from interrupt-disabled
+  context".
+- An HMP `xp` of a GIC Distributor register crashes QEMU 11.1.0.
+
+**Commits on `hil/pi5-bringup` so far:** `cabec0e` harness, `e71bbcd`
+loader reads the firmware device tree, `71ec6ec` loader hands off to XNU,
+`7955598` and `a06e9ba` hook and nav, `a860586` ignore rule, `f0657da` DTB
+pin, `45f0eb2` Pi 5 handoff stub and `make qemu`, `25cdd06` facts of the
+bench, `2feadc1` status, `ca0118f` EEPROM gate (`hil eeprom`), `0e7583d`
+which EEPROM configuration applies where, `b92eaaa` handoff fix (E4),
+`b822dae` UART markers, `15edf87` journal and status, `08c8aad` base of the
+`xnu-on-pi5` branch, `8f14db7` whitespace hooks out of `patches/`, `e00e46f`
+XNU build without the KDK (E5), `527280f` its documentation, `6b711cd` the
+board patches 0014–0018 (E6), `b864bd2` the loader hands the device tree
+over at its kernel address, `22c29ec` the loader prints `CTR_EL0`,
+`5ac112e` the ADT writer takes a board, `7afee93` the build script takes
+its board as an argument, `07200cf` the documentation of step 1, `76ee13a`
+the patches 0019–0021 (E7), `6235310` the documentation of step 2,
+`f6c97f2` the patches 0022–0030 and the pthread kernel library (E9),
+`2ebc641` the RAM disk in the payload and `tools/init/dtv-init` (E9).
+
+**Ready for the board:** `build/netboot/darwintv/` = `kernel8.img` (loader,
+20,296 bytes, kept as `build/xnu-pi5/loader8.step1.img`), `config.txt`
+(`arm_64bit=1`, `kernel_address=0x200000`, `ramfsfile=payload.bin` at
+`0x08000000`), `bcm2712-rpi-5-b.dtb` (firmware `d38af811`, blob
+`8a2e69fd`), `payload.bin` (the stub at `phys_base 0x03000000`, 6,332
+bytes). For the boot after that, `build/xnu-pi5/payload.step2.bin`: the
+`BCM2712` kernel of E7, 10,135,840 bytes, to be copied as `payload.bin`
+(`payload.step1.bin` is the one before it, if step 2 stops too early on
+the board). Then `build/xnu-pi5/payload.step3.bin`: the kernel of E9 with
+its RAM disk, 10,202,800 bytes, 11 segments, command line
+`debug=0xc serial=1 cpus=1 keepsyms=1 -noprogress rd=md0 allow_static_exec`.
+The TFTP root of the PiKVM is `/srv/tftp` with
+no prefix: only `BOOT_ORDER` is to change in the EEPROM, so nothing else
+from `configs/pi5/eeprom-netboot.conf` applies (no `TFTP_IP`, no
+`TFTP_PREFIX_STR`).
+
+**Planned sequence for the `BOOT_ORDER` change** (the one EEPROM write):
+
+1. Anthony confirms the card is in. Power on under capture, let NasPi boot
+   to `login:`, never cut power while it runs.
+2. Read only, `./hil_tools/hil eeprom check`: what `rpi-eeprom-update` says
+   (up to date or not, current and latest build timestamps), the current
+   configuration, whether an update is pending, whether `rpi-eeprom-ab` is
+   there. It prints the one-line change planned.
+3. The tool writes only if the bootloader is **up to date** with the build
+   timestamp measured on the UART (`1779807685`, `086b83e3`). A newer
+   release in the package would be a firmware update, which is not
+   authorized: it refuses, and the question goes to Anthony.
+4. Take the card's own DTB (`hil-deploy --fetch-firmware`), compare it with
+   the firmware one, push the set with `hil-deploy`.
+5. `./hil_tools/hil eeprom apply --yes`: `BOOT_ORDER=0xf12` is the only line
+   that changes. On a Pi 5 the configuration lives inside the EEPROM image,
+   so this reflashes the image: at once if `rpi-eeprom-ab` is installed,
+   else from `recovery.bin` at the next reboot. Never cut the power during
+   it.
+6. UART capture running, `sudo reboot` (needed in the `recovery.bin` case).
+   The board stays powered whatever happens on the screen. It reboots,
+   tries the network first: DHCP and TFTP from the PiKVM, loader banner,
+   stub output.
+7. The stub does not touch the card. Power off from the plug, then tell
+   Anthony the board is off and the card can come out.
+8. Card out: power on again from the plug, with `build/xnu-pi5/
+   payload.step2.bin` as `payload.bin`. About 10 MB over TFTP (Q31 gets
+   its first number), then the GIC line and `Darwin Kernel Version` on the
+   UART (M1b), and however far the kernel gets on the board.
+
+### 2026-12-06, 23:20–02:10 — the kernel's third step, under QEMU
+
+A sub-agent did it on the XNU tree while the bench agent had the Pi 5 (E8).
+Nothing here touched the plug.
+
+**E9 — QEMU, "loader → BCM2712 kernel → RAM-disk root → process 1".**
+The kernel of `patches/0001`–`0030`, built with the command of E7
+(10,167,072 bytes, **0 undefined symbol**), with the first userland program
+as the RAM disk of the payload:
+
+    make -C tools/init
+    .venv/bin/python -m tools.payload pack \
+        --kernel third_party/xnu/BUILD/obj/RELEASE_ARM64_BCM2712/kernel.release.bcm2712 \
+        --phys-base 0x43000000 --mem-size 0x7D000000 --board virt \
+        --ramdisk tools/init/dtv-init \
+        --cmdline "debug=0xc serial=1 cpus=1 keepsyms=1 -noprogress rd=md0 allow_static_exec" \
+        --out build/xnu-virt/payload.bin
+    make qemu BOARD=qemu-virt-dtb QEMU_EXTRA="-initrd build/xnu-virt/payload.bin"
+
+Result (QEMU 11.1.0), after the GIC line and the banner of E7:
+
+    BSD root: md0, major 1, minor 0
+    IOSecureBSDRoot: no platform expert has matched; the root device md0 is not authenticated
+    load_init_program: attempting to load /sbin/launchd
+    dtv-init: process 1 is running, pid 1, from the RAM disk behind /sbin/launchd
+    dtv-init: tick 1
+
+**Diagnosis, one patch per stop** (`docs/patches.md` has them all): the
+pthread panic at `pthread_shims.c:318` (0022, the kernel half of libpthread
+linked into the image); a TCP Fast Open cookie with no key (0023); mockfs
+not built (0024); `IOSecureBSDRoot()` through a NULL platform expert (0025);
+SHA-256 with no crypto module (0026); a 32-bit shortcut of mockfs (0027); a
+RELEASE kernel that refuses static executables (0028); no AMFI to answer
+`exec` (0029); and process 1's first syscall, which never returned until the
+core was declared to enforce PAN (0030).
+
+**Result:** the kernel mounts the RAM disk, execs `/sbin/launchd` from it,
+and the program prints and ticks. The root is mounted about 30 s after the
+kernel's early lines and process 1 starts 30 s later: the two waits of IOKit
+matching, which never completes on this board (Q35). Checked on a clean
+checkout: the 30 patches apply to the same tree, `make check` passes.
+
+### 2026-12-05, 23:20 – 2026-12-06, 06:45 — the EEPROM change, the network boot, XNU on the Pi 5
+
+Written on 2026-12-06 at 07:40, from the UART captures in `logs/` (not in git): the agents of
+the night stopped on their usage quota before they wrote this entry.
+The times are those of the captures.
+
+**The EEPROM (23:33).** `hil eeprom apply` could not pass its own gate: the `rpi-eeprom`
+package of the NAS OS (28.36) is newer than the installed bootloader (`LATEST 1793393754`
+against `CURRENT 1779807685`), so any `rpi-eeprom-update` would flash a release.
+The change was made by hand over SSH, on the running OS, with the image of the installed release
+(`/usr/lib/firmware/raspberrypi/bootloader-2712/default/pieeprom-2026-05-26.bin`,
+`BUILD_TIMESTAMP 1779807685`): `BOOT_ORDER=0xf12` in the upper slot; the lower slot keeps
+`0xf461`.
+It is the one EEPROM write of the project, and not a firmware update.
+Every boot since prints `AB: P:B C:1` and `Boot mode: NETWORK (02) order f1`.
+
+**The network boot.** The bootloader is a PXE client: without the PXE vendor option in the DHCP
+offer it logs every `OFFER`, never sends `REQUEST`, and ends in `NETBOOT init failed` (three
+captures before the fix; commit `73c66c7` adds `pxe-service` to the dnsmasq template).
+After it, DHCP answers at +15.8 s and the firmware fetches `<serial>/config.txt`, `config.txt`,
+`pieeprom.sig`, `bcm2712-rpi-5-b.dtb`, `kernel8.img` and `payload.bin` from the PiKVM:
+`payload.bin`, 10,269,552 bytes, in 2.94 s (04:46:37.670 to 04:46:40.578).
+
+**The load address.** At 00:00:12 (`logs/uart_20261205-235955.log`), without an armstub, the
+firmware prints `Kernel relocated to 0x80000` and the loader answers `DarwinTV: wrong load
+address; update EEPROM`: `kernel_address=0x200000` is not applied on this path.
+The loader is now built at `0x80000` for the stock path
+(`make -C bootloader BOARD=pi5 LOAD_ADDR=0x00080000 BUILD_NAME=pi5-0x80000`).
+The EL3 armstub of the night (`logs/hil-night-20261206-tools.tgz`, 131,072 bytes served at
+01:00:44 in `logs/uart_20261206-010011.log`) is not needed any more.
+
+**Nine boots without a line from the kernel** (01:00 to 03:36; the kernels `payload.step1.bin`
+to `payload.step3.bin`, `patches/0001`–`0030`): the loader prints its lines and the kernel
+prints nothing.
+From the memory dumps of the night, the cause was read as a trap taken from kernel mode at the
+first FP or SIMD instruction: `osfmk/arm64/start.s:763` enables them with one write to
+`CPACR_EL1` and no context synchronization event after it, which QEMU forgives and the
+Cortex-A76 did not.
+Confidence B: the trap itself was never captured.
+
+**The fix, in the loader (commit `bcf4ffc`).** Just before the jump: `CPACR_EL1 = 0x300000`
+(`FPEN` = 3), then `isb`.
+
+**The handoff stub on the Pi 5 (04:43, `logs/uart_20261206-044253.log`).** `DarwinTV test
+payload` at boot +18.839 s, `payload done` at +24.541 s: the handoff works on the board.
+That stub predates its `cpacr:` line.
+
+**The first XNU boot on a Pi 5 (04:46:46, `logs/uart_20261206-044604.log`).**
+`payload.step4b.bin` (10,269,552 bytes), kernel at `0x3000000`, command line `debug=0xc serial=3
+cpus=1 keepsyms=1 -noprogress rd=md0 allow_static_exec`.
+
+| Time since power on | Event | Line |
+|---|---|---|
+| +5.532 s | bootloader | `RPi: BOOTLOADER release VERSION:086b83e3 DATE: 2026/05/26` |
+| +5.736 s | boot mode | `Boot mode: NETWORK (02) order f1` |
+| +17.999 s | payload loaded | `initramfs (payload.bin) loaded to 0x8000000 (size 0x9cb370)` |
+| +21.700 s | loader | `DarwinTV loader`, `uart: 0x107d001000`, `cntfrq: 0x337f980`, `ctr: 0x9444c004`, `mmfr1: 0x0000000010212122`, `isar0: 0x0000100010211120`, `pfr0: 0x1100000010111112` |
+| +21.700 s | memory | `fdt: memory 0x0+0x3f400000`, `0x40000000+0xc0000000`; `reserved 0x0+0x80000`, `0x3fd23240+0x37` |
+| +27.089 s | XNU | `Darwin Kernel Version 22.6.0`; `BCM2712: GICv2 distributor 0x107fff9000, CPU interface 0x107fffa000: up to 320 interrupts, 4 CPU interfaces, security extensions 1` |
+| +27.1 s | VM | `pmap_startup() init/release time: 1331 microsec`, `vm_page_bootstrap: 60779 free pages` |
+| +27.2 s | IOKit | `BCM2712: the platform expert is registered; nothing answers SecureRootName, so no root device is authenticated` |
+| +27.3 s | BSD | `BSD root: md0`, `load_init_program: attempting to load /sbin/launchd` |
+| +27.46 s | process 1 | `dtv-init: process 1 is running, pid pid 1 exited -- exit reason namespace 2 subcode 0xa, description none` |
+| +27.457 s | panic | `panic(cpu 0 caller 0xfffffff0075d713c): initproc failed to start -- exit reason namespace 2 subcode 0xa description: none` |
+
+So the firmware's handoff, the timer, the GIC, the RAM-disk root and a syscall from userland
+(the `write` that printed the first line) work on the board.
+What fails is the first process itself, right after its first line: the exit (namespace 2,
+subcode `0xa`) is not decoded (Q36).
+The kernel gets 964 MiB (`mem 0x3c400000`): the upper bank of 3 GiB is not handed to it (Q37).
+
+**The NAS OS again (06:39–06:42, `logs/uart_20261206-063921.log`).** With the DHCP + TFTP
+service uninstalled, the bootloader still tries the network first (`Boot mode: NETWORK (02)
+order f1`), fails, and boots the SD card: `Debian GNU/Linux 13 NasPi ttyAMA10` at boot +70.6 s
+and `NasPi login:` at boot +141.739 s (06:41:56.833).
+The plug was cut at 06:42:39, 43 s after the prompt: the shutdown over SSH was not confirmed on
+the UART, so the next boot of the NAS OS should show `journalctl -b -1`.
+
+**The bench as it was left (06:45).**
+
+- Plug off (alias and MAC verified).
+- `darwintv-netboot.service`: inactive, not found (uninstalled by `hil setup --uninstall`).
+- `/srv/tftp` on the PiKVM still holds `bcm2712-rpi-5-b.dtb`, `config.txt`, `kernel8.img`
+  (20,296 bytes, the loader before its FP/SIMD fix) and `payload.bin` (6,332 bytes, the old
+  stub): harmless while the service is not installed, and gone at the next `hil setup`.
+- The SD card was never written by us; the global `known_hosts` of the Mac was not touched.
+
+**Not measured on the board:** `cpacr:` (the stub was rebuilt with that line after its boot),
+the probe payload (`make testpayload VARIANT=probe`), and serial input from the PiKVM (Q38).
+
+### 2026-12-06, 08:10 — the card for DarwinTV
+
+Anthony put a 16 GB microSD card into the Mac's reader and asked for it to be prepared for the
+bench; he puts it in the Pi 5 himself.
+On the Mac it was the only Secure Digital device (`/dev/disk9`: removable, 15,636,889,600 bytes,
+an SDHC card of class 10), with no partition map and no volume.
+
+The layout is the one `docs/updates.md` plans, made with `diskutil partitionDisk` and an MBR
+label: `p1`, FAT32, `BOOT`, 1 GiB; `p2`, case-sensitive journaled HFS+, `TVOS`, 14.6 GB, empty.
+
+What `p1` holds, each file checked by its SHA-256 against its source:
+
+| File | Bytes | Source |
+|---|---|---|
+| `kernel8.img` | 20,440 | the loader rebuilt from the committed source for `0x80000`: the same bytes as the image that booted XNU at 04:46 (`c4f66d4e…`) |
+| `payload.bin` | 10,269,552 | `build/xnu-pi5/payload.step4b.bin`, the payload of that boot |
+| `bcm2712-rpi-5-b.dtb` | 79,532 | `make fetch-dtb` (blob `8a2e69fd…`) |
+| `config.txt` | 675 | `configs/pi5/config-sdcard.txt`: the network-boot configuration without `kernel_address` |
+| `cmdline.txt`, `README.txt` | 204, 2,129 | `configs/pi5/cmdline.txt`, `configs/pi5/SD_CARD_README.txt` |
+| `payloads/` | 4 files | `step4`, `step4b`, the stub (`35c0f23a…`), the probe |
+| `vc-firmware/` | `start4.elf`, `fixup4.dat` | `raspberrypi/firmware` `d38af811`: not at the root, so not loaded |
+
+The file system check of `p1` passed and the card was ejected.
+Anthony put it in the Pi 5 in place of the NAS card and said so before the first boot.
+
+**The first boot from this card (09:09:45, `logs/uart_20261206-090934.log`).** The DHCP + TFTP
+service was not installed, so the bootloader tried the network first and failed, then booted the
+card:
+
+| Time since power on | Event | Line |
+|---|---|---|
+| +5.6 s | boot mode | `Boot mode: NETWORK (02) order f1` |
+| +51.6 s | the card | `Read config.txt bytes 675`, then `bcm2712-rpi-5-b.dtb bytes 79532`, `kernel8.img bytes 20440`, `Loading 'payload.bin' to 0x0 offset 0x8000000` |
+| +52.8 s | loader | `DarwinTV loader` |
+| +58.1 s | XNU | `Darwin Kernel Version 22.6.0` |
+| +58.5 s | panic | `initproc failed to start` (Q36) |
+
+So the card boots as the network boot does, 46 s later: the time the network attempt takes.
+Two things differ from a network boot, both read by the loader: the first bank of `/memory` is
+`0x0+0x3f800000` (`0x3f400000` over the network), and the firmware's small reservation has moved
+(`0x3fd233a0+0x37`).
+The plug was cut at 09:10:48, with `hil-power off --wait-sd 0`: there is no SD OS to shut down
+any more.
+(A first attempt at 09:08 passed an option that `hil-uart` does not have: no capture, and the
+board powered for 5 s.)
+
+What changes for the bench once the card is in the Pi 5:
+
+- The NAS card is out of the board, and its rules (a proper shutdown before the plug is cut,
+  the NAS OS seen to boot) no longer apply to the board while it is away.
+  They still apply to the EEPROM: never `rpi-eeprom-update` on that board.
+- `hil-power off` has no SD OS to shut down: it needs `--wait-sd 0`.
+- With the DHCP + TFTP service uninstalled, the bootloader fails on the network and boots this
+  card: the loader banner, then the kernel, then the panic `initproc failed to start` (Q36).
+
+### 2026-12-06, 09:20–09:46 — the shell on the Pi 5 (Q36 closed)
+
+Commit under test `cfbf5a6`, with one change of `tools/init` that is not committed yet at the
+time of the boots. The kernel and the loader are the images of the night: the loader
+`c4f66d4e…` (the one on the card) and the kernel of the fourth step `eb10259b…`; only what
+the first process does at its entry changes.
+
+**Which card is in the board (`logs/uart_20261206-092252.log`, power on at 09:22:44.6).**
+One boot with the service uninstalled, to read the card before touching anything: the network
+attempt fails, then `Read config.txt bytes 675` at boot +51.391 s and `DarwinTV loader` at
++52.652 s: the DarwinTV card. The report of the loader: `reserved 0x3fd233a0+0x37` and
+`ram end: 0x3f800000` (Q39). `Darwin Kernel Version 22.6.0` at +57.920 s, then the panic of
+Q36 at +58.371 s, as at 09:09. Plug off at 09:25:59.
+
+**The cause of Q36, read in the sources.** The exit reason is a signal: `OS_REASON_SIGNAL` is
+2 and the code is 10, SIGBUS. The kernel writes `SCTLR_EL1_DEFAULT` at its start, which sets
+`SA0` and `SA`, the checks of the stack pointer's alignment; a user access relative to a stack
+pointer that is not a multiple of 16 is an SP alignment fault, and `handle_sp_align()` turns it
+into `EXC_BAD_ACCESS`, hence SIGBUS. QEMU makes no such check. And `exec_copyout_strings()`
+leaves `sp` at `argc`, a multiple of eight and no more. So a static executable entered with
+`sp` eight bytes off a multiple of 16 runs until its first SP-relative access, then dies:
+`dtv-init` printed its string constants and died in `putnum()`, on the first byte of its
+stack buffer, which is where its line was cut. ios-sweet had met the same death and the same
+cure (`tools/sweet-init.S` of the local clone).
+
+**The fix.** `tools/init/dtv_start.S`, the entry point, keeps the stack pointer the kernel
+left in a register, aligns `sp` to 16 and reads `argc`, `argv` and `envp` through the saved
+one. `init.c` had an entry point of its own, a C function: it now takes the same entry point
+and provides `main()` and `dtv_exit()`. Under QEMU the change proves nothing (no check
+there): both images, the bare `dtv-init` and the FAT volume, boot as before to `tick 1` and
+`dtv# `.
+
+**The payload of the night with the fix (`logs/uart_20261206-094031.log`, power on at
+09:40:36.8).** `build/xnu-pi5/payload.step5b.bin` (`a1c64890…`, 10,269,552 bytes: the kernel
+of the fourth step and `dtv-init`), over the network:
+
+| Time since power on | Event | Line |
+|---|---|---|
+| +16.41 s | TFTP | `payload.bin` asked for; `TFTP: complete 10269552` at +19.37 s: 2.96 s, 3.47 MB/s |
+| +21.562 s | loader | `DarwinTV loader`; `ram end: 0x3f400000` |
+| +26.948 s | XNU | `Darwin Kernel Version 22.6.0` |
+| +27.10 s | process 1 | `dtv-init: process 1 is running, pid 1, from the RAM disk behind /sbin/launchd` |
+| +27.30 s | ticks | `dtv-init: tick 1`, then one every 2.003 s to `tick 12` at the end of the capture |
+
+The same kernel, the same loader and the same program as at 04:46, and the line that was cut
+comes whole: Q36 is closed.
+
+**The FAT root (`logs/uart_20261206-094209.log`, power on at 09:42:21.0).**
+`build/xnu-pi5/payload.step5.bin` (`974110b7…`, 27,014,000 bytes: the same kernel and
+`tools/init/rootfs.img` `ae7a8ece…`, 16 MiB):
+
+| Time since power on | Event | Line |
+|---|---|---|
+| +16.39 s | TFTP | `payload.bin`: `TFTP: complete 27014000` at +24.19 s: 7.80 s, 3.46 MB/s |
+| +26.465 s | loader | `DarwinTV loader` |
+| +40.055 s | XNU | `Darwin Kernel Version 22.6.0` |
+| +40.317 s | process 1 | `launchd: process 1, pid 1; 4 programs` |
+| +40.32 s | the programs | `dtv-fork`: 5 children with their numbers; `dtv-echo`: `argc 3`, `argv[2] = second program`, `envp[0] = DTV=from-exec`; `dtv-pipe`: `read "ping"`, `ok`; `dtv-pthread`: 3 threads, `0 of 3 threads failed` |
+| +40.39 s | launchd | `launchd: 0 of 4 programs failed; adopting what is left`; `the shell is pid 13` |
+| +40.6 s | the shell | `dtv# ` |
+
+So fork, exec with its arguments and its environment, a pipe and threads run on the board,
+and the shell waits on the serial console. The prompt has no end of line: it reached the
+capture with its last flush, 13 s later. `ram end: 0x3f400000` (Q39), `mem 0x3c400000`: the
+kernel still has 964 MiB. Plug off at 09:43:26, `hil-power off --wait-sd 0`.
+
+**Two measurements aside.**
+
+- The kernel goes from its banner to process 1 in 0.15 s (bare `dtv-init`) or 0.26 s (the FAT
+  volume) on the board, as under QEMU. What makes the boot long is before and around it: 16 s
+  for the firmware to reach the network, 5.4 s in the loader for 10 MB and 13.6 s for 27 MB.
+- The loader validates the payload with a CRC32 computed byte by byte with the caches off
+  (`payload_crc()`, `bootloader/src/payload.c`): about 0.48 s per MB, which is that difference.
+  A table by four bits or a slice-by-8 would cut it; no payload of the plan needs it before
+  the kernel carries HFS+ and the crypto code.
+
+**Not done on the board:** nothing was typed into the shell (Q38: the wire from the adapter's
+TX to the RX pin of the Pi 5 is not connected, as far as the harness shows), and the loader
+still hands XNU the 55 bytes the firmware reserved (Q39).
+
+**The bench as it was left (09:46).**
+
+- Plug off (alias and MAC verified).
+- `/srv/tftp` on the PiKVM is empty: the first real run of `hil-deploy --empty` removed the
+  three sets it held (the stale files of 2026-12-05 21:17, which the PiKVM's clock shows as
+  01:17, and the two of this entry).
+- `darwintv-netboot.service`: inactive, not found (uninstalled by `hil setup --uninstall`).
+
+### 2026-12-06, 09:45–10:08 — the harness types into the Pi 5 (Q38 closed)
+
+**The root emptied (09:45).** `hil-deploy --empty`, new, run for the first time on the bench
+through a copy of the committed harness with the new `deploy.py` beside it: `/srv/tftp` holds
+nothing after it, and `hil-deploy status` shows an empty directory. The four stale files of the
+first night are gone.
+
+**The first write (10:01, `logs/uart_20261206-100156.log`).** `hil-uart --timeout 8 --send
+'hello\r' --at 3`, the Pi 5 off: the capture's own script on the PiKVM (Python 3.14.7) writes
+on the port it holds exclusively, and the Mac records `>> sent +3.005 6 bytes hello\r`: 5 ms
+after its time. Nothing receives it: the board is off.
+
+**The wire is in place (`logs/uart_20261206-100251.log`, power on at 10:02:59.0).** The
+payload of the FAT root again (`974110b7…`), the prompt `dtv# ` at boot +40.6 s, then
+
+| Time since power on | Event | Line |
+|---|---|---|
+| +39.894 s | XNU | `Darwin Kernel Version 22.6.0` |
+| +42.66 s | typed | `echo dtv-input-ok\r`: 18 bytes at capture +50.012 s |
+| +42.86 s | the board | `dtv# echo dtv-input-ok`: the console echoes what it read |
+| +42.86 s | the shell | `dtv-sh: no program echo in /bin or /sbin` |
+
+So the adapter's TX reaches the RX pin of the Pi 5: no wire was added today. The text came
+back 200 ms after the write, and the shell ran the line: it has no program named `echo` (ours
+is `dtv-echo`), which is the right answer to that line.
+
+**Commands typed at the prompt (`logs/uart_20261206-100557.log`, power on at 10:06:05.3).**
+`hil run` with `--send 'dtv-fork\r' --at 52 --send 'dtv-echo typed on the Pi 5\r' --at 57`:
+
+| Time since power on | Event | Line |
+|---|---|---|
+| +39.973 s | XNU | `Darwin Kernel Version 22.6.0` |
+| +44.70 s | typed | `dtv-fork\r`, 9 bytes at capture +52.050 s |
+| +44.90 s | the board | `dtv# dtv-fork`; `dtv-fork: parent, pid 14`, `child 0: pid 15, ppid 14` to `child 4`, `5 children exited with their numbers` |
+| +49.66 s | typed | `dtv-echo typed on the Pi 5\r`, 27 bytes at capture +57.059 s |
+| +49.86 s | the board | `dtv-echo: pid 20, argc 6`; `argv[0] = /bin/dtv-echo`, `argv[1] = typed` to `argv[5] = 5`; `envp[0] = HOME=/`, `envp[1] = PATH=/bin:/sbin` |
+
+The shell of the board forks, execs and passes arguments and environment to commands that
+come from the Mac: Q38 is closed, and with it the step A of `NEXT_TASK.md`.
+
+**What the two runs showed of the tool.** A text typed is written at its time, within 50 ms;
+the line of the DUT follows 200 ms later. `--expect` counts the DUT's lines only (the echo of
+the console is one), never the `>> sent` lines: two scans that read the log whole, the
+`--expect` of `hil run` and the power-down watch of `hil-power`, were narrowed to them in the
+same change.
+
+**The bench as it was left (10:08).** Plug off (alias and MAC verified, 10:07:18); `/srv/tftp`
+empty (`hil-deploy --empty`); `darwintv-netboot.service` inactive, not found.
+
+### 2026-12-06, 10:15 — the probe of the firmware's state on the Pi 5 (Q5 closed)
+
+**The run (`logs/uart_20261206-101548.log`, power on at 10:15:56.1).** `build/netboot/pi5-probe`:
+the loader as it was before it enabled FP/SIMD (`c4f66d4e…`) and the test stub built with
+`bootloader/test/probe.c`, which reads registers and writes none. `hil run`, by TFTP:
+
+| Time since power on | Event | Line |
+|---|---|---|
+| +17.583 s | firmware | `Loading 'payload.bin' to 0x00000000 offset 0x8000000` |
+| +18.526 s | loader | `DarwinTV loader`; `ram end: 0x000000003f400000` |
+| +18.633 s | stub | `DarwinTV test payload`; `cpacr: 0x0000000000300000` |
+| +18.665 s | handoff | `xnu layout: ok` |
+| +21.4 s | stub | `payload done` |
+
+Every read answered: no address of the probe hangs the bus. The HDMI capture of the run shows
+no signal.
+
+**Processor.** `CurrentEL` `0x4` (EL2), `MPIDR_EL1` `0x81000000` (Affinity1 is 0 on the boot
+CPU), `SCTLR_EL1` `0x30d00800` (MMU and caches off; `SA0` and `SA` set), `CNTKCTL_EL1` 0,
+`CNTV_CTL_EL0` 0. The stub's `cpacr:` line reads `0x300000`: the loader's enable of FP/SIMD is
+in place at the handoff, as it has been since the first kernel boot. That is a measurement, not
+a deduction.
+
+**GIC (Q5).** `GICD_PIDR2` `0x2b`: GICv2. `GICD_TYPER` `0xfc69`: 320 interrupts, 4 CPU interfaces,
+the Security Extensions. `GICD_IIDR` `0x0200143b`, `GICC_IIDR` `0x0202143b`. The firmware leaves
+the distributor disabled (`GICD_CTLR` 0) with the 16 SGIs enabled (`GICD_ISENABLER[0]` `0xffff`),
+the CPU interface disabled too (`GICC_CTLR` `0x60`), and `GICD_ICFGR[2]` to `[19]` at
+`0x55555555`: SPIs 32 to 287 edge-triggered. The kernel's own line at boot ("up to 320 interrupts,
+4 CPU interfaces, security extensions 1") says the same numbers.
+
+**microSD controller (`0x10_00fff000`, Q16).** With the DarwinTV card in the slot:
+`SDHCI_CAPABILITIES` `0x55eec832`, `SDHCI_CAPABILITIES_1` `0x8000a527`, `SDHCI_PRESENT_STATE`
+`0x1fff0000`, `SDHCI_HOST_CONTROL` `0x2`, `SDHCI_POWER_CONTROL` `0xf`, `SDHCI_CLOCK_CONTROL`
+`0x207`, `SDHCI_INT_STATUS` `0x01008002`, `SDHCI_INT_ENABLE` `0x77ff003f`,
+`SDHCI_SIGNAL_ENABLE` 0, `SDHCI_HOST_CONTROL2` 0, `SDHCI_HOST_VERSION` `0x1002`;
+`SDIO_CFG_CTRL` `0x40003c03`, `SDIO_CFG_SD_PIN_SEL` 0, `SDIO_CFG_MAX_50MHZ_MODE` 0,
+`SDIO_CFG_CQ_CAPABILITY` 0. By the standard register map: the bus is powered (3.3 V selected),
+4-bit selected, the internal clock runs, the SD clock is off, and no interrupt leaves the host.
+The firmware has powered the slot and left the card's clock off: a driver does not inherit a
+card that is ready.
+
+**PCIe 2 (`0x10_00120000`, Q23).** `PCIE_MISC_PCIE_STATUS` `0x1e080`, `PCIE_MISC_REVISION`
+`0x500`, `PCIE_MISC_MISC_CTRL` `0xa8003000`, `PCIE_MISC_PCIE_CTRL` 0, `PCIE_HARD_DEBUG`
+`0x200080`, `RGR1_SW_INIT_1` `0xdeaddead`; rescal at `0x10_00119500`: START 0, STATUS 0; SW_INIT
+at `0x10_01504318`: STATUS of banks 0 and 1 zero. Windows: outbound 0 from PCIe `0x80000000` to
+CPU `0x1c_00000000`, 1 GiB; outbound 1 not usable; inbound BAR 1 open with no size, BAR 2 64 GiB
+from PCIe `0x0` to CPU `0x0`, BAR 3 closed. Read with Linux v6.12 `pcie-brcmstb.c`, fetched for
+this entry: the controller is in root complex mode, and the link is **down** (`DL_ACTIVE` and
+`PHYLINKUP` clear, `PERSTB` clear). The windows are not those Linux programs (the note gives
+them: PCIe `0x0` to CPU `0x1f_00000000`, PCIe `0x4_00000000` to CPU `0x1c_00000000`). So RP1 is
+not reachable until a driver brings it up, as `pcie-brcmstb.c` does; the USB, Ethernet and GPIO
+of the board wait for it.
+
+**AON GPIO (`0x10_7d517c00`).** Bank 0: `GIO_DATA` `0x6257`, `GIO_IODIR` `0x1fde3`, `GIO_EC`,
+`GIO_MASK` and `GIO_LEVEL` `0x1000`, `GIO_STAT` `0x2017`, `GIO_ODEN` and `GIO_EI` 0. Bank 1:
+`GIO_DATA`, `GIO_IODIR` and `GIO_STAT` `0x3f`, the rest 0. Raw values, for the day a driver
+touches them.
+
+**What it settles.** Q5 is closed. Q16 and Q23 have the state the firmware leaves: both
+drivers start from a controller at rest, not from one ready to use. The rows are in
+`docs/facts.md`, from "What the read-only probe read on the Pi 5" to "PCIe 2 as the firmware
+leaves it".
+
+**The bench as it was left (10:16).** Plug off (alias and MAC verified, 10:16:37); `/srv/tftp`
+empty (`hil-deploy --empty`); `darwintv-netboot.service` inactive, not found.
+
+### 2026-12-06, 10:40–10:44 — patches 0035 and 0036 on the Pi 5
+
+**0035, the `isb` in the kernel (`logs/uart_20261206-104044.log`, power on at 10:40:56.1).**
+Does the kernel still need the loader's enable of FP/SIMD? To know, the loader was built from
+`73c66c7`, the commit before it (`bcf4ffc`): no write of `CPACR_EL1`, linked for `0x80000`
+(`bc98f60a…`). The kernel is `xnu-8796.141.3-2-g94441dc`: the series to 0034 and the `isb`
+(`build/xnu-pi5/kernel.release.bcm2712.step6a-0035`), with `dtv-init` as the RAM disk.
+
+| Time since power on | Event | Line |
+|---|---|---|
+| +19.3 s | TFTP | `TFTP: complete 10269552` |
+| +21.625 s | loader | `DarwinTV loader`; `ram end: 0x000000003f400000` |
+| +25.804 s | XNU | `Darwin Kernel Version 22.6.0: Sun Dec 6 10:14:44 AST 2026; …-2-g94441dc` |
+| +25.85 s | kernel | `vm_page_bootstrap: 60779 free pages, 917 wired pages` |
+| +25.95 s | process 1 | `dtv-init: process 1 is running, pid 1`; `tick 1` 200 ms later, one every 2.003 s to `tick 12` |
+
+With a loader that enables nothing, the kernel prints its banner: the context synchronization
+event after its own write is what this core needs, and the workaround of the loader is no longer
+what makes the kernel start.
+
+**0036, the PRNG (`logs/uart_20261206-104318.log`, power on at about 10:43:25).** The frozen
+loader (`c4f66d4e…`) and the kernel `-3-g5baf519`: the series to 0036
+(`build/xnu-pi5/kernel.release.bcm2712.step6b-0036`).
+
+| Time since power on | Event | Line |
+|---|---|---|
+| +21.615 s | loader | `DarwinTV loader` |
+| +27.027 s | XNU | `Darwin Kernel Version 22.6.0: Sun Dec 6 10:29:47 AST 2026; …-3-g5baf519` |
+| +27.07 s | kernel | `vm_page_bootstrap: 60778 free pages, 918 wired pages` |
+| +27.11 s | kernel | `kernel PRNG: the HMAC-SHA256 DRBG of the kernel image, under one mutex` |
+| +27.38 s | process 1 | `dtv-init: process 1 is running, pid 1`; `tick 1` to `tick 11` |
+
+The PRNG of the kernel installs on the board and its health test passes: one page more wired
+than with 0035, one less free.
+
+**Two runs that tested nothing.**
+- 10:35 (`logs/uart_20261206-103507.log`): `hil run` without `hil setup` first. The service of
+  the netboot had been uninstalled at 10:16, nothing answered the DHCP: `wait for link`, the link
+  up at +7.7 s, four frames received in 45 s, `NETBOOT init failed`, `Boot mode: SD (01)`. The
+  firmware then booted the DarwinTV card (its `config.txt` of 675 bytes, its `payload.bin`).
+- 10:37 (`logs/uart_20261206-103733.log`): the loader of `73c66c7`, linked for `0x80000` with
+  the variable of the Makefile, while `board.h` of that commit still compared with `0x200000`:
+  `DarwinTV: wrong load address; update EEPROM`, then the park. The copy rebuilt with both at
+  `0x80000` is the one of the run above.
+
+**The bench as it was left (10:44).** Plug off (alias and MAC verified, 10:44:52); `/srv/tftp`
+empty (`hil-deploy --empty`); `darwintv-netboot.service` inactive, not found.
+
+### 2026-12-06, 10:58 — the corrected loader on the Pi 5 (Q39 closed)
+
+**What changed in the loader.** One reader of the cells for the three places that need them:
+`fdt_cells()` takes `#address-cells` and `#size-cells` from the node, then from its ancestors,
+then from the root, then from the default, so `/memory`, the children of `/reserved-memory` and
+the initrd are parsed alike. `fdt_ram_limit()`, in `fdt.c`, replaces `usable_ram_end()`. The
+banner has `mpidr:` and `secondaries entered:`; a core whose Aff0 or Aff1 is not 0 stays out of
+the boot path. The report prints the cells in use, `/psci`, one line per core, the interrupt of
+the console with its INTID, and the total of the banks. The reader has its tests on the host
+(`tests/test_loader_fdt.py`: 83, under clang with ASan and UBSan); the reader of before fails
+42 of them.
+
+**The boot (`logs/uart_20261206-105828.log`, power on at 10:58:36.0).** The loader built
+from the tree (`3c54f2ef…`, 26,180 bytes) and the kernel of 0036:
+
+| Time since power on | Event | Line |
+|---|---|---|
+| +21.436 s | loader | `DarwinTV loader`; `mpidr: 0x0000000081000000`; `secondaries entered: 0` |
+| +21.4 s | the tree | `fdt:     cells root 2/2 memory 2/2 reserved 2/2` |
+| | | `fdt:     memory 0x0000000000000000+0x000000003f400000`, `0x0000000040000000+0x00000000c0000000` |
+| | | `fdt:     memory total 0x00000000ff400000` |
+| | | `fdt:     psci method smc compatible arm,psci-1.0 arm,psci-0.2` |
+| | | `fdt:     cpu cpu@0 reg 0x0000000000000000 enable-method psci state absent`, then `cpu@1` `0x100`, `cpu@2` `0x200`, `cpu@3` `0x300` |
+| | | `fdt:     uart serial@7d001000 interrupts 0 121 4 interrupt-cells 3`; `fdt:     uart intid: 153` |
+| +26.876 s | XNU | `Darwin Kernel Version 22.6.0: …-3-g5baf519`; `60778 free pages, 918 wired pages`; the line of the PRNG; process 1; `tick 1` to `tick 11` |
+
+So, measured and no longer read from the file of the tree: the run-time tree declares `2/2`
+everywhere; PSCI is called by `smc`; the four cores are `0x0`, `0x100`, `0x200`, `0x300`; the
+interrupt of the console is SPI 121, INTID 153; the banks sum to `0xff400000`. No secondary
+core enters the loader on this board.
+
+**Q39, closed, and its premise corrected.** The question took the reservation
+`0x3fd23240+0x37` for a range inside the first bank that the loader would hand to XNU. It is
+not: over the network the first bank ends at `0x3f400000`, and the reservation lies above it, in
+the hole below `0x40000000`; from the card, where the bank ends at `0x3f800000`, it lies there
+too (`0x3fd233a0`). The range never covered it, and `ram end` stays at `0x3f400000` with the
+reader corrected. The defect that the question pointed at was real on other trees: the reader of
+`/reserved-memory` took its cells from defaults where `fdt_report()` took the root's; under
+QEMU, on a synthetic tree, the limit now stops at a reservation of three cells that it went
+through before.
+
+**The bench as it was left (11:00).** Plug off (alias and MAC verified, 11:00:06); `/srv/tftp`
+empty (`hil-deploy --empty`); `darwintv-netboot.service` inactive, not found.
+
+### 2026-12-06, 11:07–11:21 — the framebuffer of the bootloader: first pixels on HDMI
+
+**What was tried.** Step E of `NEXT_TASK.md` expects the framebuffer of the VideoCore firmware:
+`start4.elf` and `fixup4.dat` on the boot medium. Both were taken from raspberrypi/firmware at
+`d38af811` (the commit of the DTB), put on the TFTP root with `disable_fw_kms=1` in `config.txt`
+(`build/netboot/pi5-fw`).
+
+**`start4.elf` is not loaded (`logs/uart_20261206-110749.log`, power on at 11:07:57.6).** Fifteen
+`TFTP_GET`: `config.txt`, `pieeprom.sig`, the DTB, `kernel8.img`, `payload.bin`, the overlays,
+`cmdline.txt`, `armstub8-2712.bin`; none for `start4.elf` or `fixup4.dat`. The bootloader started
+`kernel8.img` itself; the kernel of 0036 printed its banner at boot +27.0 s. The framebuffer is
+the bootloader's: its lines are on the UART of every boot since the first,
+
+```
+FB framebuffer_swap 1
+Select resolution HDMI0/2 hotplug 0 max_mode 2
+Select resolution HDMI1/2 hotplug 1 max_mode 2
+FB0 disp 1 max-fb 1 1920x1080 stride 7680 base 0x3f400000
+```
+
+and from the card (`logs/uart_20261206-092252.log`): `1920x1080 stride 3840 base 0x3f800000`.
+`disp 1` is HDMI1, where the capture is plugged (`hotplug 1`). The base is the end of the first
+bank in both modes: the hole between the banks is where the bootloader keeps its framebuffer.
+
+**The paint (`logs/uart_20261206-111148.log`, power on at 11:11:56.6; `logs/screen_20261206-111148.jpg`).**
+A copy of the test stub, built outside the repository, writes four bands (red, green, blue,
+white) at `0x3f400000`, 1920 by 1080 pixels of 32 bits:
+
+| Time since power on | Event | Line |
+|---|---|---|
+| +18.810 s | loader | `DarwinTV loader` |
+| +19.1 s | stub | the probe, `xnu layout: ok` |
+| +22.5 s | stub | `paint: four bands at 0x3f400000` |
+| +23.1 s | stub | `paint: done`: 8.3 MB in 0.6 s, MMU off |
+| | HDMI | `signal; lit=75.00% max=255 mean=126.24`: four bands, red at the top |
+
+The first frame this bench ever saw. The display scans that memory with no firmware running:
+the kernel can draw in it as soon as it maps it.
+
+**The tree (`logs/uart_20261206-111941.log`).** The same stub walks the tree the bootloader
+left at `0x2efec200` (the address of every network boot so far) and prints the nodes of the root
+and the properties of `/chosen`. No node and no property describes the framebuffer; `/chosen`
+carries `rng-seed` (64 bytes), `kaslr-seed` (8 bytes), the log of the bootloader (`0x3ff23000`,
+32 KiB, in the hole), `bootargs`, `stdout-path`, the initrd bounds. The rows are in
+`docs/facts.md`.
+
+**What it settles, and what it does not.** The mailbox of the firmware is not needed for a
+display: the framebuffer exists before the loader runs and survives it. Its base is known by the
+UART line alone; the rule "the end of the first bank" has two observations (Q50), and the depth
+follows `framebuffer_depth` of `config.txt`. `hil-screen` says `pas de signal` of any black
+frame: it did so for two days while the framebuffer was there.
+
+**The bench as it was left (11:21).** Plug off (alias and MAC verified, 11:21:16); `/srv/tftp`
+empty (`hil-deploy --empty`); `darwintv-netboot.service` inactive, not found.
+
+### 2026-12-06, 12:50 — the upper bank given to the kernel (Q37 closed)
+
+**What was tried.** The kernel had one window that stopped at the end of the first bank (964 MiB,
+60,779 free pages), and tvOS with its shared cache needs more. XNU manages one contiguous window
+and numbers its pages by index, so the hole of 12 MiB between the banks cannot be jumped: the
+window goes to the top of the upper bank and the hole is declared instead. Patch 0039 keeps the
+pages of `/chosen/reserved-ranges` out of the free lists; the payload carries the property, empty,
+as a mark (`tools.payload pack --upper-bank`, with `--mem-size 0xfe000000` as the cap); the loader
+widens the window to the top of the highest bank and fills the property (`4c1b472`, `54449e5`,
+`ae11ded`, `b379255`). Five boots under QEMU come first (`docs/patches.md`, the table of 0039).
+
+**The boot (`logs/uart_20261206-124956.log`, power on at 12:50:04.6).** The loader
+`loader8.q37-0x80000.img` (`b94f1506…`), the kernel `xnu-8796.141.3-6-g9f01424` (0039) and the
+payload `payload.q37-pi5.bin` (`41474d15…`: the 16 MiB FAT RAM disk as root, the property in its
+ADT), from `build/netboot/pi5-q37`:
+
+| Time since power on | Event | Line |
+|---|---|---|
+| +17.961 s | payload loading | `Loading 'payload.bin' to 0x00000000 offset 0x8000000` (27,014,416 bytes) |
+| +26.594 s | loader | `DarwinTV loader`; `memory 0x0+0x3f400000`, `0x40000000+0xc0000000`, `memory total 0xff400000` |
+| +40.316 s | the window | `mem:     0x00000000fd000000`, `ram end: 0x0000000100000000` |
+| +40.316 s | the hole | `fdt:     withheld 0x000000003f400000+0x0000000000c00000`, `fdt:     withheld 1 range, 768 pages` |
+| +40.358 s | XNU | `Darwin Kernel Version 22.6.0` |
+| +40.361 s | VM | `pmap_startup() init/release time: 8402 microsec`, `vm_page_bootstrap: 255606 free pages, 3466 wired pages, (up to 0 of which are delayed free)`, `reserved ranges: 1, 768 pages withheld` |
+| +40.534 s | the programs | `dtv-fork: 5 children exited with their numbers`; `launchd: /bin/dtv-fork exited with 0` |
+| +56.616 s | typed | `dtv-fork\r`: 9 bytes |
+| +56.816 s | the shell | `dtv# dtv-fork`, `dtv-fork: parent, pid 14`, five children (`pid 15` to `19`), `5 children exited with their numbers` |
+| +75.647 s | the shell | `dtv# ` |
+
+Free and wired pages add up to 259,072, the `0xfd000000` of the window in pages of 16 KiB: the
+kernel counts 4.2 times the free pages of the window of 964 MiB. The 768 withheld pages are the
+hole, where the bootloader keeps its framebuffer (`0x3f400000`, 8 MiB) and its log (`0x3ff23000`)
+and where the firmware's 55 bytes lie: the kernel will never hand them to a program.
+
+**What it does not show.** The control without the property was run under QEMU, not on the board.
+No program has written to a page of the upper bank on purpose: the test programs of the RAM disk
+are small, and the kernel counts pages without proving that each one answers.
+
+**The bench as it was left (12:51).** Plug off (alias and MAC verified, 12:51:54); `/srv/tftp`
+empty (`hil-deploy --empty`); `darwintv-netboot.service` inactive, not found.
+
+### 2026-12-06, 13:43–14:19 — the console of the kernel on HDMI; a page of the upper bank
+
+**What was tried.** Step E1 of `NEXT_TASK.md`: the kernel's text console on the framebuffer the
+EEPROM bootloader sets, without a patch of the kernel. XNU reads it in `boot_args.Video`
+(`pexpert/arm/pe_init.c`): a physical address when bit 0 is set, a display of 0 for the console of
+text. The loader had to fill it, and no node of the firmware's tree says where the framebuffer is.
+
+**A page of the upper bank (`logs/uart_20261206-134354.log`, power on at 13:44:02.5).** The new
+`dtv-page` of the RAM disk (mmap of 2560 MiB, each page of 16 KiB written and read back), typed
+at the prompt:
+
+| Time since power on | Event | Line |
+|---|---|---|
+| +40.3 s | XNU | `Darwin Kernel Version 22.6.0`; `vm_page_bootstrap: 255606 free pages` |
+| +52.5 s | typed | `dtv-page\r` |
+| +54.1 s | the program | `dtv-page: wrote 163840 pages of 16 KiB at 280000000, 2560 MiB`, `read them back, 0 wrong`, `ok` |
+
+2.5 GiB written and read in 1.4 s, more than the first bank holds: the upper bank answers (Q37).
+
+**The log of the bootloader is not text (13:43 to 14:03, five boots).** `/chosen/log` names the
+buffer where the bootloader keeps its messages; its line `FB0 disp 1 max-fb 1 1920x1080 stride
+7680 base 0x3f400000` states the framebuffer. The first loader read it as the UART prints it and
+refused the statement. Four more boots put the bytes on the UART, the last as a hex dump
+(`logs/uart_20261206-135819.log`): a file header that starts with `GOLV`, then records of 12
+bytes of header (the time in microseconds, the flags, `00 00 01 00`, little-endian) and the
+text, the next header right after the text. The reader of the records came with two faults of
+its own, each a boot: the search for the next record was bounded by the end of the line, which
+lies inside that header, and the time of the record was read nine bytes late. The rows are in
+`docs/facts.md`.
+
+**The framebuffer handed over (`logs/uart_20261206-140543.log`, power on at 14:05:55.4).** The
+loader `ac9c13f4…`, the kernel `xnu-8796.141.3-6-g9f01424` (0039), the payload `e1a`
+(`4e84d1c3…`: `--upper-bank`, the RAM disk with `dtv-page`, `serial=3`):
+
+| Time since power on | Event | Line |
+|---|---|---|
+| +40.6 s | loader | `fb:      0x000000003f400000 1920x1080x32, stride 7680, from the bootloader's log` |
+| +40.7 s | XNU | `Darwin Kernel Version 22.6.0`, on the serial line as before |
+| | HDMI | `signal`; `logs/screen_20261206-140543.jpg`: the log of the early boot, from the GIC to `debug_log_init`, white on black, the cursor under it |
+
+**The console on HDMI (`logs/uart_20261206-140727.log`, power on at 14:07:35.3).** The same, with
+`serial=2` (payload `e1b`, `bc31748e…`): the serial line keeps the input, the screen takes the
+output. The UART holds the loader's lines and nothing of the kernel's.
+
+| Time since power on | Event | Line |
+|---|---|---|
+| +40.8 s | loader | `fb:      0x000000003f400000 1920x1080x32, stride 7680, from the bootloader's log` |
+| | screen | `BSD root: md0`, `launchd: process 1, pid 1; 4 programs`, the four programs, `launchd: 0 of 4 programs failed`, `dtv-sh: …` |
+| +62.8 s | typed | `dtv-fork\r` |
+| +62.9 s | screen | `dtv# dtv-fork`, `dtv-fork: parent, pid 14`, five children, `5 children exited with their numbers`, `dtv#` |
+
+`logs/screen_20261206-140727.jpg`: the first console of the kernel on the HDMI of the bench.
+
+**Another depth (`logs/uart_20261206-140959.log`, power on at 14:10:11.2).** `framebuffer_depth=16`,
+`framebuffer_width=1280`, `framebuffer_height=720` in `config.txt`: the bootloader sets
+`1920x1080 stride 3840 base 0x3f800000` (the width and the height asked are not honoured), ends
+the first bank at `0x3f800000` and leaves a hole of 8 MiB (`withheld 1 range, 512 pages`); the
+loader prints `fb:      0x000000003f800000 1920x1080x16, stride 3840`; the console is on HDMI, in
+cyan (`logs/screen_20261206-140959.jpg`; `dtv-echo 5 from-the-screen` typed and answered).
+
+**The loader as committed (`logs/uart_20261206-141748.log`, power on at 14:17:56.1).** `cff65f4c…`,
+the loader of `ba9a534` (it differs from `ac9c13f4…` by the quotes of a refusal): `fb:` as at
+14:07, and on the screen `dtv-page: wrote 163840 pages of 16 KiB at 200000000, 2560 MiB`,
+`read them back, 0 wrong`, `ok` (`logs/screen_20261206-141748.jpg`).
+
+**What it does not show.** The screen is the kernel's own console, 8×16 characters: no userland
+program draws in the framebuffer, and no driver of ours exists for the display. The pixel layout
+at 16 bpp is not the one XNU paints (cyan for white). The serial input reaches the shell with
+`serial=2`, but the UART log then holds nothing of the kernel: the bench reads the screen.
+
+**The bench as it was left (14:19).** Plug off (alias and MAC verified, 14:19:45); `/srv/tftp`
+empty (`hil-deploy --empty`); `darwintv-netboot.service` inactive, not found.
+
+### 2026-12-06, 16:26 to 18:47 — interrupts for drivers on the board: 0041 and 0042; the line of the console is SPI 120
+
+`patches/0041` (the entry of the IRQ gives each shared peripheral interrupt to its handler) and
+`patches/0042` (the receive interrupt of the PL011 feeds the console), `Board.uart_spi` in
+`tools/adt/adt.py`. The kernel `xnu-8796.141.3-9-g7bb03c0` and its predecessors of the afternoon,
+the loader `cff65f4c…` at `0x80000`, the RAM disk with `dtv-page`, `serial=3`, commands typed by
+`hil-uart --send`.
+
+**Symptom (16:27, `logs/uart_20261206-162652.log`).** `BCM2712: PL011 receive interrupt armed:
+INTID 153`, as the tree of the firmware says (`uart10: serial@7d001000`, SPI 121). At +62.179
+`dtv-echo 3 interrupts` is sent, and the only answer is its echo, written at +135.106. The line
+"taken" never comes.
+
+**Diagnosis, in six boots.**
+
+1. The command had no carriage return (the `>> sent` marker of the capture says 21 bytes), so
+   the shell had nothing to run, and a line without its end is written to the capture when the
+   capture ends. A second boot was lost to it (`logs/uart_20261206-175803.log`), and one to the
+   receive timeout interrupt masked (`logs/uart_20261206-164036.log`: no difference; taken back).
+2. With the carriage return (`logs/uart_20261206-180428.log`): answered 0.2 s after it was sent.
+   The console works, by polling. A probe that printed from the poll panicked: `Console I/O from
+   interrupt-disabled context`. The reader is `serial_keyboard_poll()`, a thread continuation with
+   the interrupts masked: the proof line of 0042, a `printf` of the reader, could never come on the
+   board. The lines of 0042 now go to the UART itself in that context.
+3. The probe written to the UART (`logs/uart_20261206-181124.log`): the UART asserts its
+   interrupt (`UARTIMSC` `0x50`, `UARTMIS` `0x50`) and its handler has never run. The fields of
+   the GIC of that line were void: two static arrays of one name in two files.
+4. The probe corrected (`logs/uart_20261206-182009.log`, `-182720.log`): INTID 153 enabled, of
+   priority `0x80`, for CPU 0, level, and **not pending** while the UART asserts; `GICC_PMR`
+   reads `0xf0`, `GICD_TYPER` `0xfc69`; pending: INTID 129, 141, 152 and 260.
+5. A handler installed for 152 (`logs/uart_20261206-183329.log`): taken once when the line
+   arrives, the FIFO of the UART not empty.
+6. The test of the mask (`logs/uart_20261206-183941.log`): 152 is pending with the UART
+   unmasked, clear after `UARTIMSC` is written 0, pending again when the mask returns; 153 stays
+   clear throughout.
+
+**Result (`logs/uart_20261206-184520.log`, power on at 18:45:28.1).** The patches as committed,
+the tree giving the console `<0 120 4>`:
+
+| Time since power on | Event | Line |
+|---|---|---|
+| +37.8 s | XNU | `BCM2712: GICv2 distributor 0x107fff9000 …`; `BCM2712: PL011 receive interrupt armed: INTID 152` |
+| +55.0 s | typed | `dtv-echo 3 interrupts\r` |
+| +55.2 s | the reader | `dtv# BCM2712: PL011 receive interrupt taken (INTID 152)`, on the UART itself |
+| +55.2 s | the program | `dtv-echo: pid 14, argc 3` |
+| +71.0 s | typed | `dtv-page\r` |
+| +72.6 s | the program | `dtv-page: wrote 163840 pages of 16 KiB at 280000000, 2560 MiB`, `read them back, 0 wrong`, `ok` |
+
+**What it shows.** A shared peripheral interrupt of the BCM2712 is delivered by the GIC to a
+handler of our kernel on the real board, and the console of the kernel is read by its interrupt
+there. **A**: the line of the console UART is SPI 120 on that board, where the tree of the
+firmware and the tree of Linux say 121; the reader of the console runs with the interrupts masked
+(`docs/facts.md`).
+
+**What it does not show.** Only the SPI of the console is proven on the board; the SDHCI slot
+(SPI 273 in the trees) is the next, and every number of the trees is to be read on the board
+first (Q54). The kernel is taken to run in the Secure state, by inference (Q55). No controller of
+IOKit exists (planned, 0043).
+
+**The bench as it was left (18:47).** Plug off (alias and MAC verified, 18:47:29); `/srv/tftp`
+empty (`hil-deploy --empty`); `darwintv-netboot.service` inactive, not found.
+
+## Dead ends (do not retry)
+
+| Idea | Why not |
+|---|---|
+| Boot the Pi 5 with `BOOT_ORDER=0xf461` and no SD card | That order never tries the network; it loops SD → USB-MSD → restart. |
+| Apply `BOOT_ORDER` without an OS on the Pi 5 | `rpi-eeprom-config` needs a running Linux; `rpiboot`/OTG need cables that are not connected. |
+| `rpi-eeprom-config -a boot.conf` with no image argument | It flashes the *latest* EEPROM image of the installed package: a firmware update if that package is newer than `086b83e3`. Pass the image of the installed release, or check first. |
+| Put `pieeprom.bin`, `recovery.bin`, `boot.conf` on the TFTP root | The bootloader would rewrite its EEPROM from them. Pi 5 firmware and armstub live in the EEPROM; the TFTP tree needs only `config.txt`, the loader and the DTB. |
+| `make fetch-dtb` | Was broken: upstream blob pin stale on 2026-12-05 (`8a2e69fd…` ≠ `30c8179…`). Fixed in `f0657da` (pinned commit); compare the firmware DTB with the card's own when the card is back. |
+| Commit `mkdocs.yml` with the stock `check-yaml` hook | The hook cannot build mkdocs-material's `!!python/name:` tag (line 39, upstream). Hook set to syntax-only in `7955598`. |
+| `make qemu BOARD=<board>` before `45f0eb2` | The `BOARD` value was dropped: every board ran the `raspi4b` machine. |
+| Read `SD_OC: 0` as "card present" | Printed with the slot empty (E1, E2). The HDMI diagnostic's `SD: card not detected` is the reliable line. |
+| `scripts/build-xnu.sh XNU_TARGET=all` | XNU's default target needs `env python` and `kextsymboltool`, which Xcode 27 does not ship. `build` links the kernel and nothing else. |
+| `PLATFORM=MacOSX` for a board configuration | `config/MASTER.arm64.bcm2837` compiles only for the embedded platform. The script passes `PLATFORM=iPhoneOS`. |
+| Commit a `.patch` through the stock whitespace hooks | `trailing-whitespace` and `end-of-file-fixer` rewrite the blank context lines (one space) of every diff in the series. Skipped for `patches/` since `8f14db7`. |
+| Look for `ctfconvert` with `xcrun -f` | Not in Xcode 27. Build with `DO_CTFMERGE=0`; the kernel has no CTF. |
+| Hand XNU the ADT at its physical address (`deviceTreeP`) | XNU keeps that pointer as it is given and reads the tree after the identity map is gone: a silent kernel. It takes the kernel address `virtBase + (ADT − physBase)` (`b864bd2`). |
+| `MACHINE_CONFIGS=BCM2712` as an argument of `scripts/build-xnu.sh`, before `7afee93` | Reached make only: the summary and the firehose library kept the `BCM2837` defaults. |
+| Stack a patch on lines an earlier patch changed | `apply-patches.sh` detects an applied patch with `git apply --reverse --check`, which needs its exact post-image. Regenerate the earlier patch instead. |
+| A platform expert that does not call `ml_set_max_cpus()` | The boot sleeps for good in `kperf_init_early()`, after "keepsyms boot arg specified". |
+| `printf()` in the timer's interrupt handler | Panics: "Console I/O from interrupt-disabled context" (`osfmk/console/serial_console.c:168`). Count in a variable and read it through the debugger. |
+| Read a GIC Distributor register with the QEMU monitor (`xp`) | Crashes QEMU 11.1.0 in `gic_dist_readb`. |
+| End a wait on the bare word `FAULT` in the kernel's log | The kernel's own line `mapping deprecated VM_PAGER_FREEZER_DEFAULT to ...` contains it; the wait ended after 2 s, before the boot did. Anchor the pattern (`^FAULT`) or wait for a line of the result. |
+| A `BCM2712` kernel that does not declare `__ARM_PAN_AVAILABLE__` | On a core that enforces PAN (Cortex-A76; QEMU's model) the first syscall of process 1 never returns. Declared by patch 0030. |
+| Read a UART capture with a plain `grep` | The capture carries bytes that are not UTF-8, and the pattern answers nothing: `LC_ALL=C grep -a`. |
+| Commit with the pre-commit hook while other workers edit the tree | pre-commit puts every unstaged file aside for the time of its hooks, and a build or a test of another worker then sees HEAD: run `pre-commit run --files` on your own files, then `git commit --no-verify -s`. |
+| Wait for the prompt `dtv# ` to judge a boot | The prompt has no end of line: it reaches the capture with the next flush, 13 s later in a 60 s capture. Type a command and wait for its line. |
+| Read the `+rel` column of a capture as a time since power-on | It counts from the start of the capture, and power-on comes about 5 s later: the `boot +s` of the summary is the figure to quote. |
+| Judge a typed text by `--expect` alone | The console of the kernel echoes what was typed, so the text comes back even when no program answers: expect a line only the program prints (`argv[2] = on`, `5 children exited`). |
+| `start4.elf` and `fixup4.dat` on the TFTP root, with `kernel=kernel8.img` | Never requested: the EEPROM bootloader starts the kernel itself and sets its own framebuffer. Not a dead end for the display (that framebuffer is live), one for the mailbox. |
+| Read `pas de signal` from `hil-screen` as "nothing on HDMI" | It is said of any all-black frame; the bootloader's framebuffer was there, black. |
+| `hil run` without `hil setup` first | `hil run` neither installs nor starts the netboot service. Without it the DHCP has no answer, the firmware waits 45 s and boots the SD card. After a session left neutral: `hil setup`, then `hil run`. |
+| Type a command on the serial line without its carriage return | `hil-uart --send` writes what it is given: `\r` is Enter and nothing adds it. The echo comes, no line is run, and the capture writes a line without its end only when it ends. Read the `>> sent` marker of the capture before reading a silence (two boots, 16:27 and 17:58) |
+| Print from the poll of the kernel with `printf` | `serial_keyboard_poll()` runs as a thread continuation with the interrupts masked: `console_io_allowed()` panics, "Console I/O from interrupt-disabled context" (`logs/uart_20261206-180428.log`). To say something from there, write the UART itself |
+| Give the console the SPI of the trees on the board | The tree of the firmware and the tree of Linux say 121, and the board answers at 120: INTID 153 is enabled and never pending while the UART asserts (four boots with a probe). `Board.uart_spi` says 120; Q54 |
+| Mask the receive timeout interrupt of the PL011 to explain the board | No difference (`logs/uart_20261206-164036.log`): the line was elsewhere. Taken back |
+| Read the log of the bootloader (`/chosen/log`) as the text the UART prints | The buffer holds records: 12 bytes of header (a time in microseconds, the flags, `00 00 01 00`), then the text, the next header at once; the UART adds `MESS:…: ` when it prints. Five boots went to learn it: dump the bytes first (`HIL_JOURNAL.md`, entry of 13:43). |
+| Ask the bootloader for another size with `framebuffer_width` and `framebuffer_height` | Not honoured: 1280×720 asked, 1920×1080 set (14:10). `framebuffer_depth` is. |
+| The loader of `73c66c7` with `LOAD_ADDR=0x00080000` on the make command line | Only the link moves: `board.h` of that commit compares with `0x200000` and the image refuses (`wrong load address; update EEPROM`). The variable came with `bcf4ffc`. |
+
+## Open questions raised on the bench
+
+- Q: exact entry state of a `kernel=` image on this Pi 5 (EL2, `x0` = DTB)? →
+  M1a prints `dtb:` and `cntfrq`; the loader's own EL check covers EL3 too.
+- Q: which files does the Pi 5 bootloader fetch over TFTP, and does it fall
+  back from the `<serial>/` prefix to the root? → dnsmasq log of the first
+  network boot (upstream Q7/Q8/Q30).
+- Q: does the firmware write `linux,initrd-start` as two cells after
+  loading `ramfsfile`? → the loader's `payload:` line: address of the
+  `ramfsaddr` means it read `/chosen`; if the stub still runs, the fixed
+  address is right too.
+- Q: is the card's own `bcm2712-rpi-5-b.dtb` (kernel 6.18.60) different
+  from the firmware one served for the first test (6.18.66)? →
+  `hil-deploy --fetch-firmware`, then `cmp`.
+- Q: is the cache line of the bench unit's A76 64 bytes, as the kernel
+  assumes (`MMU_CLINE 6`)? → the loader's `ctr:` line on the first boot
+  (upstream Q32).
