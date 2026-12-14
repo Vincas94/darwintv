@@ -1,13 +1,15 @@
 # DarwinTV status
 
 **Snapshot:** 2026-12-06 · **Phase:** pre-alpha · **XNU on a Pi 5:** a root shell on the serial
-console (2026-12-06, 09:43 Atlantic time).
+console (2026-12-06, 09:43 Atlantic time), tested on a 4 GB `c04171`; 8 GB `d04171` pending.
 
-**State of the work:** closed for its author on 2026-12-06, and published the same evening. The
-branch is public as [`elkir0/darwintv`](https://github.com/elkir0/darwintv), proposed upstream
-as [`Vincas94/darwintv#13`](https://github.com/Vincas94/darwintv/pull/13), and notes were left to
-the projects this one read (`NEXT_TASK.md`). Nobody is
-working on the branch; everything below describes it as it stopped.
+**Downstream HIL lab:** [`elkir0/darwintv`](https://github.com/elkir0/darwintv) has real Pi 5 boots and evidence;
+PRs [#13](https://github.com/Vincas94/darwintv/pull/13)/[#14](https://github.com/Vincas94/darwintv/pull/14) are open. See the
+[review plan](https://github.com/Vincas94/darwintv/blob/main/docs/reviews/2026-12-12-hil-prs.md) and ADR 0010.
+
+**State of the work:** this file describes the branch of
+[`Vincas94/darwintv#13`](https://github.com/Vincas94/darwintv/pull/13) as it stood on
+2026-12-06. The bring-up goes on in the HIL lab, which is ahead of it (ADR 0010).
 
 **Test target (HIL bench, branch `hil/pi5-bringup`):** Raspberry Pi 5 Model B, 4 GB, board
 revision `c04171` (rev 1.1, Sony UK), bootloader `086b83e3`, FT232R adapter on the PiKVM's
@@ -48,6 +50,9 @@ from what is assumed, and lists what is blocked on hardware.
 | Road B for the root of tvOS (ADR 0011) | **gate B0 passed** (2026-12-06, on the host) | XnuPrelink emits a prelinked image from our kernel and the kernelcache of tvOS 16.6: 9 kexts for the APFS root set, 12,856 binding sites, none unresolved. The packer takes such a kernel. **B1: not passed (2026-12-06, under QEMU)**: since patch 0040 a prelinked kext runs its module start; `AppleImage4` then panics four times in a row for want of facts of `/chosen`. Three are answered with the values of the IPSW's own tree (`crypto-hash-method`, `mix-n-match-prevention-status`, the node `manifest-properties`); the fourth, the boot nonce hash `BNCH`, has no source in the IPSW and waits for a decision (Q53) (`docs/patches.md`, "Under QEMU (gate B1)") |
 | Open research | listed | `docs/open-questions.md` |
 | The other ports of XNU | surveyed, cloned, decided | `docs/research/2026-12-06-comparable-projects.md` and three notes; `make refs` clones the references (ignored); ADR 0010 ports the patches of `ios-sweet` from `0035` |
+| Downstream HIL bring-up beyond #13 | lab-reported | Apple `launchd`, SD root, tvOS boot screen on a 4 GB `c04171`; evidence in the lab's `UART`/HDMI release, 8 GB `d04171` pending |
+| Governance | written | `GOVERNANCE.md`, `MAINTAINERS.md`, ADR 0010 |
+| Prior-art/plan review | recorded | BCM2837 support and the newer BCM2712 branch in `docs/facts.md`, ADR 0009, and the [review addendum](https://github.com/Vincas94/darwintv/blob/main/docs/research/2026-11-08-review-addendum.md) |
 
 ## What is not done
 
@@ -86,8 +91,10 @@ What the night settled, and what stays:
 
 ## Immediate task queue
 
-Nobody is working on it: these are the next steps for whoever continues.
+The next steps as #13 left them (the HIL lab is ahead on several):
 
+0. **HIL PR review:** run CI on #13/#14, fix the #14 test failures and split it; require an 8 GB
+   `d04171` run or board-agnostic memory discovery. See the review plan.
 1. **The loader and the serial input, before the kernel series:** the `ram end` of the loader,
    which runs over a reservation of the firmware (Q39); what the loader reads of the firmware
    tree for the cores, PSCI and the UART's interrupt (A0 of `NEXT_TASK.md`). The stack
@@ -120,3 +127,5 @@ Used in `docs/facts.md` and `docs/open-questions.md`:
 4. `docs/patches.md` — the kernel patch plan.
 5. `docs/research/2026-12-06-comparable-projects.md` — what the other ports solved.
 6. `docs/hardware/test-rig.md` — fill in your actual hardware.
+7. `GOVERNANCE.md` and `MAINTAINERS.md` — who owns what.
+8. `docs/reviews/2026-12-12-hil-prs.md` — the HIL PR review and split plan.

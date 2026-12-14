@@ -4,7 +4,7 @@
   <p><strong>Apple TV's tvOS userland on a Raspberry Pi 5, via a from-source XNU port.</strong></p>
   <p>
     <img alt="status" src="https://img.shields.io/badge/status-pre--alpha-orange">
-    <img alt="license" src="https://img.shields.io/badge/license-MIT-blue">
+    <img alt="license" src="https://img.shields.io/badge/license-MIT%20%2B%20APSL--2.0-blue">
     <img alt="platform" src="https://img.shields.io/badge/platform-Raspberry%20Pi%205-c51a4a">
     <img alt="XNU" src="https://img.shields.io/badge/XNU-xnu--8796.141.3-lightgrey">
     <a href="https://github.com/Vincas94/darwintv/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/Vincas94/darwintv/actions/workflows/ci.yml/badge.svg"></a>
@@ -19,14 +19,30 @@
 | Checking a hardware claim | [`docs/facts.md`](docs/facts.md) |
 | Looking for the next task | [`docs/open-questions.md`](docs/open-questions.md) |
 | An AI agent | [`AGENTS.md`](AGENTS.md) + [`docs/ai-handoff.md`](docs/ai-handoff.md) |
+| The hardware work | [`elkir0/darwintv`](https://github.com/elkir0/darwintv) — HIL lab; PRs [#13](https://github.com/Vincas94/darwintv/pull/13)/[#14](https://github.com/Vincas94/darwintv/pull/14) |
+| Governance / maintainers | [`GOVERNANCE.md`](GOVERNANCE.md) + [`MAINTAINERS.md`](MAINTAINERS.md) |
 
-> **AI-assisted, not hardware-tested.** The code and documentation were produced with AI
-> assistance. No part of DarwinTV has been run on a Raspberry Pi 5 yet. Treat every hardware
-> claim as provisional until it is recorded in `docs/facts.md` with confidence `A`.
+> **Upstream status: pre-alpha; no hardware-tested bring-up is merged into `main` yet.** The
+> downstream **HIL lab** ([`elkir0/darwintv`](https://github.com/elkir0/darwintv)) has real Pi 5
+> boots and evidence, offered upstream as PRs #13/#14. Treat upstream hardware claims as
+> provisional until they are reviewed and recorded in `docs/facts.md` with confidence `A`.
 
-> **Status: pre-alpha research.** There is no working Pi 5 port yet. The first milestone is
-> XNU printing its banner on the Pi 5 debug UART. The long-term target is the unmodified
-> tvOS 16 `PineBoard` userland on a Raspberry Pi 5.
+> **AI-assisted.** The code and documentation were produced with AI assistance; the HIL lab
+> discloses its tools and publishes serial logs and hashes for its hardware claims.
+
+## Hardware-in-the-loop lab
+
+The real-hardware bring-up lives in the downstream lab at
+[`elkir0/darwintv`](https://github.com/elkir0/darwintv). It publishes serial logs and screenshots
+for XNU reaching a shell, Apple's `launchd`, the SD-card root and the tvOS boot screen on a Pi 5.
+It is **not** a second project:
+`Vincas94/darwintv` remains canonical, and reviewed milestones come back through
+[#13](https://github.com/Vincas94/darwintv/pull/13) and [#14](https://github.com/Vincas94/darwintv/pull/14).
+Read the [review plan](docs/reviews/2026-12-12-hil-prs.md) and
+[ADR 0010](docs/decisions/0010-downstream-hil-lab.md).
+
+The lab's board is a 4 GB `c04171`; the upstream acceptance target is the 8 GB `d04171`. A 4 GB
+run is not an 8 GB claim.
 
 ## What this is
 
